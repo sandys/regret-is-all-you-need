@@ -35,36 +35,26 @@ docker build -t android_world_budtmo .
 ```
 
 ### 2. Install Orchestrator
-Install the patched python libraries in your environment (Python 3.12+ recommended).
+Install `android_world` dependencies. For `prime_environments`, we recommend using `PYTHONPATH` due to its flat package structure.
 
 ```bash
-pip install -e prime_environments
+# Install android_world
 pip install -e android_world
+
+# Install extra dependencies
 pip install loguru Pillow
+
+# Setup Environment
+export PYTHONPATH=$PWD/prime_environments/environments/androidworld:$PWD:$PYTHONPATH
 ```
 
 ## Execution
-
-### Standalone (Manual Testing)
-Run a single emulator container manually to verify the image works.
-
-```bash
-# Launch
-docker run -d --privileged --device /dev/kvm -p 5554:5554 -p 5555:5555 -p 8554:8554 --name manual_test android_world_budtmo
-
-# Verify
-docker logs -f manual_test
-# (Wait for "Emulator is ready!" and "Started GRPC server")
-
-# Cleanup
-docker rm -f manual_test
-```
 
 ### Integrated (Prime Environments)
 Run your agents or the included validation script. The orchestrator will automatically spawn containers.
 
 ```python
-# Run the validation script
+# Ensure PYTHONPATH is set (as above)
 python3 validate.py
 ```
 
