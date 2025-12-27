@@ -1,0 +1,43 @@
+#!/bin/bash
+exec 2>&1
+
+echo "[android_world] Waiting for emulator to be ready..."
+
+# Wait for adb to see the device and for boot to complete
+# We need to make sure adb is in path. budtmo puts it in PATH usually.
+# If not, we try to source common profiles or rely on Dockerfile env.
+
+# Wait for device to appear in adb
+while ! adb devices | grep -q "device$"; do
+    echo "[android_world] Waiting for adb device..."
+    sleep 2
+done
+
+# Wait for boot completion
+echo "[android_world] Device found. Waiting for boot completion..."
+boot_completed="0"
+while [ "$boot_completed" != "1" ]; do
+    boot_completed=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+    if [ "$boot_completed" != "1" ]; then
+        echo "[android_world] Boot not completed yet ($boot_completed). Sleeping..."
+        sleep 2
+    fi
+done
+
+echo "[android_world] Emulator is ready!"
+
+# --- Setup Steps from original entrypoint ---
+echo "[android_world] Running setup steps..."
+adb root
+
+# Disable animations (optional but recommended for consistent testing)
+adb shell "settings put global window_animation_scale 0.0"
+adb shell "settings put global transition_animation_scale 0.0"
+adb shell "settings put global animator_duration_scale 0.0"
+
+# Hidden API policy
+adb shell "settings put global hidden_api_policy_pre_p_apps 1;settings put global hidden_api_policy_p_apps 1;settings put global hidden_api_policy 1"
+
+# --- Start the Server ---
+echo "[android_world] Starting Python server..."
+exec python3 -m server.android_server

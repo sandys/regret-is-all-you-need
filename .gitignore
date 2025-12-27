@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+*.egg-info/
+.eggs/
+
+# Android
+platform-tools/
+.android/
+
+# Docker / Temporary
+*.log
+.DS_Store
