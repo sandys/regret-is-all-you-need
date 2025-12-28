@@ -1,0 +1,93 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "swe-rl"
+version = "0.1.0"
+description = "Real Code-Fixing RL Environment with Visual Rewards"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+    {name = "SWE-RL Team"}
+]
+keywords = ["reinforcement-learning", "code-fixing", "swe-bench", "visual-rewards"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+dependencies = [
+    # Core
+    "aiohttp>=3.9.0",
+    "docker>=7.0.0",
+    "pyyaml>=6.0",
+
+    # LLM
+    "anthropic>=0.18.0",
+
+    # OpenHands integration (requires Python 3.12+, optional for now)
+    # "openhands-ai>=0.30.0",
+
+    # Data loading
+    "datasets>=2.14.0",
+    "huggingface-hub>=0.20.0",
+
+    # Image processing / Visual rewards
+    "pillow>=10.0.0",
+    "numpy>=1.24.0",
+    "scikit-image>=0.21.0",
+
+    # Utilities
+    "tenacity>=8.0.0",
+    "python-dotenv>=1.0.0",
+    "rich>=13.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-asyncio>=0.21.0",
+    "pytest-cov>=4.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.0.0",
+    "black>=23.0.0",
+]
+
+[project.urls]
+"Homepage" = "https://github.com/swe-rl/swe-rl"
+"Bug Reports" = "https://github.com/swe-rl/swe-rl/issues"
+
+[project.scripts]
+swe-rl = "swe_rl.cli:main"
+swe-rl-collect = "swe_rl.collection.collect:main"
+swe-rl-build = "swe_rl.tasks.docker_builder:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["swe_rl*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_ignores = true
+ignore_missing_imports = true

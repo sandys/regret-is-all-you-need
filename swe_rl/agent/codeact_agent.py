@@ -1,0 +1,348 @@
+"""
+CodeAct-style agent using Claude API.
+
+Implements a ReAct-style agent that reasons about code and takes actions
+to fix bugs in frontend applications.
+"""
+
+import json
+import logging
+import re
+from typing import Any, Dict, List, Optional
+
+from anthropic import Anthropic
+
+from ..config import LLMConfig
+
+logger = logging.getLogger(__name__)
+
+# System prompt for the code-fixing agent
+SYSTEM_PROMPT = """You are an expert software engineer specialized in debugging and fixing frontend bugs.
+
+You are given a bug report from a GitHub issue and must fix the bug in the codebase.
+You have access to the following actions:
+
+1. **search** - Search for files or code patterns
+   ```json
+   {"type": "search", "query": "search pattern", "path": "optional/path"}
+   ```
+
+2. **read** - Read a file's contents
+   ```json
+   {"type": "read", "path": "path/to/file"}
+   ```
+
+3. **edit** - Edit a file (provide full new content)
+   ```json
+   {"type": "edit", "path": "path/to/file", "content": "new file content"}
+   ```
+
+4. **exec** - Execute a shell command
+   ```json
+   {"type": "exec", "command": "npm test"}
+   ```
+
+5. **navigate** - Navigate the browser to a URL
+   ```json
+   {"type": "navigate", "url": "http://..."}
+   ```
+
+6. **submit** - Submit your fix (use when you're confident the bug is fixed)
+   ```json
+   {"type": "submit"}
+   ```
+
+For each step:
+1. Think about what you need to do next
+2. Take ONE action
+3. Wait for the observation before proceeding
+
+Format your response as:
+<thought>
+Your reasoning about what to do next...
+</thought>
+
+<action>
+{"type": "action_type", ...}
+</action>
+
+Important guidelines:
+- Always read relevant files before making edits
+- Make minimal, focused changes to fix the bug
+- Test your changes before submitting
+- The codebase is a Node.js/JavaScript frontend project
+"""
+
+
+class CodeActAgent:
+    """
+    Agent that uses Claude to reason about code and take actions.
+
+    Implements the CodeAct paradigm where the agent reasons in natural language
+    and produces structured actions.
+    """
+
+    def __init__(self, config: Optional[LLMConfig] = None):
+        """
+        Initialize the agent.
+
+        Args:
+            config: LLM configuration
+        """
+        self.config = config or LLMConfig()
+        self.client = Anthropic(api_key=self.config.api_key)
+        self.conversation_history: List[Dict[str, str]] = []
+
+    def reset(self, problem_statement: str):
+        """
+        Reset the agent for a new task.
+
+        Args:
+            problem_statement: The bug report/problem to solve
+        """
+        self.conversation_history = [
+            {
+                "role": "user",
+                "content": f"Please fix the following issue:\n\n{problem_statement}",
+            }
+        ]
+
+    async def act(self, observation: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Generate an action based on the current observation.
+
+        Args:
+            observation: Current environment observation
+
+        Returns:
+            Action dictionary
+        """
+        # Add observation to conversation (if we have one from previous step)
+        if len(self.conversation_history) > 1:
+            obs_text = self._format_observation(observation)
+            self.conversation_history.append({
+                "role": "user",
+                "content": f"<observation>\n{obs_text}\n</observation>",
+            })
+
+        # Generate response from Claude
+        response = self.client.messages.create(
+            model=self.config.model,
+            max_tokens=self.config.max_tokens,
+            temperature=self.config.temperature,
+            system=SYSTEM_PROMPT,
+            messages=self.conversation_history,
+        )
+
+        # Extract the response text
+        response_text = response.content[0].text
+
+        # Add to conversation history
+        self.conversation_history.append({
+            "role": "assistant",
+            "content": response_text,
+        })
+
+        # Parse thought and action from response
+        thought, action = self._parse_response(response_text)
+
+        # Add thought to the action for logging
+        action["thought"] = thought
+
+        logger.info(f"Agent thought: {thought[:200]}...")
+        logger.info(f"Agent action: {action.get('type', 'unknown')}")
+
+        return action
+
+    def _format_observation(self, observation: Dict[str, Any]) -> str:
+        """Format observation for the agent."""
+        parts = []
+
+        for key, value in observation.items():
+            if key == "screenshot":
+                # Don't include raw screenshot in text
+                parts.append("screenshot: [captured]")
+            elif key == "exec_result":
+                parts.append(f"Command output:\n```\n{value}\n```")
+            elif key == "error":
+                parts.append(f"Error: {value}")
+            elif isinstance(value, str) and len(value) > 1000:
+                parts.append(f"{key}:\n{value[:1000]}...[truncated]")
+            else:
+                parts.append(f"{key}: {value}")
+
+        return "\n".join(parts)
+
+    def _parse_response(self, response: str) -> tuple[str, Dict[str, Any]]:
+        """
+        Parse thought and action from agent response.
+
+        Args:
+            response: Raw response text
+
+        Returns:
+            Tuple of (thought, action_dict)
+        """
+        thought = ""
+        action = {"type": "unknown"}
+
+        # Extract thought
+        thought_match = re.search(r"<thought>(.*?)</thought>", response, re.DOTALL)
+        if thought_match:
+            thought = thought_match.group(1).strip()
+
+        # Extract action
+        action_match = re.search(r"<action>(.*?)</action>", response, re.DOTALL)
+        if action_match:
+            action_text = action_match.group(1).strip()
+
+            # Try multiple parsing strategies
+            parsed = False
+
+            # Strategy 1: Direct JSON parse
+            try:
+                action = json.loads(action_text)
+                parsed = True
+            except json.JSONDecodeError:
+                pass
+
+            # Strategy 2: Extract from code block
+            if not parsed:
+                json_match = re.search(r"```(?:json)?\s*(.*?)\s*```", action_text, re.DOTALL)
+                if json_match:
+                    try:
+                        action = json.loads(json_match.group(1))
+                        parsed = True
+                    except json.JSONDecodeError:
+                        pass
+
+            # Strategy 3: Find JSON object pattern (handles multi-line)
+            if not parsed:
+                # Match from first { to last }
+                brace_match = re.search(r'\{.*\}', action_text, re.DOTALL)
+                if brace_match:
+                    try:
+                        action = json.loads(brace_match.group(0))
+                        parsed = True
+                    except json.JSONDecodeError:
+                        pass
+
+            # Strategy 4: Parse line by line for simple actions
+            if not parsed:
+                type_match = re.search(r'"type"\s*:\s*"(\w+)"', action_text)
+                if type_match:
+                    action = {"type": type_match.group(1)}
+                    # Extract other simple fields
+                    for field in ["query", "path", "command", "url"]:
+                        field_match = re.search(rf'"{field}"\s*:\s*"([^"]*)"', action_text)
+                        if field_match:
+                            action[field] = field_match.group(1)
+                    # For content field, try to get everything between quotes
+                    content_match = re.search(r'"content"\s*:\s*"(.*)"(?=\s*[,}])', action_text, re.DOTALL)
+                    if content_match:
+                        # Unescape the content
+                        content = content_match.group(1)
+                        content = content.replace('\\n', '\n').replace('\\"', '"').replace('\\\\', '\\')
+                        action["content"] = content
+                    parsed = True
+
+            if not parsed:
+                logger.warning(f"Failed to parse action from response")
+
+        return thought, action
+
+    def get_conversation_history(self) -> List[Dict[str, str]]:
+        """Get the full conversation history."""
+        return self.conversation_history.copy()
+
+    def get_token_usage(self) -> Dict[str, int]:
+        """
+        Estimate token usage for the conversation.
+
+        Returns rough estimates based on character count.
+        """
+        total_chars = sum(
+            len(msg["content"]) for msg in self.conversation_history
+        )
+        # Rough estimate: ~4 chars per token
+        estimated_tokens = total_chars // 4
+
+        return {
+            "estimated_tokens": estimated_tokens,
+            "message_count": len(self.conversation_history),
+        }
+
+
+class MultimodalCodeActAgent(CodeActAgent):
+    """
+    Extended agent that can process screenshots.
+
+    Uses Claude's vision capabilities to analyze visual output.
+    """
+
+    async def act(self, observation: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Generate an action, including screenshot analysis if available.
+
+        Args:
+            observation: Current environment observation (may include screenshot)
+
+        Returns:
+            Action dictionary
+        """
+        # If we have a screenshot and it's not the first message
+        screenshot = observation.get("screenshot")
+        if screenshot and len(self.conversation_history) > 1:
+            # Create multimodal message with image
+            obs_parts = []
+
+            # Add text observations
+            text_obs = {k: v for k, v in observation.items() if k != "screenshot"}
+            if text_obs:
+                obs_parts.append({
+                    "type": "text",
+                    "text": f"<observation>\n{self._format_observation(text_obs)}\n</observation>",
+                })
+
+            # Add screenshot as image
+            obs_parts.append({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": screenshot,
+                },
+            })
+
+            self.conversation_history.append({
+                "role": "user",
+                "content": obs_parts,
+            })
+        elif len(self.conversation_history) > 1:
+            # Text-only observation
+            obs_text = self._format_observation(observation)
+            self.conversation_history.append({
+                "role": "user",
+                "content": f"<observation>\n{obs_text}\n</observation>",
+            })
+
+        # Generate response from Claude
+        response = self.client.messages.create(
+            model=self.config.model,
+            max_tokens=self.config.max_tokens,
+            temperature=self.config.temperature,
+            system=SYSTEM_PROMPT,
+            messages=self.conversation_history,
+        )
+
+        response_text = response.content[0].text
+
+        self.conversation_history.append({
+            "role": "assistant",
+            "content": response_text,
+        })
+
+        thought, action = self._parse_response(response_text)
+        action["thought"] = thought
+
+        return action

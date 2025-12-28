@@ -1,27 +1,5 @@
 services:
-  # Pre-build the Chart.js task image
-  chartjs-task:
-    build: ./frontend-rl/tasks/chartjs
-    image: chartjs-task:latest
-
-  runner:
-    build: ./frontend-rl
-    container_name: frontend-rl-runner
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./frontend-rl:/app
-    networks:
-      - frontend-rl-net
-    environment:
-      - CDP_URL=http://android:9224
-      - DOCKER_NETWORK=swe-rl_frontend-rl-net
-      - CHROME_DESKTOP_MODE=${CHROME_DESKTOP_MODE:-0}
-    depends_on:
-      android:
-        condition: service_healthy
-      chartjs-task:
-        condition: service_completed_successfully
-
+  # Android Emulator - Visual Rewards via CDP
   android:
     build: ./android_world
     container_name: android-world
@@ -29,13 +7,12 @@ services:
     devices:
       - /dev/kvm
     ports:
-      - "5555:5555" # ADB
-      - "9224:9224" # CDP bridge (socat exposes adb forward to network)
+      - "5555:5555"  # ADB
+      - "9224:9224"  # CDP bridge
     networks:
-      - frontend-rl-net
+      - swe-rl-net
     environment:
-      # Set to 1 for desktop Chrome viewport (1920x1080), 0 for mobile (default)
-      - CHROME_DESKTOP_MODE=${CHROME_DESKTOP_MODE:-0}
+      - CHROME_DESKTOP_MODE=${CHROME_DESKTOP_MODE:-1}
     healthcheck:
       test: ["CMD", "curl", "-sf", "-H", "Host: localhost", "http://127.0.0.1:9224/json/version"]
       interval: 10s
@@ -43,6 +20,36 @@ services:
       retries: 30
       start_period: 120s
 
+  # Agent Controller - Runs the Claude agent, spawns task containers
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    container_name: swe-rl-agent
+    volumes:
+      # Docker socket to spawn SWE-bench task containers
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Persist trajectories and output to host
+      - ./output:/app/output
+      - ./trajectories:/app/trajectories
+      # Config files
+      - ./configs:/app/configs:ro
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - CDP_URL=http://android-world:9224
+      - DOCKER_NETWORK=swe-rl_swe-rl-net
+      - OUTPUT_DIR=/app/output
+      - TRAJECTORIES_DIR=/app/trajectories
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    networks:
+      - swe-rl-net
+    depends_on:
+      android:
+        condition: service_healthy
+    # Keep container running for interactive use
+    stdin_open: true
+    tty: true
+
 networks:
-  frontend-rl-net:
+  swe-rl-net:
     driver: bridge

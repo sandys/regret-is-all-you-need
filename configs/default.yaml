@@ -1,0 +1,40 @@
+# SWE-RL Default Configuration
+
+llm:
+  model: claude-sonnet-4-20250514
+  max_tokens: 4096
+  temperature: 0.0
+  # api_key: Set via ANTHROPIC_API_KEY environment variable
+
+cdp:
+  url: http://localhost:9224
+  max_retries: 30
+  initial_delay: 1.0
+  max_delay: 10.0
+  desktop_mode: true
+  viewport_width: 1280
+  viewport_height: 720
+
+docker:
+  network: swe-rl_swe-rl-net
+  image_prefix: swe-rl-task
+  android_container: android-world
+
+environment:
+  max_steps: 30
+  timeout_seconds: 600
+  wait_after_action: 2.0
+  capture_screenshots: true
+
+reward:
+  test_weight: 0.5
+  visual_weight: 0.5
+  mode: weighted  # weighted, multiplicative, or hierarchical
+  success_threshold: 0.9
+
+collection:
+  output_dir: trajectories
+  save_screenshots: true
+  save_intermediate: true
+
+log_level: INFO

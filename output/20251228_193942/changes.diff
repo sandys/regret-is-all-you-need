@@ -1,0 +1,8 @@
+--- a/src/utils/calculator.js
++++ b/src/utils/calculator.js
+@@ -8,1 +8,1 @@
+-  return a + b;  // BUG: should be a - b
++  return a - b;
+@@ -18,1 +18,1 @@
+-}
++}

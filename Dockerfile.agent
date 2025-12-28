@@ -1,0 +1,38 @@
+# SWE-RL Agent Controller
+# Runs the Claude agent and orchestrates SWE-bench task containers
+
+FROM python:3.11-slim
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    curl \
+    docker.io \
+    jq \
+    && rm -rf /var/lib/apt/lists/*
+
+# Set working directory
+WORKDIR /app
+
+# Copy requirements first for better layer caching
+COPY pyproject.toml ./
+COPY swe_rl/ ./swe_rl/
+
+# Install Python dependencies
+RUN pip install --no-cache-dir -e .
+
+# Copy scripts and configs
+COPY scripts/ ./scripts/
+COPY configs/ ./configs/
+
+# Create output directories
+RUN mkdir -p /app/output /app/trajectories
+
+# Environment defaults
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app
+ENV OUTPUT_DIR=/app/output
+ENV TRAJECTORIES_DIR=/app/trajectories
+
+# Default command - interactive shell, or run a specific script
+CMD ["python", "-m", "swe_rl.cli"]
