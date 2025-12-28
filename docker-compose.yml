@@ -1,0 +1,27 @@
+services:
+  runner:
+    build: ./frontend-rl
+    container_name: frontend-rl-runner
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./frontend-rl:/app
+    networks:
+      - frontend-rl-net
+    depends_on:
+      - android
+
+  android:
+    build: ./android_world
+    container_name: android-world
+    privileged: true
+    devices:
+      - /dev/kvm
+    ports:
+      - "5555:5555" # ADB
+      - "9222:9222" # CDP (Mapped via adb forward in runner)
+    networks:
+      - frontend-rl-net
+
+networks:
+  frontend-rl-net:
+    driver: bridge
