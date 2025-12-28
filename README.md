@@ -306,10 +306,13 @@ docker compose ps
 ### 4. Run the Demo
 
 ```bash
-# Run the visual reward demo
-docker compose run agent python -m scripts.test_real_tasks
+# Install dependencies on host (for running test scripts)
+pip install -e .
 
-# Or run interactively
+# Run the visual reward demo (from host, connects to localhost:9224)
+python scripts/test_real_tasks.py
+
+# Or run the agent container interactively
 docker compose run agent bash
 ```
 
