@@ -1,4 +1,9 @@
 services:
+  # Pre-build the Chart.js task image
+  chartjs-task:
+    build: ./frontend-rl/tasks/chartjs
+    image: chartjs-task:latest
+
   runner:
     build: ./frontend-rl
     container_name: frontend-rl-runner
@@ -7,8 +12,14 @@ services:
       - ./frontend-rl:/app
     networks:
       - frontend-rl-net
+    environment:
+      - CDP_URL=http://android:9224
+      - DOCKER_NETWORK=swe-rl_frontend-rl-net
     depends_on:
-      - android
+      android:
+        condition: service_healthy
+      chartjs-task:
+        condition: service_completed_successfully
 
   android:
     build: ./android_world
@@ -18,9 +29,15 @@ services:
       - /dev/kvm
     ports:
       - "5555:5555" # ADB
-      - "9222:9222" # CDP (Mapped via adb forward in runner)
+      - "9224:9224" # CDP bridge (socat exposes adb forward to network)
     networks:
       - frontend-rl-net
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "-H", "Host: localhost", "http://127.0.0.1:9224/json/version"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
 
 networks:
   frontend-rl-net:

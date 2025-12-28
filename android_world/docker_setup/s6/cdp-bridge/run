@@ -1,0 +1,126 @@
+#!/bin/bash
+exec 2>&1
+set -e
+
+# ============================================
+# CDP Bridge Service
+# Exposes Chrome DevTools Protocol to network
+# ============================================
+
+INTERNAL_PORT=9222
+EXTERNAL_PORT=9224
+MAX_RETRIES=60
+RETRY_DELAY=2
+
+log() { echo "[cdp-bridge] $(date '+%H:%M:%S') $*"; }
+
+# --- Wait for emulator boot ---
+wait_for_emulator() {
+    log "Waiting for emulator boot..."
+    local count=0
+    while [ $count -lt $MAX_RETRIES ]; do
+        if adb shell getprop sys.boot_completed 2>/dev/null | grep -q "1"; then
+            log "Emulator boot complete"
+            return 0
+        fi
+        count=$((count + 1))
+        log "Emulator not ready (attempt $count/$MAX_RETRIES)..."
+        sleep $RETRY_DELAY
+    done
+    log "ERROR: Emulator boot timeout after $((MAX_RETRIES * RETRY_DELAY)) seconds"
+    return 1
+}
+
+# --- Ensure browser is running with remote debugging ---
+ensure_browser() {
+    log "Ensuring browser is launched with remote debugging..."
+
+    # Force stop Chrome to ensure it picks up command line flags
+    log "Stopping Chrome..."
+    adb shell "am force-stop com.android.chrome"
+    sleep 1
+
+    # Set command line flags for Chrome remote debugging
+    # Format: underscore prefix followed by flags
+    log "Setting Chrome command line flags..."
+    adb shell "echo '_ --disable-fre --no-default-browser-check --no-first-run --remote-debugging-port=9222' > /data/local/tmp/chrome-command-line"
+    adb shell "chmod 666 /data/local/tmp/chrome-command-line"
+
+    # Launch Chrome using the correct activity
+    log "Starting Chrome..."
+    adb shell "am start -n com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity -d about:blank"
+
+    # Give browser time to start and open DevTools socket
+    log "Waiting for browser to initialize and create DevTools socket..."
+    sleep 8
+}
+
+# --- Setup ADB forward ---
+setup_adb_forward() {
+    log "Setting up ADB forward on port $INTERNAL_PORT..."
+
+    # Remove any existing forward to avoid conflicts
+    adb forward --remove tcp:$INTERNAL_PORT 2>/dev/null || true
+
+    # Small delay after removal
+    sleep 1
+
+    # Create new forward
+    if ! adb forward tcp:$INTERNAL_PORT localabstract:chrome_devtools_remote; then
+        log "ERROR: Failed to create ADB forward"
+        return 1
+    fi
+
+    log "ADB forward established: tcp:$INTERNAL_PORT -> localabstract:chrome_devtools_remote"
+    return 0
+}
+
+# --- Wait for CDP to be responsive ---
+wait_for_cdp() {
+    log "Waiting for CDP to be responsive on 127.0.0.1:$INTERNAL_PORT..."
+    local count=0
+    local max_cdp_retries=30
+
+    while [ $count -lt $max_cdp_retries ]; do
+        # Try to get CDP version endpoint
+        if curl -s --max-time 2 -H "Host: localhost" "http://127.0.0.1:$INTERNAL_PORT/json/version" >/dev/null 2>&1; then
+            log "CDP is responsive!"
+            return 0
+        fi
+        count=$((count + 1))
+        log "CDP not ready (attempt $count/$max_cdp_retries)..."
+        sleep $RETRY_DELAY
+    done
+
+    log "ERROR: CDP timeout after $((max_cdp_retries * RETRY_DELAY)) seconds"
+    return 1
+}
+
+# --- Cleanup handler ---
+cleanup() {
+    log "Cleaning up..."
+    adb forward --remove tcp:$INTERNAL_PORT 2>/dev/null || true
+    exit 0
+}
+
+trap cleanup SIGTERM SIGINT
+
+# --- Main Execution ---
+log "CDP Bridge Service starting..."
+
+wait_for_emulator || exit 1
+ensure_browser
+setup_adb_forward || exit 1
+wait_for_cdp || exit 1
+
+# Create ready indicator file
+touch /tmp/cdp-bridge-ready
+log "CDP Bridge ready indicator created at /tmp/cdp-bridge-ready"
+
+log "Starting socat bridge: 0.0.0.0:$EXTERNAL_PORT -> 127.0.0.1:$INTERNAL_PORT"
+log "External clients can now connect to port $EXTERNAL_PORT"
+
+# Run socat in foreground (s6 requirement - must not background)
+# fork: handle multiple connections
+# reuseaddr: allow quick restart
+exec socat TCP-LISTEN:$EXTERNAL_PORT,bind=0.0.0.0,reuseaddr,fork TCP:127.0.0.1:$INTERNAL_PORT

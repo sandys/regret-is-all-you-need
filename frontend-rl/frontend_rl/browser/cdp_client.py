@@ -7,13 +7,28 @@ from typing import Any, Dict, Optional
 logger = logging.getLogger(__name__)
 
 
+class CDPConnectionError(Exception):
+    """Raised when CDP connection fails after all retries."""
+
+    pass
+
+
 class CDPClient:
     """
     Chrome DevTools Protocol client.
     Connects to a running browser instance via WebSocket.
+
+    Includes robust retry logic with exponential backoff for production use.
     """
 
-    def __init__(self, ws_url: str = "ws://localhost:9222"):
+    def __init__(
+        self,
+        ws_url: str = "ws://localhost:9224",
+        max_retries: int = 30,
+        initial_delay: float = 1.0,
+        max_delay: float = 10.0,
+        backoff_factor: float = 1.5,
+    ):
         self.ws_url = ws_url
         self.ws: Optional[aiohttp.ClientWebSocketResponse] = None
         self.session: Optional[aiohttp.ClientSession] = None
@@ -21,77 +36,169 @@ class CDPClient:
         self._pending: Dict[int, asyncio.Future] = {}
         self._listening = False
 
-    async def connect(self):
-        """Connect to CDP WebSocket."""
-        # Get WebSocket URL from /json endpoint
-        http_url = self.ws_url.replace("ws://", "http://")
-        if not http_url.endswith("/json"):
-            http_url = f"{http_url}/json"
+        # Retry configuration
+        self.max_retries = max_retries
+        self.initial_delay = initial_delay
+        self.max_delay = max_delay
+        self.backoff_factor = backoff_factor
 
+    def _get_http_url(self) -> str:
+        """Convert WebSocket URL to HTTP URL for discovery."""
+        http_url = self.ws_url.replace("ws://", "http://").replace("wss://", "https://")
+        if http_url.endswith("/json"):
+            return http_url
+        # Remove trailing slash if present
+        http_url = http_url.rstrip("/")
+        return f"{http_url}/json"
+
+    def _rewrite_ws_url(self, ws_debug_url: str) -> str:
+        """Rewrite Chrome's localhost WebSocket URL to use our target host."""
+        import urllib.parse
+
+        # Get base URL from our configured ws_url
+        base_ws = self.ws_url.replace("http://", "ws://").replace("https://", "wss://")
+        if base_ws.endswith("/json"):
+            base_ws = base_ws[:-5]
+        base_ws = base_ws.rstrip("/")
+
+        # Extract path from Chrome's URL (e.g., /devtools/page/ABC123)
+        parsed = urllib.parse.urlparse(ws_debug_url)
+        return f"{base_ws}{parsed.path}"
+
+    async def wait_for_ready(self, timeout: float = 120.0) -> bool:
+        """
+        Wait for CDP endpoint to be ready before attempting connection.
+        Returns True if ready, False if timeout.
+        """
+        http_url = self._get_http_url().replace("/json", "/json/version")
+        headers = {"Host": "localhost"}
+        start_time = asyncio.get_event_loop().time()
+
+        logger.info(f"Waiting for CDP to be ready at {http_url} (timeout: {timeout}s)")
+
+        while (asyncio.get_event_loop().time() - start_time) < timeout:
+            try:
+                async with aiohttp.ClientSession(headers=headers) as session:
+                    async with session.get(http_url, timeout=aiohttp.ClientTimeout(total=5)) as resp:
+                        if resp.status == 200:
+                            data = await resp.json()
+                            logger.info(f"CDP ready: {data.get('Browser', 'Unknown browser')}")
+                            return True
+            except Exception as e:
+                logger.debug(f"CDP not ready yet: {e}")
+            await asyncio.sleep(2)
+
+        logger.error(f"CDP not ready after {timeout}s")
+        return False
+
+    async def connect(self):
+        """Connect to CDP WebSocket with robust retry and exponential backoff."""
+        http_url = self._get_http_url()
         logger.info(f"Connecting to CDP discovery at {http_url}")
 
         # Chrome rejects external Host headers. Force localhost.
         headers = {"Host": "localhost"}
+        delay = self.initial_delay
+        last_error = None
 
-        async with aiohttp.ClientSession(headers=headers) as session:
+        for attempt in range(1, self.max_retries + 1):
             try:
-                async with session.get(http_url) as resp:
-                    targets = await resp.json()
-                    # Find a page target
-                    page_target = next(
-                        (t for t in targets if t["type"] == "page"), None
-                    )
-                    if not page_target and targets:
-                        # Fallback to first target if no page
-                        page_target = targets[0]
+                logger.debug(f"CDP connection attempt {attempt}/{self.max_retries}")
 
-                    if not page_target:
-                        raise RuntimeError(
-                            "No debuggable pages found in Chrome/WebView"
+                # Discovery: Get list of debuggable targets
+                timeout = aiohttp.ClientTimeout(total=10)
+                async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
+                    async with session.get(http_url) as resp:
+                        if resp.status != 200:
+                            raise RuntimeError(f"CDP discovery returned status {resp.status}")
+
+                        text = await resp.text()
+                        if not text.strip():
+                            raise RuntimeError("CDP discovery returned empty response")
+
+                        try:
+                            targets = json.loads(text)
+                        except json.JSONDecodeError as e:
+                            raise RuntimeError(f"CDP discovery returned invalid JSON: {e}")
+
+                        if not isinstance(targets, list):
+                            raise RuntimeError(f"CDP discovery returned non-list: {type(targets)}")
+
+                        # Find a page target
+                        page_target = next(
+                            (t for t in targets if t.get("type") == "page"), None
                         )
+                        if not page_target and targets:
+                            page_target = targets[0]
 
-                    ws_debug_url = page_target["webSocketDebuggerUrl"]
-                    logger.info(f"Found target: {ws_debug_url}")
+                        if not page_target:
+                            raise RuntimeError("No debuggable pages found")
 
-                    # Fix WebSocket URL to point to the tunnel, not what Chrome thinks (localhost)
-                    # Replace ws://<whatever>/... with ws://<our_host>/...
-                    # We derive base from self.ws_url
-                    base_ws = self.ws_url.replace("http://", "ws://").replace(
-                        "https://", "wss://"
-                    )
-                    # Strip /json if present
-                    if base_ws.endswith("/json"):
-                        base_ws = base_ws[:-5]
+                        if "webSocketDebuggerUrl" not in page_target:
+                            raise RuntimeError(f"Target missing webSocketDebuggerUrl: {page_target}")
 
-                    # Extract the path from the original debug URL
-                    import urllib.parse
+                        ws_debug_url = page_target["webSocketDebuggerUrl"]
+                        logger.info(f"Found target: {page_target.get('title', 'untitled')} -> {ws_debug_url}")
 
-                    parsed = urllib.parse.urlparse(ws_debug_url)
+                # Rewrite URL to use our host instead of localhost
+                final_ws_url = self._rewrite_ws_url(ws_debug_url)
+                logger.info(f"Rewritten WebSocket URL: {final_ws_url}")
 
-                    # Construct new URL
-                    # If base_ws is ws://android:9224
-                    final_ws_url = f"{base_ws}{parsed.path}"
-                    logger.info(f"Rewritten WebSocket URL: {final_ws_url}")
+                # Connect WebSocket
+                self.session = aiohttp.ClientSession(headers=headers)
+                self.ws = await self.session.ws_connect(
+                    final_ws_url,
+                    timeout=30,
+                    heartbeat=30,
+                )
+                self._listening = True
+                asyncio.create_task(self._receive_messages())
 
-            except Exception as e:
-                logger.error(f"Failed to discover CDP targets: {e}")
+                # Enable required domains
+                await self.send("Page.enable")
+                await self.send("DOM.enable")
+                await self.send("Runtime.enable")
+                await self.send("Accessibility.enable")
+
+                # Validate connection is working
+                version = await self.send("Browser.getVersion")
+                logger.info(f"Connected to {version.get('product', 'Unknown')}")
+
+                return
+
+            except asyncio.CancelledError:
                 raise
+            except Exception as e:
+                last_error = e
+                logger.warning(
+                    f"CDP connection attempt {attempt}/{self.max_retries} failed: {type(e).__name__}: {e}"
+                )
 
-        self.session = aiohttp.ClientSession()
-        self.ws = await self.session.ws_connect(final_ws_url)
-        self._listening = True
+                # Clean up failed connection attempt
+                if self.session:
+                    try:
+                        await self.session.close()
+                    except Exception:
+                        pass
+                    self.session = None
+                self.ws = None
+                self._listening = False
 
-        # Start message receiver
-        asyncio.create_task(self._receive_messages())
+                if attempt < self.max_retries:
+                    logger.info(f"Retrying in {delay:.1f}s...")
+                    await asyncio.sleep(delay)
+                    delay = min(delay * self.backoff_factor, self.max_delay)
 
-        # Enable domains
-        await self.send("Page.enable")
-        await self.send("DOM.enable")
-        await self.send("Runtime.enable")
-        await self.send("Accessibility.enable")
+        raise CDPConnectionError(
+            f"Failed to connect to CDP at {self.ws_url} after {self.max_retries} attempts. "
+            f"Last error: {last_error}"
+        )
 
-    async def send(self, method: str, params: Optional[Dict] = None) -> Any:
-        """Send CDP command and wait for response."""
+    async def send(self, method: str, params: Optional[Dict] = None, timeout: float = 30.0) -> Any:
+        """Send CDP command and wait for response with timeout."""
+        if not self.ws or self.ws.closed:
+            raise RuntimeError("CDP WebSocket not connected")
+
         self._message_id += 1
         msg_id = self._message_id
 
@@ -102,32 +209,78 @@ class CDPClient:
         future = asyncio.get_event_loop().create_future()
         self._pending[msg_id] = future
 
-        await self.ws.send_json(message)
-        return await future
+        try:
+            await self.ws.send_json(message)
+            return await asyncio.wait_for(future, timeout=timeout)
+        except asyncio.TimeoutError:
+            self._pending.pop(msg_id, None)
+            raise TimeoutError(f"CDP command '{method}' timed out after {timeout}s")
 
     async def _receive_messages(self):
         """Background task to receive CDP messages."""
         try:
             async for msg in self.ws:
                 if msg.type == aiohttp.WSMsgType.TEXT:
-                    data = json.loads(msg.data)
+                    try:
+                        data = json.loads(msg.data)
+                    except json.JSONDecodeError:
+                        logger.error(f"Invalid JSON from CDP: {msg.data[:100]}")
+                        continue
+
                     if "id" in data and data["id"] in self._pending:
                         future = self._pending.pop(data["id"])
                         if "error" in data:
-                            future.set_exception(Exception(data["error"]["message"]))
+                            future.set_exception(Exception(data["error"].get("message", str(data["error"]))))
                         else:
                             future.set_result(data.get("result", {}))
+                    elif "method" in data:
+                        # CDP event - could be logged or handled
+                        logger.debug(f"CDP event: {data['method']}")
+
+                elif msg.type == aiohttp.WSMsgType.ERROR:
+                    logger.error(f"CDP WebSocket error: {msg.data}")
+                    break
+                elif msg.type == aiohttp.WSMsgType.CLOSED:
+                    logger.info("CDP WebSocket closed by server")
+                    break
+
+        except asyncio.CancelledError:
+            pass
         except Exception as e:
-            logger.error(f"CDP WebSocket error: {e}")
+            logger.error(f"CDP WebSocket receive error: {e}")
         finally:
             self._listening = False
+            # Cancel pending futures
+            for future in self._pending.values():
+                if not future.done():
+                    future.set_exception(RuntimeError("CDP connection closed"))
+            self._pending.clear()
+
+    async def is_connected(self) -> bool:
+        """Check if connection is still alive."""
+        if not self.ws or self.ws.closed or not self._listening:
+            return False
+        try:
+            await self.send("Browser.getVersion", timeout=5.0)
+            return True
+        except Exception:
+            return False
 
     async def close(self):
-        """Close CDP connection."""
-        if self.ws:
-            await self.ws.close()
-        if self.session:
-            await self.session.close()
+        """Close CDP connection gracefully."""
+        self._listening = False
+        if self.ws and not self.ws.closed:
+            try:
+                await self.ws.close()
+            except Exception as e:
+                logger.debug(f"Error closing WebSocket: {e}")
+        if self.session and not self.session.closed:
+            try:
+                await self.session.close()
+            except Exception as e:
+                logger.debug(f"Error closing session: {e}")
+        self.ws = None
+        self.session = None
 
     async def __aenter__(self):
         await self.connect()

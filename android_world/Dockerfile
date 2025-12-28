@@ -14,7 +14,7 @@ ENV PATH="${VIRTUAL_ENV}/bin:/root/.local/bin:${PATH}"
 # 1. Install s6-overlay
 #=============================
 ARG S6_OVERLAY_VERSION=3.1.6.2
-RUN apt-get update && apt-get install -y xz-utils curl && \
+RUN apt-get update && apt-get install -y xz-utils curl socat && \
     curl -L -o /tmp/s6-overlay-noarch.tar.xz https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz && \
     tar -C / -Jxpf /tmp/s6-overlay-noarch.tar.xz && \
     curl -L -o /tmp/s6-overlay-x86_64.tar.xz https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-x86_64.tar.xz && \
@@ -67,9 +67,11 @@ RUN chmod a+x /app/docker_setup/*.sh
 # We restore the s6 scripts to auto-start services
 COPY docker_setup/s6/emulator/run /etc/services.d/emulator/run
 COPY docker_setup/s6/android_world/run /etc/services.d/android_world/run
+COPY docker_setup/s6/cdp-bridge/run /etc/services.d/cdp-bridge/run
 
 RUN chmod +x /etc/services.d/emulator/run \
-             /etc/services.d/android_world/run
+             /etc/services.d/android_world/run \
+             /etc/services.d/cdp-bridge/run
 
 # Symlink SDK for internal tools
 RUN mkdir -p /opt && \
