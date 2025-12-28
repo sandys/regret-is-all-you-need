@@ -1,0 +1,11 @@
+{
+  "name": "task3-sort-bug",
+  "version": "1.0.0",
+  "description": "Product listing with sorting bug",
+  "scripts": {
+    "dev": "npx serve -l 3000 -s ."
+  },
+  "dependencies": {
+    "serve": "^14.2.0"
+  }
+}

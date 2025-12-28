@@ -13,8 +13,37 @@ from .task import Task
 
 logger = logging.getLogger(__name__)
 
-# HuggingFace dataset identifier
-SWEBENCH_MULTIMODAL_DATASET = "princeton-nlp/SWE-bench_Multimodal"
+# HuggingFace dataset identifier (canonical source)
+SWEBENCH_MULTIMODAL_DATASET = "SWE-bench/SWE-bench_Multimodal"
+
+# Repository-specific dev server commands (from spec)
+DEV_SERVER_COMMANDS = {
+    "carbon-design-system/carbon": "yarn storybook --port 3000 --ci",
+    "openlayers/openlayers": "npm run serve-examples -- --port 3000",
+    "bpmn-io/bpmn-js": "npm run dev -- --port 3000",
+    "chartjs/Chart.js": "npm run dev -- --port 3000",
+    "alibaba-fusion/next": "npm run storybook -- --port 3000 --ci",
+    "grommet/grommet": "npm run storybook -- --port 3000 --ci",
+    "processing/p5.js": "npm run dev -- --port 3000",
+    "highlightjs/highlight.js": "npm run serve-demo -- --port 3000",
+    "PrismJS/prism": "npm run serve -- --port 3000",
+    "GoogleChrome/lighthouse": "npm run start -- --port 3000",
+    "Automattic/wp-calypso": "npm run start -- --port 3000",
+    "scratchfoundation/scratch-gui": "npm run start -- --port 3000",
+    "quarto-dev/quarto-cli": "npm run dev -- --port 3000",
+    "diegomura/react-pdf": "npm run storybook -- --port 3000 --ci",
+    "markedjs/marked": "npm run serve -- --port 3000",
+    "prettier/prettier": "npm run serve -- --port 3000",
+    "eslint/eslint": "npm run serve -- --port 3000",
+}
+
+# Repository-specific install commands
+INSTALL_COMMANDS = {
+    "carbon-design-system/carbon": "yarn install --frozen-lockfile || yarn install",
+    "grommet/grommet": "yarn install",
+    "alibaba-fusion/next": "npm install --legacy-peer-deps",
+    "scratchfoundation/scratch-gui": "npm install --legacy-peer-deps",
+}
 
 
 class SWEBenchMultimodalLoader:
@@ -114,19 +143,18 @@ class SWEBenchMultimodalLoader:
         return item.get("test_cmd", "npm test")
 
     def _infer_install_cmd(self, item: dict) -> str:
-        """Infer install command."""
-        return "npm install"
+        """Infer install command based on repository."""
+        repo = item.get("repo", "")
+        return INSTALL_COMMANDS.get(repo, "npm install")
 
     def _infer_build_cmd(self, item: dict) -> str:
         """Infer build command."""
         return "npm run build"
 
     def _infer_serve_cmd(self, item: dict) -> str:
-        """Infer serve command for visual testing."""
+        """Infer serve command for visual testing from spec."""
         repo = item.get("repo", "")
-        if "Chart.js" in repo:
-            return "npm run dev"
-        return "npm run dev"
+        return DEV_SERVER_COMMANDS.get(repo, "npm run dev -- --port 3000")
 
     def _infer_serve_port(self, item: dict) -> int:
         """Infer dev server port."""

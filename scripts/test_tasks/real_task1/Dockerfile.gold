@@ -1,0 +1,14 @@
+# Gold (fixed) version of task1
+
+FROM node:18-alpine
+
+WORKDIR /app
+
+RUN echo '{"name":"task1-fixed","scripts":{"dev":"npx serve -l 3000 -s ."}}' > package.json
+RUN npm install serve
+
+# Copy the fixed HTML
+COPY gold.html index.html
+
+EXPOSE 3000
+CMD ["npm", "run", "dev"]

@@ -20,14 +20,15 @@ logger = logging.getLogger(__name__)
 
 # Default Dockerfile template for Node.js frontend tasks
 DOCKERFILE_TEMPLATE = '''
-FROM node:{node_version}-slim
+FROM node:{node_version}
 
-# Install git and curl for setup
+# Install git and enable yarn via corepack
 RUN apt-get update && apt-get install -y --no-install-recommends \\
     git \\
     curl \\
     ca-certificates \\
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \\
+    && corepack enable
 
 WORKDIR /app
 
@@ -210,14 +211,15 @@ class TaskImageBuilder:
 
         # Gold Dockerfile: clone, checkout base, apply patch
         gold_dockerfile = f'''
-FROM node:{task.node_version}-slim
+FROM node:{task.node_version}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \\
     git \\
     curl \\
     ca-certificates \\
     patch \\
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \\
+    && corepack enable
 
 WORKDIR /app
 

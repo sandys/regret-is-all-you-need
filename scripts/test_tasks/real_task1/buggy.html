@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>System Dashboard</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 40px; background: #f5f5f5; }
+        .card { background: white; padding: 24px; border-radius: 8px; max-width: 500px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        h1 { margin-top: 0; color: #333; }
+        .badge { display: inline-block; padding: 8px 16px; border-radius: 20px; margin: 4px; color: white; font-weight: bold; }
+        /* BUG: success should be green (#4caf50) but is red (#f44336) */
+        .badge-success { background: #f44336; }
+        .badge-warning { background: #ff9800; }
+        .badge-error { background: #f44336; }
+        .info { margin-top: 16px; padding: 12px; background: #ffebee; border-radius: 4px; color: #c62828; font-size: 14px; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h1>Service Status</h1>
+        <p>Current status:</p>
+        <span class="badge badge-success">API: Online</span>
+        <span class="badge badge-warning">Cache: Warming</span>
+        <span class="badge badge-error">DB: Down</span>
+        <div class="info">BUG: API badge should be GREEN, not RED!</div>
+    </div>
+</body>
+</html>

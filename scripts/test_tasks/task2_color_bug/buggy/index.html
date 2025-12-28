@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>UI Component - Color Bug</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 40px;
+            background: #f0f0f0;
+        }
+        .card {
+            background: white;
+            border-radius: 12px;
+            padding: 24px;
+            max-width: 400px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        h1 { color: #333; margin-top: 0; }
+        .status-badge {
+            display: inline-block;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-weight: bold;
+            margin: 8px 4px;
+        }
+        /* BUG: Success badge has wrong color (red instead of green) */
+        .status-success { background: #f44336; color: white; }
+        .status-warning { background: #ff9800; color: white; }
+        .status-error { background: #f44336; color: white; }
+        .info { margin-top: 16px; padding: 12px; background: #ffebee; border-radius: 8px; color: #c62828; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h1>System Status</h1>
+        <p>Current status of various services:</p>
+
+        <span class="status-badge status-success">API: Online</span>
+        <span class="status-badge status-warning">Cache: Warming</span>
+        <span class="status-badge status-error">DB: Error</span>
+
+        <div class="info">
+            BUG: The "API: Online" badge should be GREEN but it's showing RED!
+        </div>
+    </div>
+</body>
+</html>

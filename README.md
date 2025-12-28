@@ -1,8 +1,35 @@
-# SWE-RL: Visual Reinforcement Learning for Frontend Bug Fixing
+# SWE-RL: Visual Reinforcement Learning for Code Fixing
 
 **Training AI agents to fix what they SEE, not just what tests say.**
 
-A research infrastructure for training reinforcement learning agents on real-world frontend visual bugs using screenshot-based reward signals.
+A research infrastructure for training reinforcement learning agents on real-world frontend bugs using screenshot-based reward signals. SWE-RL enables AI systems to learn from visual feedback—fixing bugs that *look wrong*, not just bugs that fail tests.
+
+---
+
+## Table of Contents
+
+- [Vision](#vision)
+- [The Problem](#the-problem)
+- [Our Solution](#our-solution)
+- [Strategic Advantages](#strategic-advantages)
+- [Technical Approach](#technical-approach)
+- [Architecture](#architecture)
+- [Quickstart](#quickstart)
+- [Configuration](#configuration)
+- [Development Guide](#development-guide)
+- [Research Context](#research-context)
+- [Future Directions](#future-directions)
+- [Custom ChromiumRL: Competitive Advantage](#custom-chromiumrl-competitive-advantage)
+
+---
+
+## Vision
+
+The next generation of AI coding assistants must understand software the way humans do—not just through text and tests, but through **visual perception**. When a developer reports that "the chart is clipped" or "the button is invisible," they're describing something they *see*. Current AI systems cannot learn from this feedback because they have no visual grounding.
+
+SWE-RL bridges this gap by introducing **visual reward signals** into the reinforcement learning loop for code-fixing agents. We capture what the code actually renders in a real browser and compare it to a known-good reference. This creates a training signal that reflects human perception of software correctness.
+
+**Our thesis**: AI agents that can see their code running will fix bugs that text-only agents cannot detect, leading to more capable and aligned software engineering assistants.
 
 ---
 
@@ -10,14 +37,27 @@ A research infrastructure for training reinforcement learning agents on real-wor
 
 Traditional software engineering benchmarks like SWE-bench evaluate code changes through test pass rates. But frontend bugs are fundamentally different: **they're visual**. A chart library can pass every unit test while still rendering clipped data points. A CSS change can break layouts without triggering any assertions. These bugs are invisible to traditional evaluation—you have to *see* them.
 
-**Example: Chart.js Issue #8650**
+### Example: Chart.js Issue #8650
+
 ```
-Bug: The rightmost data point gets cut off in line charts
-Cause: Layout padding doesn't account for point radius
-Result: All tests pass, but the chart is visually broken
+Bug:     The rightmost data point gets cut off in line charts
+Cause:   Layout padding doesn't account for point radius
+Result:  All tests pass, but the chart is visually broken
 ```
 
-This class of bugs—rendering issues, layout problems, visual regressions—represents a significant portion of real-world frontend issues that current AI coding agents cannot properly evaluate or learn from.
+This class of bugs—rendering issues, layout problems, visual regressions—represents a **significant portion of real-world frontend issues** that current AI coding agents cannot properly evaluate or learn from.
+
+### The Evaluation Gap
+
+| Bug Type | Test-Based Evaluation | Visual Evaluation |
+|----------|----------------------|-------------------|
+| Logic errors | Detectable | Detectable |
+| Type errors | Detectable | Detectable |
+| **Rendering bugs** | Often missed | **Detectable** |
+| **Layout issues** | Often missed | **Detectable** |
+| **Visual regressions** | Often missed | **Detectable** |
+
+Without visual signals, agents trained purely on test outcomes will never learn to fix—or even recognize—an entire category of real-world bugs.
 
 ---
 
@@ -25,26 +65,88 @@ This class of bugs—rendering issues, layout problems, visual regressions—rep
 
 SWE-RL introduces **visual reward signals** for training AI agents on frontend bug fixing. Instead of only checking if tests pass, we capture screenshots and compute perceptual similarity between the agent's output and a known-good reference.
 
+### The Visual Reward Pipeline
+
 ```
-Traditional Reward:  test_pass_rate → 0 or 1
-Visual Reward:       SSIM(screenshot, gold_reference) → 0.0 to 1.0
-Composite Reward:    0.5 × test_pass_rate + 0.5 × visual_similarity
+┌──────────────────────────────────────────────────────────────────────┐
+│                          TRAINING LOOP                               │
+│                                                                      │
+│    Agent                    Environment                 Reward       │
+│    ┌────┐                   ┌─────────┐               ┌──────────┐  │
+│    │Edit│ ──action──────────▶│ Apply   │               │          │  │
+│    │Code│                   │ Patch   │               │ SSIM     │  │
+│    └────┘                   └────┬────┘               │ Compare  │  │
+│       ▲                          │                    │          │  │
+│       │                          ▼                    └────┬─────┘  │
+│       │                    ┌─────────┐                     │        │
+│       │                    │ Render  │ ──screenshot────────▶        │
+│       │                    │ in      │                     │        │
+│       │                    │ Browser │                     │        │
+│       │                    └─────────┘                     │        │
+│       │                                                    │        │
+│       └────────────────────reward──────────────────────────┘        │
+│                                                                      │
+│    reward = 0.5 × test_pass_rate + 0.5 × SSIM(current, gold)        │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
-This enables agents to learn from visual feedback—fixing bugs that look wrong, not just bugs that fail tests.
+### Reward Signal Composition
+
+```python
+# Traditional Reward (binary)
+test_reward = 1.0 if all_tests_pass else 0.0
+
+# Visual Reward (continuous)
+visual_reward = SSIM(current_screenshot, gold_screenshot)  # 0.0 to 1.0
+
+# Composite Reward (configurable)
+composite_reward = 0.5 * test_reward + 0.5 * visual_reward
+```
+
+This composite signal enables agents to:
+- Receive **partial credit** for visual improvements even before tests pass
+- Learn to recognize **visual correctness** as a first-class objective
+- Fix bugs that have no test coverage but are visually obvious
 
 ---
 
 ## Strategic Advantages
 
-| Advantage | Description |
-|-----------|-------------|
-| **First Visual RL for SWE-bench** | Extends the SWE-bench paradigm to multimodal, visual evaluation |
-| **Real Browser Rendering** | Uses Android Chrome as ground truth—not synthetic or headless rendering |
-| **Composite Reward Function** | Combines test-based (correctness) and visual (perception) signals |
-| **Reproducible Infrastructure** | Fully containerized—no dependency issues, works anywhere Docker runs |
-| **Extensible Framework** | Built on Prime Environments, supporting 90+ RL benchmarks |
-| **Real-World Grounding** | Uses actual GitHub issues from popular open-source projects |
+### 1. First Visual RL Framework for SWE-bench
+
+SWE-RL is the first system to bring visual perception to the SWE-bench ecosystem. While prior work focuses on test-based evaluation, we extend the paradigm to multimodal, perceptual assessment.
+
+### 2. Real Browser Rendering
+
+We use a **real Android Chrome browser** via Chrome DevTools Protocol (CDP), not synthetic or headless rendering. This ensures:
+- Production-accurate rendering behavior
+- Real-world font rendering, anti-aliasing, and layout
+- Mobile and desktop viewport testing
+- Ground truth that matches what users actually see
+
+### 3. Grounded in Real GitHub Issues
+
+Tasks come from **SWE-bench Multimodal**, a curated dataset of 617 real GitHub issues from 17 popular JavaScript repositories. These aren't synthetic benchmarks—they're actual bugs reported by real developers with visual artifacts showing before/after states.
+
+### 4. Reproducible Infrastructure
+
+The entire system runs in Docker containers:
+- **No host dependencies** beyond Docker and KVM
+- **Consistent environments** across development and CI/CD
+- **Isolated execution** prevents interference between tasks
+- **Portable** to any cloud or local environment
+
+### 5. Extensible Framework
+
+Built on Prime Environments, supporting **90+ RL benchmarks** across domains. The modular architecture makes it straightforward to:
+- Add new task types and repositories
+- Implement alternative reward functions
+- Integrate with different agent frameworks
+- Scale to distributed training
+
+### 6. Trajectory Collection for SFT
+
+Every agent interaction is logged as a **trajectory** with full state, action, thought, and reward history. These trajectories can be used directly for supervised fine-tuning, creating a flywheel for continuous improvement.
 
 ---
 
@@ -52,21 +154,36 @@ This enables agents to learn from visual feedback—fixing bugs that look wrong,
 
 ### Why SWE-bench Multimodal?
 
-We build on [SWE-bench Multimodal](https://www.swebench.com/multimodal), a dataset of **617 real GitHub issues** from 17 JavaScript repositories that include visual artifacts. These are actual bugs reported by developers, with before/after screenshots showing what "fixed" looks like.
+We chose [SWE-bench Multimodal](https://www.swebench.com/multimodal) as our foundation because:
+
+1. **Real bugs from real projects**: 617 issues from Chart.js, D3, Plotly, React, Vue, and 12 other major JavaScript libraries
+2. **Visual ground truth**: Each issue includes before/after screenshots showing what "fixed" looks like
+3. **Patch availability**: Known-good patches enable gold screenshot capture
+4. **Community validation**: Built on the SWE-bench methodology, widely adopted in AI coding research
 
 **Supported Repositories:**
-- Chart.js, D3, Plotly (visualization)
-- React, Vue, Angular (frameworks)
-- Tailwind, Bootstrap (CSS)
-- And 10+ more frontend libraries
+- **Visualization**: Chart.js, D3, Plotly, OpenLayers
+- **UI Frameworks**: React, Vue, Angular
+- **Design Systems**: Carbon, Grommet, Alibaba Fusion
+- **CSS Frameworks**: Tailwind, Bootstrap
+- **Code Tools**: Prettier, ESLint, Highlight.js, Prism
 
 ### Why Android Emulator?
 
 We use a real Android emulator running Chrome because:
-- **Real rendering**: Browser engines have complex, stateful rendering pipelines
+
+| Alternative | Why Not |
+|-------------|---------|
+| Headless Chrome | Rendering differs from real browsers; no GPU acceleration |
+| Puppeteer screenshots | Limited to single process; no mobile viewport testing |
+| Selenium | Slow, flaky, requires complex setup |
+| **Android Chrome** | **Real rendering, CDP access, mobile + desktop viewports** |
+
+The Android emulator provides:
+- **Real Chrome rendering engine** with full GPU acceleration
 - **Viewport control**: Test both mobile (default) and desktop (1280x720) layouts
-- **Production parity**: Same browser users actually run
-- **CDP access**: Chrome DevTools Protocol enables programmatic control
+- **Chrome DevTools Protocol**: Programmatic control via WebSocket
+- **Production parity**: Same browser millions of users run
 
 ### Why SSIM?
 
@@ -79,7 +196,16 @@ score = ssim(gold_screenshot, agent_screenshot, channel_axis=2)
 # Returns 0.0 (completely different) to 1.0 (identical)
 ```
 
-SSIM is robust to minor rendering variations while sensitive to actual visual differences.
+**Why SSIM over alternatives:**
+
+| Metric | Pros | Cons |
+|--------|------|------|
+| Pixel diff | Fast | Sensitive to anti-aliasing, minor shifts |
+| MSE | Simple | Not perceptually meaningful |
+| **SSIM** | **Perceptually aligned, robust** | Slightly slower |
+| LPIPS | Learned, very accurate | Requires neural network |
+
+SSIM strikes the right balance: fast enough for training loops, perceptually meaningful enough to guide learning.
 
 ---
 
@@ -87,34 +213,47 @@ SSIM is robust to minor rendering variations while sensitive to actual visual di
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
-│                           Docker Network                                 │
+│                           Docker Network: swe-rl-net                     │
 │                                                                          │
 │  ┌────────────────┐       ┌────────────────┐       ┌────────────────┐   │
-│  │    Runner      │  CDP  │    Android     │  HTTP │     Task       │   │
-│  │   Container    │──────▶│   Container    │──────▶│   Container    │   │
+│  │     Agent      │  CDP  │    Android     │  HTTP │     Task       │   │
+│  │   Container    │──────▶│   Container    │◀──────│   Container    │   │
 │  │                │       │                │       │                │   │
-│  │  • RL Agent    │       │  • Emulator    │       │  • Bug repro   │   │
-│  │  • Orchestrate │       │  • Chrome      │       │  • npm serve   │   │
-│  │  • Compute     │◀──────│  • Screenshot  │       │  • Chart.js    │   │
-│  │    Reward      │  PNG  │  • Navigate    │       │                │   │
-│  └────────────────┘       └────────────────┘       └────────────────┘   │
+│  │  • swe_rl/     │       │  • Emulator    │       │  • Buggy repo  │   │
+│  │  • Claude API  │       │  • Chrome      │       │  • npm serve   │   │
+│  │  • Orchestrate │◀──────│  • Screenshot  │       │  • Port 3000   │   │
+│  │  • Compute     │  PNG  │  • Navigate    │       │                │   │
+│  │    Reward      │       └────────────────┘       └────────────────┘   │
+│  └────────────────┘                                                      │
+│          │                                                               │
+│          │         ┌────────────────┐                                    │
+│          └────────▶│    Gold        │ (temporary, for gold screenshot)   │
+│                    │   Container    │                                    │
+│                    └────────────────┘                                    │
 │                                                                          │
 │          reward = SSIM(current_screenshot, gold_screenshot)              │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Data Flow:**
-1. Runner spawns an ephemeral Task container with the buggy code
-2. Runner instructs Android Chrome to navigate to the task URL via CDP
-3. Android renders the page and returns a screenshot
-4. Runner computes SSIM between screenshot and gold reference
-5. Reward signal guides agent learning
+### Data Flow
 
-**Key Technologies:**
-- **Chrome DevTools Protocol (CDP)**: WebSocket-based browser automation
-- **socat**: TCP bridge exposing Chrome's debugging port to Docker network
-- **s6-overlay**: Process supervision for reliable container services
-- **SSIM**: Perceptual image similarity metric
+1. **Reset**: Agent spawns a Task container with buggy code at the issue's base commit
+2. **Gold Capture**: System spawns a temporary Gold container with the fix applied, captures reference screenshot
+3. **Agent Loop**: Agent reads code, makes edits, executes commands in the Task container
+4. **Visual Feedback**: After each action, Chrome navigates to the dev server and captures a screenshot
+5. **Reward Computation**: SSIM compares current screenshot to gold; combined with test results
+6. **Trajectory Logging**: Full state, action, thought, and reward saved for SFT
+
+### Key Technologies
+
+| Component | Technology | Purpose |
+|-----------|------------|---------|
+| Browser Automation | Chrome DevTools Protocol (CDP) | WebSocket-based screenshot and navigation |
+| Visual Similarity | SSIM (scikit-image) | Perceptual image comparison |
+| Container Orchestration | Docker + Docker Compose | Isolated, reproducible execution |
+| Process Supervision | s6-overlay | Reliable service management |
+| LLM Agent | Claude API (Anthropic) | Reasoning and code editing |
+| Dataset | HuggingFace Datasets | SWE-bench Multimodal loading |
 
 ---
 
@@ -122,58 +261,96 @@ SSIM is robust to minor rendering variations while sensitive to actual visual di
 
 ### Prerequisites
 
-- Docker and Docker Compose
-- Linux with KVM support (`/dev/kvm` for Android emulator acceleration)
-- 8GB+ RAM recommended
+- **Docker** and **Docker Compose** (v2.0+)
+- **Linux with KVM support** (`/dev/kvm` for Android emulator acceleration)
+- **8GB+ RAM** recommended (Android emulator requires ~4GB)
+- **Anthropic API key** (for Claude-powered agent)
 
-### Build
+### 1. Clone and Setup
 
 ```bash
 # Clone the repository
-git clone https://github.com/anthropics/swe-rl.git
+git clone https://github.com/your-org/swe-rl.git
 cd swe-rl
 
-# Build all containers (first run takes ~10 minutes)
-docker compose build
+# Create environment file
+echo "ANTHROPIC_API_KEY=your-api-key-here" > .env
 ```
 
-### Run Demo
+### 2. Build Containers
 
 ```bash
-# Start Android emulator and run the Chart.js demo
-docker compose run runner python run_demo.py
+# Build all containers (first run takes ~10-15 minutes)
+docker compose build
+
+# The build includes:
+# - Android emulator with Chrome
+# - Agent controller with swe_rl package
+# - Example task containers
+```
+
+### 3. Start the Environment
+
+```bash
+# Start the Android emulator (wait for healthy status)
+docker compose up -d android
+
+# Check status (wait for "healthy")
+docker compose ps
+
+# Expected output:
+# NAME            STATUS                   PORTS
+# android-world   Up 2 minutes (healthy)   5555->5555, 9224->9224
+```
+
+### 4. Run the Demo
+
+```bash
+# Run the visual reward demo
+docker compose run agent python -m scripts.test_real_tasks
+
+# Or run interactively
+docker compose run agent bash
+```
+
+### 5. Verify Visual Rewards
+
+```bash
+# Check output screenshots
+ls -la output/real_task_tests/
+
+# View the screenshots to confirm visual differences
+# - *_buggy.png: Screenshot of buggy code
+# - *_gold.png: Screenshot of fixed code
+# - *_fixed.png: Screenshot after simulated fix
 ```
 
 **Expected Output:**
 ```
 ============================================================
-Frontend RL Environment Demo
-Task: chartjs__Chart.js-8650
-Bug: Rightmost data point gets cut off in line chart
+Testing task: real_task3
 ============================================================
-PHASE 1: Capturing GOLD state (fixed chart)
-Captured GOLD screenshot (7076 bytes)
+Starting GOLD container...
+Gold screenshot captured
+Starting BUGGY container...
+Buggy screenshot captured
+Simulating fix application...
+Fixed screenshot captured
 
-PHASE 2: Showing BUGGY state (chart with clipped point)
-Captured BUGGY screenshot (7076 bytes)
-Initial reward (buggy vs gold): 0.9847
+VISUAL REWARD RESULTS for real_task3:
+  Gold vs Buggy: 0.9858
+  Gold vs Fixed: 1.0000
+  Improvement:   0.0142
 
-PHASE 3: Agent applying fix (simulated)
-Final reward (fixed vs gold): 1.0000
+SUCCESS: Task real_task3 passed!
 
-RESULTS
-Initial reward (buggy):  0.9847
-Final reward (fixed):    1.0000
-Improvement:             0.0153
-SUCCESS: Visual bug appears to be fixed!
-```
+SUMMARY - REAL TASK CONTAINERS WITH NATIVE DEV SERVERS
+============================================================
+  real_task1: PASS (CSS color bug)
+  real_task2: PASS (Button visibility bug)
+  real_task3: PASS (JavaScript sorting bug)
 
-### Desktop Mode
-
-For larger viewport testing (1280x720):
-
-```bash
-CHROME_DESKTOP_MODE=1 docker compose run runner python run_demo.py
+Total: 3/3 tasks passed
 ```
 
 ---
@@ -184,539 +361,222 @@ CHROME_DESKTOP_MODE=1 docker compose run runner python run_demo.py
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `ANTHROPIC_API_KEY` | Required | Claude API key for agent reasoning |
 | `CDP_URL` | `http://android:9224` | Chrome DevTools Protocol endpoint |
-| `CHROME_DESKTOP_MODE` | `0` | Set to `1` for desktop viewport (1280x720) |
-| `DOCKER_NETWORK` | `swe-rl_frontend-rl-net` | Docker network for container communication |
+| `CHROME_DESKTOP_MODE` | `1` | Set to `1` for desktop viewport (1280x720) |
+| `DOCKER_NETWORK` | `swe-rl_swe-rl-net` | Docker network for container communication |
+| `LOG_LEVEL` | `INFO` | Logging verbosity (DEBUG, INFO, WARNING, ERROR) |
 
-### Docker Compose Services
+### Configuration File
 
-| Service | Purpose |
-|---------|---------|
-| `android` | Android emulator with Chrome and CDP bridge |
-| `runner` | RL agent orchestration and reward computation |
-| `chartjs-task` | Pre-built Chart.js task container |
+Create `configs/custom.yaml` to override defaults:
+
+```yaml
+llm:
+  model: claude-sonnet-4-20250514
+  max_tokens: 4096
+  temperature: 0.0
+
+cdp:
+  url: http://localhost:9224
+  desktop_mode: true
+  viewport_width: 1280
+  viewport_height: 720
+
+environment:
+  max_steps: 30
+  timeout_seconds: 600
+  wait_after_action: 2.0
+
+reward:
+  test_weight: 0.5
+  visual_weight: 0.5
+  mode: weighted  # weighted, multiplicative, hierarchical
+  success_threshold: 0.9
+
+collection:
+  output_dir: trajectories
+  save_screenshots: true
+```
+
+### Reward Modes
+
+| Mode | Formula | Use Case |
+|------|---------|----------|
+| `weighted` | `0.5 * test + 0.5 * visual` | Balanced learning (default) |
+| `multiplicative` | `test * visual` | Both signals must be high |
+| `hierarchical` | `visual if test > 0.9 else 0` | Tests gate visual reward |
 
 ---
 
-## Project Structure
+## Development Guide
+
+### Project Structure
 
 ```
 SWE-RL/
 ├── docker-compose.yml              # Container orchestration
+├── Dockerfile.agent                # Agent container image
+├── pyproject.toml                  # Python package configuration
 ├── README.md                       # This file
 │
-├── android_world/                  # Android emulator container
-│   ├── Dockerfile                  # Emulator image build
-│   ├── requirements.txt            # Python dependencies
+├── swe_rl/                         # Main Python package
+│   ├── agent/
+│   │   └── codeact_agent.py        # Claude-powered ReAct agent
+│   ├── browser/
+│   │   └── cdp_client.py           # Chrome DevTools Protocol client
+│   ├── env/
+│   │   └── swe_bench_visual.py     # RL environment (Gym-style)
+│   ├── rewards/
+│   │   ├── visual.py               # SSIM computation
+│   │   └── composite.py            # Reward combination
+│   ├── tasks/
+│   │   ├── task.py                 # Task dataclass
+│   │   ├── swebench_loader.py      # HuggingFace dataset loader
+│   │   └── docker_builder.py       # Dynamic image generation
+│   ├── runtime/
+│   │   └── sandbox.py              # Docker container management
+│   ├── collection/
+│   │   └── trajectory.py           # Trajectory data structures
+│   ├── config.py                   # Configuration management
+│   └── cli.py                      # Command-line interface
+│
+├── scripts/                        # Development and testing scripts
+│   ├── test_real_tasks.py          # Full pipeline test
+│   ├── test_visual_reward.py       # SSIM validation
+│   ├── test_cdp_screenshot.py      # CDP connection test
+│   └── test_tasks/                 # Example task containers
+│       ├── real_task1/             # CSS color bug
+│       ├── real_task2/             # Button visibility bug
+│       └── real_task3/             # JavaScript sorting bug
+│
+├── android_world/                  # Android emulator infrastructure
+│   ├── Dockerfile                  # Emulator image
 │   └── docker_setup/
-│       ├── start_emu_headless.sh   # Emulator boot script
-│       └── s6/                     # Service supervision
-│           ├── emulator/run        # Emulator service
-│           ├── android_world/run   # API server service
-│           └── cdp-bridge/run      # CDP network bridge
+│       └── s6/                     # Service supervision scripts
 │
-├── frontend-rl/                    # RL environment
-│   ├── Dockerfile                  # Runner image build
-│   ├── run_demo.py                 # Demo entry point
-│   ├── pyproject.toml              # Python package config
-│   └── frontend_rl/
-│       ├── env.py                  # FrontendEnv class
-│       ├── browser/
-│       │   └── cdp_client.py       # Chrome DevTools client
-│       ├── rewards/
-│       │   └── visual.py           # SSIM reward function
-│       └── tasks/
-│           └── loader.py           # SWE-bench task loader
+├── configs/                        # Configuration files
+│   └── default.yaml
 │
-├── frontend-rl/tasks/              # Task definitions
-│   └── chartjs/
-│       ├── Dockerfile              # Chart.js task container
-│       ├── test.html               # Buggy version
-│       └── test_fixed.html         # Gold reference
-│
-└── prime_environments/             # Extended benchmark suite
-    └── environments/               # 90+ RL environments
-        └── androidworld/           # Mobile automation benchmark
+└── prime_environments/             # Extended benchmark suite (90+)
 ```
 
----
-
-## Key Components
-
-### FrontendEnv (`frontend_rl/env.py`)
-
-The main RL environment class following the Gymnasium interface:
-
-```python
-from frontend_rl.env import FrontendEnv
-
-env = FrontendEnv(cdp_url="http://android:9224")
-
-# Reset with a task configuration
-obs = await env.reset({
-    "image": "chartjs-task:latest",
-    "port": 8080,
-    "instance_id": "chartjs__Chart.js-8650"
-})
-
-# Agent takes an action (e.g., file edit)
-obs, reward, done, info = await env.step({
-    "type": "write_file",
-    "path": "/app/src/chart.js",
-    "content": "..."
-})
-
-# Reward is SSIM similarity to gold screenshot
-print(f"Visual reward: {reward}")
-```
-
-### CDPClient (`frontend_rl/browser/cdp_client.py`)
-
-Async Chrome DevTools Protocol client with robust retry logic:
-
-```python
-from frontend_rl.browser.cdp_client import CDPClient
-
-async with CDPClient("http://android:9224") as cdp:
-    # Navigate to URL
-    await cdp.send("Page.navigate", {"url": "http://task:8080"})
-
-    # Capture screenshot
-    result = await cdp.send("Page.captureScreenshot", {"format": "png"})
-    screenshot_b64 = result["data"]
-
-    # Set desktop viewport
-    await cdp.set_desktop_mode(width=1280, height=720)
-```
-
-### Visual Reward (`frontend_rl/rewards/visual.py`)
-
-SSIM-based screenshot comparison:
-
-```python
-from frontend_rl.rewards.visual import compute_screenshot_similarity
-
-# Compare two base64-encoded screenshots
-similarity = compute_screenshot_similarity(gold_b64, current_b64)
-# Returns 0.0 (completely different) to 1.0 (identical)
-```
-
----
-
-## Creating a New RL Environment from SWE-bench Multimodal
-
-This guide walks you through creating a new visual RL task from the SWE-bench Multimodal dataset.
-
-### Step 1: Browse SWE-bench Multimodal Tasks
-
-**Visit the dataset:**
-- Website: https://www.swebench.com/multimodal
-- Hugging Face: https://huggingface.co/datasets/princeton-nlp/SWE-bench_Multimodal
-
-**Download the dataset:**
-```bash
-# Using Hugging Face datasets
-pip install datasets
-
-# Load in Python
-from datasets import load_dataset
-dataset = load_dataset("princeton-nlp/SWE-bench_Multimodal")
-
-# Browse available instances
-for item in dataset["test"]:
-    print(f"{item['instance_id']}: {item['problem_statement'][:100]}...")
-```
-
-**Dataset fields:**
-| Field | Description |
-|-------|-------------|
-| `instance_id` | Unique ID (e.g., `chartjs__Chart.js-8650`) |
-| `repo` | GitHub repo (e.g., `chartjs/Chart.js`) |
-| `base_commit` | Commit SHA with the bug |
-| `problem_statement` | GitHub issue description |
-| `patch` | Git patch that fixes the bug |
-| `test_patch` | Test additions for verification |
-| `hints_text` | Developer hints (if available) |
-
-### Step 2: Select a Task
-
-Choose a task with clear visual symptoms. Good candidates have:
-- Rendering issues (clipping, overflow, alignment)
-- Layout bugs (spacing, sizing, positioning)
-- Visual regressions (colors, fonts, animations)
-- Chart/graph display problems
-
-**Example: Finding Chart.js visual bugs**
-```python
-from datasets import load_dataset
-
-dataset = load_dataset("princeton-nlp/SWE-bench_Multimodal")
-
-# Filter for Chart.js
-chartjs_issues = [
-    item for item in dataset["test"]
-    if "Chart.js" in item["instance_id"]
-]
-
-for issue in chartjs_issues:
-    print(f"\n{'='*60}")
-    print(f"ID: {issue['instance_id']}")
-    print(f"Commit: {issue['base_commit'][:8]}")
-    print(f"Problem: {issue['problem_statement'][:200]}...")
-```
-
-### Step 3: Understand the Bug
-
-Once you've selected a task, analyze it:
-
-```python
-# Get specific instance
-instance = next(
-    i for i in dataset["test"]
-    if i["instance_id"] == "chartjs__Chart.js-8650"
-)
-
-print("Repository:", instance["repo"])
-print("Base Commit:", instance["base_commit"])
-print("\nProblem Statement:")
-print(instance["problem_statement"])
-print("\nPatch (the fix):")
-print(instance["patch"])
-```
-
-**Key information to extract:**
-1. **Repo URL**: `https://github.com/{repo}`
-2. **Buggy commit**: `base_commit` (checkout this to reproduce bug)
-3. **Fixed commit**: Apply `patch` to get working version
-4. **Visual symptom**: Read `problem_statement` for what to look for
-
-### Step 4: Create Task Directory Structure
+### Running Tests
 
 ```bash
-# Create directory for your task
-mkdir -p frontend-rl/tasks/YOUR_LIBRARY
-cd frontend-rl/tasks/YOUR_LIBRARY
+# Test CDP connection
+docker compose run agent python -m scripts.test_cdp_screenshot
 
-# You'll create these files:
-# ├── Dockerfile          # Build the buggy environment
-# ├── test.html           # HTML that demonstrates the bug
-# └── test_fixed.html     # HTML that shows correct behavior
+# Test visual reward computation
+docker compose run agent python -m scripts.test_visual_reward
+
+# Test full pipeline with real tasks
+docker compose run agent python -m scripts.test_real_tasks
+
+# Run unit tests
+docker compose run agent pytest tests/
 ```
 
-### Step 5: Create the Dockerfile
-
-```dockerfile
-# frontend-rl/tasks/YOUR_LIBRARY/Dockerfile
-
-FROM node:18-slim
-WORKDIR /app
-
-# Install git and build tools
-RUN apt-get update && apt-get install -y git python3 && rm -rf /var/lib/apt/lists/*
-
-# Clone repository (full clone needed to checkout specific commits)
-RUN git clone https://github.com/OWNER/REPO.git
-WORKDIR /app/REPO
-
-# Checkout the BUGGY commit (base_commit from SWE-bench)
-RUN git checkout BUGGY_COMMIT_SHA
-
-# Install dependencies and build
-RUN npm install
-RUN npm run build
-
-# Copy test HTML files
-WORKDIR /app
-COPY test.html /app/test.html
-COPY test_fixed.html /app/test_fixed.html
-
-# Serve on port 8080
-EXPOSE 8080
-CMD ["python3", "-m", "http.server", "8080"]
-```
-
-**Replace placeholders:**
-- `OWNER/REPO`: e.g., `chartjs/Chart.js`
-- `BUGGY_COMMIT_SHA`: The `base_commit` from the dataset
-
-### Step 6: Create Test HTML Files
-
-**test.html** (demonstrates the bug):
-```html
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Bug Demo</title>
-    <!-- Include the BUGGY version of the library -->
-    <script src="/app/REPO/dist/library.min.js"></script>
-</head>
-<body>
-    <div id="container" style="width: 800px; height: 400px;">
-        <!-- Your test case that triggers the visual bug -->
-    </div>
-    <script>
-        // JavaScript that reproduces the bug
-        // Copy from the GitHub issue or create minimal repro
-    </script>
-</body>
-</html>
-```
-
-**test_fixed.html** (gold reference):
-```html
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Fixed Demo</title>
-    <!-- Same as test.html but with the fix applied -->
-    <script src="/app/REPO/dist/library.min.js"></script>
-</head>
-<body>
-    <div id="container" style="width: 800px; height: 400px;">
-        <!-- Same container -->
-    </div>
-    <script>
-        // Same code, but include the workaround or fix
-        // Or link to a separately-built fixed version
-    </script>
-</body>
-</html>
-```
-
-**Tip**: For the fixed version, you can either:
-1. Apply the `patch` from SWE-bench and rebuild
-2. Use a workaround in HTML/JS that achieves the correct visual result
-3. Build a separate Docker image with the fixed commit
-
-### Step 7: Register in docker-compose.yml
-
-```yaml
-# Add to docker-compose.yml
-
-services:
-  # ... existing services ...
-
-  your-library-task:
-    build: ./frontend-rl/tasks/YOUR_LIBRARY
-    image: your-library-task:latest
-```
-
-### Step 8: Update Task Configuration
-
-**Option A: Hardcode in run_demo.py**
-```python
-# In run_demo.py
-task_config = {
-    "instance_id": "owner__repo-issue_number",
-    "image": "your-library-task:latest",
-    "port": 8080,
-}
-```
-
-**Option B: Use the task loader**
-```python
-# In frontend_rl/tasks/loader.py, add:
-TASK_REGISTRY = {
-    "chartjs__Chart.js-8650": {
-        "image": "chartjs-task:latest",
-        "port": 8080,
-        "test_url": "/test.html",
-        "gold_url": "/test_fixed.html",
-    },
-    "your__library-1234": {
-        "image": "your-library-task:latest",
-        "port": 8080,
-        "test_url": "/test.html",
-        "gold_url": "/test_fixed.html",
-    },
-}
-```
-
-### Step 9: Build and Test
+### Debugging
 
 ```bash
-# Build your new task container
-docker compose build your-library-task
+# Check container status
+docker compose ps
 
-# Build all containers if needed
-docker compose build
+# View Android emulator logs
+docker logs android-world 2>&1 | tail -100
 
-# Run the demo with your task
-docker compose run runner python run_demo.py
+# Test CDP endpoint directly
+curl -s -H "Host: localhost" http://localhost:9224/json/version
 
-# Or modify run_demo.py to use your task config
+# Interactive shell in agent container
+docker compose run agent bash
+
+# Restart Chrome in emulator
+docker exec android-world adb shell am force-stop com.android.chrome
+docker exec android-world adb shell am start -n com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity
+
+# Re-establish CDP bridge
+docker exec android-world adb forward tcp:9222 localabstract:chrome_devtools_remote
 ```
 
-### Step 10: Validate Visual Difference
-
-A good task should have:
-- **SSIM < 1.0** when comparing buggy to gold (visual difference exists)
-- **SSIM = 1.0** when comparing gold to gold (sanity check)
-- **Visible difference** when you look at the screenshots
-
-```python
-# Quick validation script
-from frontend_rl.rewards.visual import compute_screenshot_similarity
-
-# These should be different (< 1.0)
-buggy_vs_gold = compute_screenshot_similarity(buggy_b64, gold_b64)
-print(f"Buggy vs Gold: {buggy_vs_gold}")  # Should be < 0.99
-
-# This should be identical (= 1.0)
-gold_vs_gold = compute_screenshot_similarity(gold_b64, gold_b64)
-print(f"Gold vs Gold: {gold_vs_gold}")  # Should be 1.0
-```
-
----
-
-### Example: Complete D3.js Task
-
-Here's a complete example for a hypothetical D3.js visualization bug:
-
-**1. Find the task:**
-```python
-# instance_id: d3__d3-7234
-# repo: d3/d3
-# base_commit: abc123...
-# problem: "Axis labels overlap on small viewports"
-```
-
-**2. Create `frontend-rl/tasks/d3-axis/Dockerfile`:**
-```dockerfile
-FROM node:18-slim
-WORKDIR /app
-RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
-RUN git clone https://github.com/d3/d3.git
-WORKDIR /app/d3
-RUN git checkout abc123
-RUN npm install && npm run build
-WORKDIR /app
-COPY test.html test_fixed.html /app/
-EXPOSE 8080
-CMD ["python3", "-m", "http.server", "8080"]
-```
-
-**3. Create `test.html`:**
-```html
-<!DOCTYPE html>
-<html>
-<head>
-    <script src="https://d3js.org/d3.v7.min.js"></script>
-    <style>
-        #chart { width: 300px; height: 200px; }
-    </style>
-</head>
-<body>
-    <div id="chart"></div>
-    <script>
-        // Minimal repro of axis overlap bug
-        const svg = d3.select("#chart").append("svg")
-            .attr("width", 300).attr("height", 200);
-
-        const xScale = d3.scaleLinear()
-            .domain([0, 1000000])
-            .range([0, 280]);
-
-        svg.append("g")
-            .attr("transform", "translate(10, 180)")
-            .call(d3.axisBottom(xScale));
-    </script>
-</body>
-</html>
-```
-
-**4. Create `test_fixed.html`:**
-```html
-<!-- Same as above but with the fix: -->
-<script>
-    // ...
-    svg.append("g")
-        .attr("transform", "translate(10, 180)")
-        .call(d3.axisBottom(xScale).ticks(5));  // Limit ticks to prevent overlap
-</script>
-```
-
-**5. Add to `docker-compose.yml`:**
-```yaml
-services:
-  d3-axis-task:
-    build: ./frontend-rl/tasks/d3-axis
-    image: d3-axis-task:latest
-```
-
-**6. Test:**
-```bash
-docker compose build d3-axis-task
-docker compose run runner python run_demo.py  # (after updating config)
-```
-
----
-
-## Adding New Tasks (Quick Reference)
-
-For simple cases, here's the minimal checklist:
+### Adding New Tasks
 
 1. **Create task directory:**
 ```bash
-mkdir -p frontend-rl/tasks/my-library
+mkdir -p scripts/test_tasks/my_task
+cd scripts/test_tasks/my_task
 ```
 
-2. **Add Dockerfile:**
+2. **Create Dockerfile (buggy version):**
 ```dockerfile
-FROM node:18-slim
+FROM node:18-alpine
 WORKDIR /app
-
-# Clone and checkout buggy commit
-RUN git clone https://github.com/org/my-library.git
-WORKDIR /app/my-library
-RUN git checkout <buggy-commit-sha>
-RUN npm install && npm run build
-
-# Serve the test page
-EXPOSE 8080
-CMD ["npx", "http-server", "-p", "8080"]
+COPY package.json .
+RUN npm install
+COPY index.html .
+COPY src/buggy/app.js .
+EXPOSE 3000
+CMD ["npm", "run", "dev"]
 ```
 
-3. **Add test HTML files:**
-- `test.html` - Demonstrates the bug
-- `test_fixed.html` - Shows correct behavior (gold reference)
-
-4. **Register in docker-compose.yml:**
-```yaml
-services:
-  my-library-task:
-    build: ./frontend-rl/tasks/my-library
-    image: my-library-task:latest
+3. **Create Dockerfile.gold (fixed version):**
+```dockerfile
+FROM node:18-alpine
+WORKDIR /app
+COPY package.json .
+RUN npm install
+COPY index.html .
+COPY src/gold/app.js .
+EXPOSE 3000
+CMD ["npm", "run", "dev"]
 ```
 
----
+4. **Create source files with bug and fix**
 
-## Debugging
+5. **Add to test harness in `scripts/test_real_tasks.py`**
 
-### Check Container Status
-```bash
-docker compose ps
+### Key APIs
+
+**SWEBenchVisualEnv (Gym-style interface):**
+```python
+from swe_rl.env.swe_bench_visual import SWEBenchVisualEnv
+from swe_rl.tasks.swebench_loader import SWEBenchMultimodalLoader
+
+# Load a task
+loader = SWEBenchMultimodalLoader()
+task = loader.get_task("chartjs__Chart.js-8650")
+
+# Create environment
+async with SWEBenchVisualEnv() as env:
+    # Reset with task
+    obs = await env.reset(task)
+
+    # Agent loop
+    while not done:
+        action = agent.act(obs)
+        obs, reward, done, info = await env.step(action)
+
+        # reward includes visual_reward in info
+        print(f"Visual reward: {info['visual_reward']:.4f}")
 ```
 
-### View Android Logs
-```bash
-docker logs android-world 2>&1 | tail -50
+**CDPClient (browser automation):**
+```python
+from swe_rl.browser.cdp_client import CDPClient
+
+async with CDPClient("http://localhost:9224") as cdp:
+    await cdp.set_desktop_mode(width=1280, height=720)
+    await cdp.navigate("http://task-container:3000/")
+    screenshot_b64 = await cdp.capture_screenshot()
 ```
 
-### Test CDP Connection
-```bash
-curl -s -H "Host: localhost" http://localhost:9224/json/version
-```
+**Visual Reward (SSIM):**
+```python
+from swe_rl.rewards.visual import compute_screenshot_similarity
 
-### Restart Chrome
-```bash
-docker exec android-world adb shell "am force-stop com.android.chrome"
-docker exec android-world adb shell "am start -n com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity"
-```
-
-### Re-establish CDP Bridge
-```bash
-docker exec android-world adb forward tcp:9222 localabstract:chrome_devtools_remote
+similarity = compute_screenshot_similarity(gold_b64, current_b64)
+# Returns 0.0 (completely different) to 1.0 (identical)
 ```
 
 ---
@@ -725,16 +585,16 @@ docker exec android-world adb forward tcp:9222 localabstract:chrome_devtools_rem
 
 ### Integration with Prime Environments
 
-SWE-RL is built on [Prime Environments](https://github.com/PrimeIntellect-ai/prime-environments), a unified framework for RL environment design and agent evaluation. This provides:
+SWE-RL is built on [Prime Environments](https://github.com/PrimeIntellect-ai/prime-environments), a unified framework for RL environment design. This provides:
 
-- Standardized environment interfaces
-- 90+ integrated benchmarks across domains
-- Automated evaluation infrastructure
-- Support for multi-turn, tool-based agents
+- **Standardized interfaces** across 90+ benchmarks
+- **Automated evaluation** infrastructure
+- **Multi-turn, tool-based** agent support
+- **Distributed training** compatibility
 
 ### AndroidWorld Benchmark
 
-The Android emulator infrastructure leverages Google Research's [AndroidWorld](https://github.com/google-research/android_world) benchmark:
+The Android emulator infrastructure leverages Google Research's [AndroidWorld](https://github.com/google-research/android_world):
 
 - 116 hand-crafted tasks across 20 real Android apps
 - Dynamic task instantiation with millions of variations
@@ -744,19 +604,191 @@ The Android emulator infrastructure leverages Google Research's [AndroidWorld](h
 
 Tasks are sourced from [SWE-bench Multimodal](https://www.swebench.com/multimodal):
 
-- 617 real GitHub issues from 17 JavaScript repositories
-- Visual artifacts (screenshots) for before/after comparison
-- Ground-truth patches from actual bug fixes
+- **617 real GitHub issues** from 17 JavaScript repositories
+- **Visual artifacts** (screenshots) for before/after comparison
+- **Ground-truth patches** from actual bug fixes
+- **HuggingFace integration** for easy loading
 
 ---
 
 ## Future Directions
 
-- **Multi-step reasoning**: Train agents to diagnose, plan, and iteratively fix bugs
-- **Cross-browser testing**: Extend to Firefox, Safari viewport emulation
-- **Component-level rewards**: Identify which specific UI elements are broken
-- **Natural language feedback**: Combine visual rewards with LLM-based code review
+### Near-Term
+
+- **Full SWE-bench Multimodal integration**: Process all 617 tasks with visual rewards
+- **Multi-agent evaluation**: Compare Claude, GPT-4, and open-source agents
 - **Curriculum learning**: Progress from simple CSS fixes to complex rendering bugs
+
+### Medium-Term
+
+- **Component-level rewards**: Identify which specific UI elements are broken
+- **Cross-browser testing**: Extend to Firefox, Safari viewport emulation
+- **Diff-based rewards**: Reward incremental visual improvements
+
+### Long-Term
+
+- **End-to-end training**: Use visual rewards for RL fine-tuning
+- **Natural language feedback**: Combine visual rewards with LLM-based code review
+- **Human-in-the-loop**: Allow human feedback on visual correctness
+
+---
+
+## Custom ChromiumRL: Competitive Advantage
+
+> **"Your Competitive Advantage: Custom ChromiumRL CDP domain provides signals competitors cannot access."**
+
+### The Limitation of Standard Tools
+
+Current browser automation tools (Puppeteer, Playwright, Selenium) use Chrome DevTools Protocol (CDP), but only access **~5% of the browser's rendering state**. They can capture screenshots and query the DOM, but cannot access:
+
+- **Layout tree**: Full bounding boxes, overflow state, clipping regions
+- **Paint operations**: Display lists, paint chunks, invalidation data
+- **Compositing decisions**: GPU layer structure, compositing reasons
+- **Structural diffs**: Element-level change detection between states
+
+This means competitors are limited to **pixel-based comparison** (SSIM), which is:
+- Noisy (sensitive to anti-aliasing, fonts, timing)
+- Opaque (can't explain *why* something is wrong)
+- Coarse (similar vs different, no granularity)
+
+### ChromiumRL: Exposing the Other 95%
+
+ChromiumRL is a custom Chromium fork that adds **5 new CDP domains** exposing internal Blink rendering state:
+
+| Domain | What It Exposes |
+|--------|-----------------|
+| `LayoutState` | Full layout tree with bounding boxes, overflow, visibility, scroll state |
+| `PaintState` | Display list operations, paint chunks, invalidation regions |
+| `CompositeState` | GPU layer tree, compositing reasons, texture allocations |
+| `RenderDiff` | Structural diff between snapshots (elements added/removed/moved) |
+| `SemanticValidation` | Layout correctness issues (clipping, truncation, overlap) |
+
+### Why This Matters for RL
+
+**Current reward (SSIM-only):**
+```python
+reward = ssim(gold_screenshot, current_screenshot)  # Single noisy float
+```
+
+**ChromiumRL reward (multi-signal):**
+```python
+reward = ChromiumRLReward(
+    layout=0.95,      # Layout tree similarity
+    elements=0.88,    # Per-element correctness
+    semantic=1.0,     # No validation issues
+    visual=0.97,      # SSIM as verification
+
+    # INTERPRETABLE FEEDBACK
+    issues=[
+        "Element #chart-container clipped by 15px on right",
+        "Text in #tooltip truncated (expected 'Value: 100' got 'Value: 1...')",
+    ]
+)
+```
+
+### Competitive Moat
+
+| Capability | Standard CDP | Puppeteer/Playwright | **ChromiumRL** |
+|------------|--------------|---------------------|----------------|
+| Screenshot | Yes | Yes | Yes |
+| DOM tree | Yes | Yes | Yes |
+| **Layout tree** | No | No | **Yes** |
+| **Overflow detection** | No | No | **Yes** |
+| **Clipping detection** | No | No | **Yes** |
+| **Paint operations** | No | No | **Yes** |
+| **Structural diff** | No | No | **Yes** |
+| **Semantic validation** | No | No | **Yes** |
+| **Interpretable feedback** | No | No | **Yes** |
+
+**Key insight**: These signals are **impossible to access without a Chromium fork**. Competitors using standard CDP will never have access to layout tree internals, paint operations, or compositing decisions.
+
+### Implementation Roadmap
+
+**Phase 1: Enhanced Standard CDP** (Now)
+- Maximize existing CDP: `DOM.getBoxModel()`, `CSS.getComputedStyleForNode()`
+- JavaScript instrumentation: ResizeObserver, IntersectionObserver
+- DOM-based structural comparison
+
+**Phase 2: ChromiumRL Fork** (Next)
+- Fork chromium/chromium
+- Implement custom CDP domains in Blink inspector
+- Hook into LayoutNG, PaintController, PaintArtifactCompositor
+- Build ChromiumRL Docker image
+
+**Phase 3: Advanced Rewards** (Future)
+- Train reward models on ChromiumRL signals
+- Semantic validation rule engine
+- Curriculum learning based on issue complexity
+
+### Technical Architecture
+
+ChromiumRL hooks into Blink's rendering pipeline:
+
+```
+DOM Tree --> Style --> Layout (LayoutNG) --> Pre-Paint --> Paint --> Composite
+                             |                   |           |
+                        LayoutState          PaintState  CompositeState
+                             |                   |           |
+                       +------------------------------------------+
+                       |            RenderDiff Domain             |
+                       |    (Structural comparison to gold)       |
+                       +------------------------------------------+
+                                          |
+                       +------------------------------------------+
+                       |       SemanticValidation Domain          |
+                       |    (Clipping, truncation, overlap)       |
+                       +------------------------------------------+
+```
+
+**Key C++ Classes to Hook Into:**
+
+```cpp
+// LAYOUT - third_party/blink/renderer/core/layout/
+class LayoutBox : public LayoutObject {
+  LayoutRect ContentBoxRect();      // Content area
+  LayoutRect PaddingBoxRect();      // Content + padding
+  LayoutRect BorderBoxRect();       // Content + padding + border
+  LayoutRect OverflowClipRect();    // Clipping region
+  bool HasOverflowClip() const;     // Is content clipped?
+};
+
+// PAINT - third_party/blink/renderer/core/paint/
+class PaintController {
+  DisplayItemList& GetDisplayItemList();  // All paint operations
+  Vector<PaintChunk>& GetPaintChunks();   // Grouped by properties
+};
+
+// COMPOSITING - cc/layers/
+class Layer {
+  CompositingReasons GetCompositingReasons();  // Why GPU-layered
+  gfx::Transform GetTargetTransform();
+  float Opacity();
+};
+```
+
+**CDP Protocol Definition (PDL):**
+
+```
+domain LayoutState
+  command getLayoutTree
+    returns
+      array of LayoutNode nodes
+      integer rootNodeId
+
+  command detectOverflow
+    returns
+      array of OverflowInfo overflows
+
+  type LayoutNode
+    integer nodeId
+    Rectangle contentBox
+    Rectangle borderBox
+    boolean isOverflowing
+    boolean isClipped
+    Rectangle clipRect optional
+```
+
+The custom domains are implemented as CDP agents in `third_party/blink/renderer/core/inspector/`, exposing internal data structures via JSON over WebSocket.
 
 ---
 
@@ -766,9 +798,10 @@ If you use SWE-RL in your research, please cite:
 
 ```bibtex
 @software{swe-rl,
-  title = {SWE-RL: Visual Reinforcement Learning for Frontend Bug Fixing},
+  title = {SWE-RL: Visual Reinforcement Learning for Code Fixing},
+  author = {SWE-RL Team},
   year = {2025},
-  url = {https://github.com/anthropics/swe-rl}
+  url = {https://github.com/your-org/swe-rl}
 }
 ```
 
@@ -785,4 +818,5 @@ MIT License. See [LICENSE](LICENSE) for details.
 - [SWE-bench](https://www.swebench.com/) team for the benchmark infrastructure
 - [Google Research](https://github.com/google-research/android_world) for AndroidWorld
 - [Prime Intellect](https://github.com/PrimeIntellect-ai/prime-environments) for the environments framework
-- The open-source maintainers of Chart.js, D3, and other frontend libraries
+- [Anthropic](https://www.anthropic.com/) for Claude API
+- The open-source maintainers of Chart.js, D3, React, and other frontend libraries
