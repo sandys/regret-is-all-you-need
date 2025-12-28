@@ -282,6 +282,107 @@ class CDPClient:
         self.ws = None
         self.session = None
 
+    async def set_desktop_mode(
+        self,
+        width: int = 1280,
+        height: int = 720,
+        device_scale_factor: float = 1.0,
+        mobile: bool = False,
+        user_agent: str = None,
+    ):
+        """
+        Set desktop viewport and user agent via CDP Emulation.
+
+        This is the most reliable way to get desktop rendering on Android Chrome,
+        as it overrides the browser's default mobile behavior at the protocol level.
+
+        Args:
+            width: Viewport width in pixels (default: 1920)
+            height: Viewport height in pixels (default: 1080)
+            device_scale_factor: Device scale factor (default: 1.0)
+            mobile: Whether to emulate mobile (default: False for desktop)
+            user_agent: Custom user agent string (default: Chrome desktop UA)
+        """
+        if user_agent is None:
+            user_agent = (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120.0.0.0 Safari/537.36"
+            )
+
+        logger.info(f"Setting desktop mode: {width}x{height}, mobile={mobile}")
+
+        # Set device metrics (viewport size)
+        await self.send(
+            "Emulation.setDeviceMetricsOverride",
+            {
+                "width": width,
+                "height": height,
+                "deviceScaleFactor": device_scale_factor,
+                "mobile": mobile,
+            },
+        )
+
+        # Set user agent
+        await self.send(
+            "Emulation.setUserAgentOverride",
+            {
+                "userAgent": user_agent,
+            },
+        )
+
+        logger.info(f"Desktop mode set: {width}x{height}, UA={user_agent[:50]}...")
+
+    async def set_mobile_mode(
+        self,
+        width: int = 412,
+        height: int = 915,
+        device_scale_factor: float = 2.625,
+        user_agent: str = None,
+    ):
+        """
+        Set mobile viewport and user agent via CDP Emulation.
+
+        Args:
+            width: Viewport width (default: Pixel 5 width)
+            height: Viewport height (default: Pixel 5 height)
+            device_scale_factor: Device scale factor (default: Pixel 5 DPR)
+            user_agent: Custom user agent (default: Android Chrome UA)
+        """
+        if user_agent is None:
+            user_agent = (
+                "Mozilla/5.0 (Linux; Android 13; Pixel 5) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120.0.0.0 Mobile Safari/537.36"
+            )
+
+        logger.info(f"Setting mobile mode: {width}x{height}")
+
+        await self.send(
+            "Emulation.setDeviceMetricsOverride",
+            {
+                "width": width,
+                "height": height,
+                "deviceScaleFactor": device_scale_factor,
+                "mobile": True,
+            },
+        )
+
+        await self.send(
+            "Emulation.setUserAgentOverride",
+            {
+                "userAgent": user_agent,
+            },
+        )
+
+        logger.info(f"Mobile mode set: {width}x{height}")
+
+    async def clear_device_emulation(self):
+        """Clear all device emulation overrides and return to native mode."""
+        await self.send("Emulation.clearDeviceMetricsOverride")
+        await self.send("Emulation.setUserAgentOverride", {"userAgent": ""})
+        logger.info("Device emulation cleared")
+
     async def __aenter__(self):
         await self.connect()
         return self

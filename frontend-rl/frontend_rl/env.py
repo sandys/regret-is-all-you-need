@@ -14,6 +14,9 @@ logger = logging.getLogger(__name__)
 # Docker network for task containers - set by docker-compose
 DOCKER_NETWORK = os.getenv("DOCKER_NETWORK", "swe-rl_frontend-rl-net")
 
+# Desktop mode: set CHROME_DESKTOP_MODE=1 to use desktop viewport (1920x1080)
+CHROME_DESKTOP_MODE = os.getenv("CHROME_DESKTOP_MODE", "0") == "1"
+
 
 class FrontendEnv:
     """
@@ -95,6 +98,14 @@ class FrontendEnv:
                 raise CDPConnectionError(f"CDP endpoint at {cdp_url} did not become ready")
 
             await self.cdp.connect()
+
+            # Apply desktop mode if enabled
+            if CHROME_DESKTOP_MODE:
+                logger.info("Applying desktop mode via CDP Emulation...")
+                await self.cdp.set_desktop_mode()
+                # Reload the page to apply new viewport
+                await self.cdp.send("Page.navigate", {"url": "about:blank"})
+                await asyncio.sleep(1)
 
         # 4. Run setup script if provided
         if "setup_script" in task_config:

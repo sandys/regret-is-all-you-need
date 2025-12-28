@@ -15,6 +15,7 @@ services:
     environment:
       - CDP_URL=http://android:9224
       - DOCKER_NETWORK=swe-rl_frontend-rl-net
+      - CHROME_DESKTOP_MODE=${CHROME_DESKTOP_MODE:-0}
     depends_on:
       android:
         condition: service_healthy
@@ -32,6 +33,9 @@ services:
       - "9224:9224" # CDP bridge (socat exposes adb forward to network)
     networks:
       - frontend-rl-net
+    environment:
+      # Set to 1 for desktop Chrome viewport (1920x1080), 0 for mobile (default)
+      - CHROME_DESKTOP_MODE=${CHROME_DESKTOP_MODE:-0}
     healthcheck:
       test: ["CMD", "curl", "-sf", "-H", "Host: localhost", "http://127.0.0.1:9224/json/version"]
       interval: 10s
