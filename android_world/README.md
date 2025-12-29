@@ -140,9 +140,11 @@ docker buildx build --platform linux/amd64 -t android-emulator:latest .
 Note, running in a Docker container like this, on an Apple Silicon device will run quite slowly compared to running the Android
 Device and Emulator natively (because you end up running an Android Emulator inside a Linux Emulator...).
 
-### Installing APKs on Boot
+### APK Install in Docker
 
-You can pre-install APK files that will be automatically installed when the emulator boots:
+You can pre-install APK files that will be automatically installed when the emulator boots.
+
+#### Adding APKs
 
 1. **Add APKs to the directory:**
    ```bash
@@ -168,6 +170,24 @@ The `install-apks` s6 service will:
 - Log success/failure for each APK
 
 **Note:** APK files are not tracked in git (added to `.gitignore`). Add your APKs locally before building.
+
+#### Launching Installed Apps
+
+Use `adb` commands from within the Docker container to interact with installed apps:
+
+```bash
+# Get container ID
+CONTAINER_ID=$(docker ps -q --filter "ancestor=android_world:latest")
+
+# List installed packages
+docker exec $CONTAINER_ID adb shell pm list packages
+
+# Launch Firefox
+docker exec $CONTAINER_ID adb shell am start -n org.mozilla.firefox/.App
+
+# Take a screenshot
+docker exec $CONTAINER_ID adb exec-out screencap -p > screenshot.png
+```
 
 #### Recommended: Firefox for x86_64 Emulator
 
