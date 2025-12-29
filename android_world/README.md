@@ -169,6 +169,34 @@ The `install-apks` s6 service will:
 
 **Note:** APK files are not tracked in git (added to `.gitignore`). Add your APKs locally before building.
 
+#### Recommended: Firefox for x86_64 Emulator
+
+The Android emulator runs on x86_64 architecture for performance. Many APKs from app stores only include ARM native libraries and won't work. Firefox provides official x86_64 builds:
+
+```bash
+# Download Firefox x86_64 APK from Mozilla's FTP
+wget -O docker_setup/apks/firefox.apk \
+  "https://ftp.mozilla.org/pub/fenix/releases/134.0/android/fenix-134.0-android-x86_64/fenix-134.0.multi.android-x86_64.apk"
+```
+
+Browse all Firefox releases at: https://ftp.mozilla.org/pub/fenix/releases/
+
+Each release has architecture-specific builds:
+- `fenix-X.X-android-x86_64/` - **Use this for emulators**
+- `fenix-X.X-android-arm64-v8a/` - ARM64 physical devices
+- `fenix-X.X-android-armeabi-v7a/` - ARM 32-bit devices
+
+#### Split APK Bundles (XAPK/APKM)
+
+For apps distributed as split APK bundles, extract them to a subdirectory:
+
+```bash
+# Extract XAPK bundle
+unzip MyApp.xapk -d docker_setup/apks/myapp/
+
+# The install script will use: adb install-multiple -r -d <all apks>
+```
+
 ## Run the benchmark
 
 Note: **Task Step Limits Update**
