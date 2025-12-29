@@ -68,10 +68,20 @@ RUN chmod a+x /app/docker_setup/*.sh
 COPY docker_setup/s6/emulator/run /etc/services.d/emulator/run
 COPY docker_setup/s6/android_world/run /etc/services.d/android_world/run
 COPY docker_setup/s6/cdp-bridge/run /etc/services.d/cdp-bridge/run
+COPY docker_setup/s6/install-apks/run /etc/services.d/install-apks/run
+COPY docker_setup/s6/install-apks/type /etc/services.d/install-apks/type
 
 RUN chmod +x /etc/services.d/emulator/run \
              /etc/services.d/android_world/run \
-             /etc/services.d/cdp-bridge/run
+             /etc/services.d/cdp-bridge/run \
+             /etc/services.d/install-apks/run
+
+#=============================
+# 6. APKs to Install on Boot
+#=============================
+# Copy APKs to be installed when emulator boots
+# Add your .apk files to docker_setup/apks/ directory
+COPY docker_setup/apks/ /android/apks/
 
 # Symlink SDK for internal tools
 RUN mkdir -p /opt && \

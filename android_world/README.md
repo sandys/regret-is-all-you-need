@@ -140,6 +140,35 @@ docker buildx build --platform linux/amd64 -t android-emulator:latest .
 Note, running in a Docker container like this, on an Apple Silicon device will run quite slowly compared to running the Android
 Device and Emulator natively (because you end up running an Android Emulator inside a Linux Emulator...).
 
+### Installing APKs on Boot
+
+You can pre-install APK files that will be automatically installed when the emulator boots:
+
+1. **Add APKs to the directory:**
+   ```bash
+   # Copy your APK files to the apks directory
+   cp /path/to/your/app.apk docker_setup/apks/
+   ```
+
+2. **Rebuild and run:**
+   ```bash
+   docker build -t android_world:latest .
+   docker run --privileged -p 5000:5000 -it android_world:latest
+   ```
+
+3. **Verify installation:**
+   ```bash
+   # Check installation logs
+   docker logs <container-id> 2>&1 | grep install-apks
+   ```
+
+The `install-apks` s6 service will:
+- Wait for the emulator to fully boot
+- Install each APK using `adb install -r -d` (replace existing, allow downgrades)
+- Log success/failure for each APK
+
+**Note:** APK files are not tracked in git (added to `.gitignore`). Add your APKs locally before building.
+
 ## Run the benchmark
 
 Note: **Task Step Limits Update**

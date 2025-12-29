@@ -1,0 +1,69 @@
+#!/bin/bash
+exec 2>&1
+
+APK_DIR="/android/apks"
+
+echo "[install-apks] APK installation service starting..."
+
+# Wait for emulator to be fully booted
+echo "[install-apks] Waiting for emulator to boot..."
+timeout=300
+elapsed=0
+
+while [ $elapsed -lt $timeout ]; do
+    result=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+    if [ "$result" == "1" ]; then
+        echo "[install-apks] Emulator booted successfully"
+        break
+    fi
+    sleep 2
+    elapsed=$((elapsed + 2))
+done
+
+if [ "$result" != "1" ]; then
+    echo "[install-apks] ERROR: Emulator did not boot within ${timeout}s"
+    exit 1
+fi
+
+# Wait a bit more for system to stabilize
+sleep 5
+
+# Check if APK directory exists and has APKs
+if [ ! -d "$APK_DIR" ]; then
+    echo "[install-apks] No APK directory found at $APK_DIR, skipping"
+    exit 0
+fi
+
+apk_count=$(find "$APK_DIR" -name "*.apk" 2>/dev/null | wc -l)
+if [ "$apk_count" -eq 0 ]; then
+    echo "[install-apks] No APK files found in $APK_DIR, skipping"
+    exit 0
+fi
+
+echo "[install-apks] Found $apk_count APK(s) to install"
+
+# Install each APK
+installed=0
+failed=0
+
+for apk in "$APK_DIR"/*.apk; do
+    if [ -f "$apk" ]; then
+        apk_name=$(basename "$apk")
+        echo "[install-apks] Installing $apk_name..."
+
+        # Install with replace flag, allow downgrades
+        if adb install -r -d "$apk" 2>&1; then
+            echo "[install-apks] SUCCESS: $apk_name installed"
+            installed=$((installed + 1))
+        else
+            echo "[install-apks] FAILED: $apk_name installation failed"
+            failed=$((failed + 1))
+        fi
+    fi
+done
+
+echo "[install-apks] Installation complete: $installed succeeded, $failed failed"
+
+# This is a one-shot service, so we exit after installation
+# s6 will not restart it because we'll mark it as oneshot
+exit 0
