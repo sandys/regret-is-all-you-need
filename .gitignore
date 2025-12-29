@@ -231,6 +231,9 @@ credentials.json
 # -----------------------------------------------------------------------------
 # Project-specific
 # -----------------------------------------------------------------------------
+# Git worktrees
+.worktrees/
+
 # Screenshots captured during testing
 screenshots/
 *.png.tmp
