@@ -35,6 +35,59 @@ Key features of AndroidWorld include:
 
 See demo videos on our [website](https://google-research.github.io/android_world/).
 
+## Why Android Chrome?
+
+Most AI agent benchmarks train on desktop browsers. We deliberately chose Android Chrome, and here's why:
+
+### Mobile-First Reality
+
+| Metric | Desktop | Mobile |
+|--------|---------|--------|
+| Global web traffic | ~40% | **~60%** |
+| Smartphone users | - | **4B+** |
+| Primary interaction model | Mouse + keyboard | **Touch** |
+
+Training agents on desktop means training for the minority of real-world usage.
+
+### Harder Environment → More Robust Agents
+
+Android Chrome provides a more constrained environment:
+- **Limited viewport** forces agents to handle scrolling, responsive layouts
+- **Touch semantics** (tap, swipe, long-press) are richer than click
+- **Resource constraints** teach efficient interaction patterns
+
+Research shows transfer from hard→easy environments works better than easy→hard.
+
+### Capabilities Desktop Agents Lack
+
+| Capability | Desktop Chrome | Android Chrome |
+|------------|----------------|----------------|
+| Mobile web (real, not emulated) | ❌ | ✅ |
+| Native Android apps | ❌ | ✅ |
+| Touch gestures | ❌ | ✅ |
+| Cross-app workflows | ❌ | ✅ |
+| PWA install/offline behavior | ❌ Approximated | ✅ Real |
+| Mobile enterprise apps | ❌ | ✅ |
+
+### Unified Native + Web Environment
+
+AndroidWorld is unique in combining:
+- **Native Android UI** (buttons, lists, system dialogs)
+- **WebViews** embedded in apps
+- **Chrome browser** with full CDP access
+- **Cross-app interactions** (share intents, deep links)
+
+This trains agents that understand the full spectrum of modern app interactions, not just web pages.
+
+### Blue Ocean Positioning
+
+While competitors focus on desktop:
+- Claude Computer Use → Desktop
+- OpenAI Operator → Desktop
+- Browser-use agents → Desktop
+
+**AndroidWorld is the only environment training mobile-native AI agents.**
+
 ## Installation
 
 1. Set up the Android Emulator
