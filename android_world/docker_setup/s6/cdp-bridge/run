@@ -10,27 +10,45 @@ set -e
 INTERNAL_PORT=9222
 EXTERNAL_PORT=9224
 MAX_RETRIES=60
-RETRY_DELAY=2
 
 # Desktop mode option (set CHROME_DESKTOP_MODE=1 to enable)
 DESKTOP_MODE=${CHROME_DESKTOP_MODE:-0}
 
 log() { echo "[cdp-bridge] $(date '+%H:%M:%S') $*"; }
 
-# --- Wait for emulator boot ---
-wait_for_emulator() {
-    log "Waiting for emulator boot..."
-    local count=0
-    while [ $count -lt $MAX_RETRIES ]; do
-        if adb shell getprop sys.boot_completed 2>/dev/null | grep -q "1"; then
-            log "Emulator boot complete"
+# --- Exponential backoff helper (kernel-images pattern) ---
+# Usage: wait_with_backoff <max_attempts> <command>
+# Returns 0 on success, 1 on timeout
+wait_with_backoff() {
+    local max_attempts=$1
+    shift
+    local cmd="$*"
+    local attempt=0
+    local delay=0.5
+
+    while [ $attempt -lt $max_attempts ]; do
+        if eval "$cmd"; then
             return 0
         fi
-        count=$((count + 1))
-        log "Emulator not ready (attempt $count/$MAX_RETRIES)..."
-        sleep $RETRY_DELAY
+        attempt=$((attempt + 1))
+        sleep $delay
+        # Exponential backoff: 0.5, 0.75, 1.125, 1.6875... capped at 5s
+        delay=$(echo "$delay * 1.5" | bc)
+        if [ $(echo "$delay > 5" | bc) -eq 1 ]; then
+            delay=5
+        fi
     done
-    log "ERROR: Emulator boot timeout after $((MAX_RETRIES * RETRY_DELAY)) seconds"
+    return 1
+}
+
+# --- Wait for emulator boot ---
+wait_for_emulator() {
+    log "Waiting for emulator boot (with exponential backoff)..."
+    if wait_with_backoff $MAX_RETRIES 'adb shell getprop sys.boot_completed 2>/dev/null | grep -q "1"'; then
+        log "Emulator boot complete"
+        return 0
+    fi
+    log "ERROR: Emulator boot timeout"
     return 1
 }
 
@@ -43,8 +61,18 @@ ensure_browser() {
     adb shell "am force-stop com.android.chrome"
     sleep 1
 
-    # Build command line flags
+    # Build command line flags (kernel-images memory optimization patterns)
     CHROME_FLAGS="_ --disable-fre --no-default-browser-check --no-first-run --remote-debugging-port=9222"
+
+    # Memory optimization flags (from kernel-images)
+    CHROME_FLAGS="$CHROME_FLAGS --disable-features=TranslateUI"
+    CHROME_FLAGS="$CHROME_FLAGS --disable-background-networking"
+    CHROME_FLAGS="$CHROME_FLAGS --disable-sync"
+    CHROME_FLAGS="$CHROME_FLAGS --metrics-recording-only"
+    CHROME_FLAGS="$CHROME_FLAGS --disable-default-apps"
+    CHROME_FLAGS="$CHROME_FLAGS --disable-backgrounding-occluded-windows"
+    CHROME_FLAGS="$CHROME_FLAGS --disable-renderer-backgrounding"
+    CHROME_FLAGS="$CHROME_FLAGS --disable-background-timer-throttling"
 
     # Add desktop mode flags if enabled
     if [ "$DESKTOP_MODE" = "1" ]; then
@@ -104,22 +132,16 @@ setup_adb_forward() {
 
 # --- Wait for CDP to be responsive ---
 wait_for_cdp() {
-    log "Waiting for CDP to be responsive on 127.0.0.1:$INTERNAL_PORT..."
-    local count=0
+    log "Waiting for CDP to be responsive on 127.0.0.1:$INTERNAL_PORT (with exponential backoff)..."
     local max_cdp_retries=30
 
-    while [ $count -lt $max_cdp_retries ]; do
-        # Try to get CDP version endpoint
-        if curl -s --max-time 2 -H "Host: localhost" "http://127.0.0.1:$INTERNAL_PORT/json/version" >/dev/null 2>&1; then
-            log "CDP is responsive!"
-            return 0
-        fi
-        count=$((count + 1))
-        log "CDP not ready (attempt $count/$max_cdp_retries)..."
-        sleep $RETRY_DELAY
-    done
+    if wait_with_backoff $max_cdp_retries \
+        'curl -s --max-time 2 -H "Host: localhost" "http://127.0.0.1:'"$INTERNAL_PORT"'/json/version" >/dev/null 2>&1'; then
+        log "CDP is responsive!"
+        return 0
+    fi
 
-    log "ERROR: CDP timeout after $((max_cdp_retries * RETRY_DELAY)) seconds"
+    log "ERROR: CDP timeout"
     return 1
 }
 

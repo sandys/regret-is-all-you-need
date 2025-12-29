@@ -34,7 +34,6 @@ Key features of AndroidWorld include:
 * 🖥️ **Integration with MiniWoB++** web-based tasks
 
 See demo videos on our [website](https://google-research.github.io/android_world/).
-o
 
 ## Installation
 
@@ -112,23 +111,92 @@ ensure a consistent environment.
 
 **Note:** This feature is experimental and has not been extensively tested.
 
+### Quick Start with Docker Compose (Recommended)
+
+```bash
+# Build and run with resource limits
+docker compose up -d
+
+# Check health status
+curl http://localhost:5000/health
+
+# View logs
+docker compose logs -f
+
+# Stop
+docker compose down
+```
+
+### Manual Docker Build
+
 1.  **Build the Docker image:**
 
     Navigate to the root directory of the `android_world` repository and run:
     ```bash
-    docker build -t android_world:latest .
+    # With BuildKit for faster builds (recommended)
+    DOCKER_BUILDKIT=1 docker build -t android_world:latest .
     ```
 
 2.  **Run the Docker container:**
     ```bash
-    docker run --privileged -p 5000:5000 -it android_world:latest
+    docker run -d --name android_world \
+      --privileged \
+      -p 5000:5000 \
+      -p 9224:9224 \
+      --tmpfs /dev/shm:size=2g \
+      android_world:latest
     ```
     This will start the Android emulator and the FastAPI server inside the
     container. The server will be accessible on `http://localhost:5000`.
 
-3.  **Interact with the environment:**
+3.  **Wait for the container to be healthy:**
+    ```bash
+    # Check health (returns 200 when ready)
+    curl http://localhost:5000/health
+    # {"status":"healthy","emulator":"booted","cdp":"ready"}
+    ```
+
+4.  **Interact with the environment:**
     You can see the `scripts/run_suite_on_docker.py` script as an example client
     to interact with the Android environment server running in Docker.
+
+### Exposed Ports
+
+| Port | Service | Description |
+|------|---------|-------------|
+| 5000 | FastAPI | Android environment API server |
+| 9224 | CDP Bridge | Chrome DevTools Protocol for browser automation |
+| 6080 | noVNC | Web-based VNC viewer (from base image) |
+
+### Health Check
+
+The `/health` endpoint verifies:
+- Android environment is initialized
+- Emulator has fully booted (`sys.boot_completed=1`)
+- CDP bridge is ready for browser automation
+
+```bash
+# Programmatic health check
+curl -sf http://localhost:5000/health || echo "Not ready"
+```
+
+### Performance Characteristics
+
+| Metric | Typical Value |
+|--------|---------------|
+| Emulator Boot Time | ~45-60 seconds |
+| Memory Usage | ~4 GB |
+| Screenshot API | ~6 seconds |
+| Health Endpoint | <50ms |
+
+### Resource Limits (docker-compose.yml)
+
+The included `docker-compose.yml` sets sensible resource limits:
+- **Memory limit:** 6 GB
+- **Memory reservation:** 4 GB
+- **CPU limit:** 4 cores
+- **CPU reservation:** 2 cores
+- **Shared memory:** 2 GB (required for Chrome/emulator)
 
 ### Note for Apple Silicon users
 
@@ -139,6 +207,39 @@ docker buildx build --platform linux/amd64 -t android-emulator:latest .
 
 Note, running in a Docker container like this, on an Apple Silicon device will run quite slowly compared to running the Android
 Device and Emulator natively (because you end up running an Android Emulator inside a Linux Emulator...).
+
+### Chrome DevTools Protocol (CDP) Bridge
+
+The Docker image includes a CDP bridge that exposes Chrome's DevTools Protocol
+for browser automation. This enables programmatic control of Chrome running
+inside the Android emulator.
+
+```bash
+# Check CDP is available
+curl http://localhost:9224/json/version
+
+# List open tabs
+curl http://localhost:9224/json/list
+```
+
+The CDP bridge:
+- Waits for the emulator to boot before starting Chrome
+- Launches Chrome with remote debugging enabled
+- Applies memory optimization flags for better performance
+- Forwards the DevTools socket to port 9224
+
+#### Desktop Mode
+
+To run Chrome in desktop mode (useful for web testing), set the environment variable:
+
+```bash
+docker run -d --name android_world \
+  --privileged \
+  -p 5000:5000 \
+  -p 9224:9224 \
+  -e CHROME_DESKTOP_MODE=1 \
+  android_world:latest
+```
 
 ### APK Install in Docker
 

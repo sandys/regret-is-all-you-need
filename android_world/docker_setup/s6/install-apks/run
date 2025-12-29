@@ -2,6 +2,13 @@
 exec 2>&1
 
 APK_DIR="/android/apks"
+MARKER_FILE="/tmp/install-apks-done"
+
+# Prevent re-running (s6-overlay v3 oneshot workaround)
+if [ -f "$MARKER_FILE" ]; then
+    echo "[install-apks] Already completed, sleeping indefinitely..."
+    exec sleep infinity
+fi
 
 echo "[install-apks] APK installation service starting..."
 
@@ -94,6 +101,9 @@ done
 
 echo "[install-apks] Installation complete: $installed succeeded, $failed failed"
 
-# This is a one-shot service, so we exit after installation
-# s6 will not restart it because we'll mark it as oneshot
-exit 0
+# Mark as done to prevent re-running
+touch "$MARKER_FILE"
+echo "[install-apks] Marked as complete, sleeping indefinitely..."
+
+# Sleep forever instead of exit to prevent s6 restart
+exec sleep infinity

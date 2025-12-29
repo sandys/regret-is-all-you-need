@@ -19,6 +19,8 @@ and manage task execution on AndroidWorld tasks.
 """
 
 import contextlib
+import os
+import subprocess
 import typing
 from typing import Any
 
@@ -42,9 +44,11 @@ class StateResponse(pydantic.BaseModel):
 @contextlib.asynccontextmanager
 async def lifespan(fast_api_app: fastapi.FastAPI):
   """Manages the lifecycle of the Android environment and task suite."""
+  # Note: emulator_setup=False to avoid hanging on app installation
+  # Apps should be pre-installed via install-apks service or manually
   fast_api_app.state.app_android_env = env_launcher.load_and_setup_env(
       console_port=5554,
-      emulator_setup=True,
+      emulator_setup=False,
       freeze_datetime=True,
       adb_path="/opt/android/platform-tools/adb",
   )
@@ -223,12 +227,48 @@ async def close(app_android_env: AndroidEnv):
 
 @app.get("/health")
 async def health(app_android_env: AndroidEnv):
-  """Checks the health of the Android environment server."""
-  if isinstance(app_android_env, interface.AsyncEnv):
-    return {"status": "success"}
-  raise fastapi.HTTPException(
-      status_code=500, detail="Environment not initialized"
-  )
+  """Checks the health of the Android environment server.
+
+  Verifies:
+  1. Android environment is initialized
+  2. Emulator has booted (sys.boot_completed = 1)
+  3. CDP bridge is ready (/tmp/cdp-bridge-ready exists)
+  """
+  # Check 1: Environment initialized
+  if not isinstance(app_android_env, interface.AsyncEnv):
+    raise fastapi.HTTPException(
+        status_code=503, detail="Environment not initialized"
+    )
+
+  # Check 2: Emulator booted
+  try:
+    result = subprocess.run(
+        ["adb", "shell", "getprop", "sys.boot_completed"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    emulator_ok = result.stdout.strip() == "1"
+  except (subprocess.TimeoutExpired, FileNotFoundError):
+    emulator_ok = False
+
+  if not emulator_ok:
+    raise fastapi.HTTPException(
+        status_code=503, detail="Emulator not booted"
+    )
+
+  # Check 3: CDP bridge ready
+  cdp_ready = os.path.exists("/tmp/cdp-bridge-ready")
+  if not cdp_ready:
+    raise fastapi.HTTPException(
+        status_code=503, detail="CDP bridge not ready"
+    )
+
+  return {
+      "status": "healthy",
+      "emulator": "booted",
+      "cdp": "ready",
+  }
 
 
 app.include_router(suite_router)
