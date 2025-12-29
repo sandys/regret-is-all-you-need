@@ -421,6 +421,153 @@ class CDPClient:
         await self.send("Emulation.setUserAgentOverride", {"userAgent": ""})
         logger.info("Device emulation cleared")
 
+    # ============================================
+    # Performance Domain
+    # ============================================
+
+    async def enable_performance(self):
+        """Enable Performance domain for metrics collection."""
+        await self.send("Performance.enable")
+
+    async def get_performance_metrics(self) -> Dict:
+        """
+        Get runtime performance metrics.
+
+        Returns:
+            Dict with 'metrics' list containing name/value pairs
+        """
+        return await self.send("Performance.getMetrics")
+
+    # ============================================
+    # DOM Snapshot Domain
+    # ============================================
+
+    async def capture_dom_snapshot(
+        self,
+        computed_styles: list = None,
+        include_paint_order: bool = True,
+        include_dom_rects: bool = True,
+    ) -> Dict:
+        """
+        Capture complete DOM snapshot with layout information.
+
+        Args:
+            computed_styles: List of CSS properties to capture
+            include_paint_order: Include paint order information
+            include_dom_rects: Include bounding rectangles
+
+        Returns:
+            DOMSnapshot.captureSnapshot result
+        """
+        if computed_styles is None:
+            computed_styles = ["display", "visibility", "opacity", "position"]
+
+        return await self.send("DOMSnapshot.captureSnapshot", {
+            "computedStyles": computed_styles,
+            "includePaintOrder": include_paint_order,
+            "includeDOMRects": include_dom_rects,
+        })
+
+    # ============================================
+    # LayerTree Domain
+    # ============================================
+
+    async def enable_layer_tree(self):
+        """Enable LayerTree domain for compositing analysis."""
+        await self.send("LayerTree.enable")
+
+    async def get_compositing_reasons(self, layer_id: str) -> Dict:
+        """
+        Get compositing reasons for a layer.
+
+        Args:
+            layer_id: Layer ID from LayerTree
+
+        Returns:
+            Dict with compositingReasons and compositingReasonIds
+        """
+        return await self.send("LayerTree.compositingReasons", {"layerId": layer_id})
+
+    # ============================================
+    # Accessibility Domain
+    # ============================================
+
+    async def get_full_ax_tree(self, depth: int = None) -> Dict:
+        """
+        Get full accessibility tree.
+
+        Args:
+            depth: Maximum depth to return (None = full tree)
+
+        Returns:
+            Dict with 'nodes' array of AXNode objects
+        """
+        params = {}
+        if depth is not None:
+            params["depth"] = depth
+        return await self.send("Accessibility.getFullAXTree", params)
+
+    # ============================================
+    # DOM Domain Extensions
+    # ============================================
+
+    async def get_document(self, depth: int = -1) -> Dict:
+        """
+        Get the root DOM node.
+
+        Args:
+            depth: Depth of tree to return (-1 = full tree)
+
+        Returns:
+            Dict with 'root' node
+        """
+        return await self.send("DOM.getDocument", {"depth": depth})
+
+    async def get_box_model(self, node_id: int = None, backend_node_id: int = None) -> Dict:
+        """
+        Get box model for a DOM node.
+
+        Args:
+            node_id: DOM node ID
+            backend_node_id: Backend node ID (alternative)
+
+        Returns:
+            Dict with 'model' containing content, padding, border, margin boxes
+        """
+        params = {}
+        if node_id is not None:
+            params["nodeId"] = node_id
+        if backend_node_id is not None:
+            params["backendNodeId"] = backend_node_id
+        return await self.send("DOM.getBoxModel", params)
+
+    # ============================================
+    # Runtime Domain Extensions
+    # ============================================
+
+    async def evaluate(
+        self,
+        expression: str,
+        return_by_value: bool = True,
+        await_promise: bool = False,
+    ) -> Dict:
+        """
+        Evaluate JavaScript expression in page context.
+
+        Args:
+            expression: JavaScript expression to evaluate
+            return_by_value: Return result by value (vs remote object)
+            await_promise: Wait for promise resolution
+
+        Returns:
+            Dict with 'result' containing evaluation result
+        """
+        return await self.send("Runtime.evaluate", {
+            "expression": expression,
+            "returnByValue": return_by_value,
+            "awaitPromise": await_promise,
+        })
+
     async def __aenter__(self):
         await self.connect()
         return self
