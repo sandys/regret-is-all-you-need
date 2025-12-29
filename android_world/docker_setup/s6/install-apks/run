@@ -46,6 +46,7 @@ echo "[install-apks] Found $apk_count APK(s) to install"
 installed=0
 failed=0
 
+# 1. Install regular APKs (single files in root directory)
 for apk in "$APK_DIR"/*.apk; do
     if [ -f "$apk" ]; then
         apk_name=$(basename "$apk")
@@ -58,6 +59,35 @@ for apk in "$APK_DIR"/*.apk; do
         else
             echo "[install-apks] FAILED: $apk_name installation failed"
             failed=$((failed + 1))
+        fi
+    fi
+done
+
+# 2. Install split APKs (directories containing multiple APKs from XAPK bundles)
+for dir in "$APK_DIR"/*/; do
+    if [ -d "$dir" ]; then
+        dir_name=$(basename "$dir")
+        split_apks=$(find "$dir" -maxdepth 1 -name "*.apk" 2>/dev/null)
+
+        if [ -n "$split_apks" ]; then
+            echo "[install-apks] Installing split APK bundle: $dir_name"
+
+            # Build list of APK files for install-multiple
+            apk_list=""
+            for split in "$dir"/*.apk; do
+                if [ -f "$split" ]; then
+                    apk_list="$apk_list $split"
+                fi
+            done
+
+            # Install split APKs with install-multiple
+            if adb install-multiple -r -d $apk_list 2>&1; then
+                echo "[install-apks] SUCCESS: $dir_name split APK bundle installed"
+                installed=$((installed + 1))
+            else
+                echo "[install-apks] FAILED: $dir_name split APK bundle installation failed"
+                failed=$((failed + 1))
+            fi
         fi
     fi
 done
