@@ -42,6 +42,8 @@ services:
       - CHROME_DESKTOP_MODE=0
       # Memory tuning
       - EMULATOR_RAM=1536
+      # CDP socket name (predictable name for DevTools)
+      - CDP_SOCKET_NAME=android_world_devtools
 
     # Device access for KVM acceleration
     devices:

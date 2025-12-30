@@ -11,6 +11,9 @@ INTERNAL_PORT=9222
 EXTERNAL_PORT=9224
 MAX_RETRIES=60
 
+# Predictable socket name for Chrome DevTools (configurable via env var)
+CDP_SOCKET_NAME=${CDP_SOCKET_NAME:-android_world_devtools}
+
 # Desktop mode option (set CHROME_DESKTOP_MODE=1 to enable)
 DESKTOP_MODE=${CHROME_DESKTOP_MODE:-0}
 
@@ -55,16 +58,20 @@ wait_for_emulator() {
 # --- Ensure browser is running with remote debugging ---
 ensure_browser() {
     log "Ensuring browser is launched with remote debugging..."
+    log "Using DevTools socket name: $CDP_SOCKET_NAME"
 
     # Force stop Chrome to ensure it picks up command line flags
     log "Stopping Chrome..."
     adb shell "am force-stop com.android.chrome"
     sleep 1
 
-    # Build command line flags (kernel-images memory optimization patterns)
-    CHROME_FLAGS="_ --disable-fre --no-default-browser-check --no-first-run --remote-debugging-port=9222"
+    # Build command line flags
+    # NOTE: First word is ignored (argv[0]), so we use underscore
+    # Using --remote-debugging-socket-name for predictable Unix socket name
+    CHROME_FLAGS="_ --disable-fre --no-default-browser-check --no-first-run"
+    CHROME_FLAGS="$CHROME_FLAGS --remote-debugging-socket-name=$CDP_SOCKET_NAME"
 
-    # Memory optimization flags (from kernel-images)
+    # Memory optimization flags (from kernel-images patterns)
     CHROME_FLAGS="$CHROME_FLAGS --disable-features=TranslateUI"
     CHROME_FLAGS="$CHROME_FLAGS --disable-background-networking"
     CHROME_FLAGS="$CHROME_FLAGS --disable-sync"
@@ -88,10 +95,14 @@ ensure_browser() {
     fi
 
     # Set command line flags for Chrome remote debugging
-    # Format: underscore prefix followed by flags
+    # File location: /data/local/tmp/chrome-command-line
     log "Setting Chrome command line flags..."
     adb shell "echo '$CHROME_FLAGS' > /data/local/tmp/chrome-command-line"
     adb shell "chmod 666 /data/local/tmp/chrome-command-line"
+
+    # Verify the command line file
+    log "Command line flags set:"
+    adb shell "cat /data/local/tmp/chrome-command-line"
 
     # Launch Chrome using the correct activity
     log "Starting Chrome..."
@@ -107,12 +118,20 @@ ensure_browser() {
 
     # Give browser time to start and open DevTools socket
     log "Waiting for browser to initialize and create DevTools socket..."
-    sleep 8
+    sleep 5
+
+    # Verify the socket was created
+    log "Verifying DevTools socket exists..."
+    if adb shell "cat /proc/net/unix | grep -q $CDP_SOCKET_NAME"; then
+        log "DevTools socket '$CDP_SOCKET_NAME' confirmed"
+    else
+        log "WARNING: DevTools socket not found, will retry via ADB forward"
+    fi
 }
 
 # --- Setup ADB forward ---
 setup_adb_forward() {
-    log "Setting up ADB forward on port $INTERNAL_PORT..."
+    log "Setting up ADB forward: tcp:$INTERNAL_PORT -> localabstract:$CDP_SOCKET_NAME"
 
     # Remove any existing forward to avoid conflicts
     adb forward --remove tcp:$INTERNAL_PORT 2>/dev/null || true
@@ -120,13 +139,13 @@ setup_adb_forward() {
     # Small delay after removal
     sleep 1
 
-    # Create new forward
-    if ! adb forward tcp:$INTERNAL_PORT localabstract:chrome_devtools_remote; then
+    # Create new forward to our custom socket name
+    if ! adb forward tcp:$INTERNAL_PORT localabstract:$CDP_SOCKET_NAME; then
         log "ERROR: Failed to create ADB forward"
         return 1
     fi
 
-    log "ADB forward established: tcp:$INTERNAL_PORT -> localabstract:chrome_devtools_remote"
+    log "ADB forward established: tcp:$INTERNAL_PORT -> localabstract:$CDP_SOCKET_NAME"
     return 0
 }
 
