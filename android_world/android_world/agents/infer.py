@@ -265,7 +265,7 @@ class Gemini25ProWrapper(LlmWrapper, MultimodalLlmWrapper):
     temperature: Temperature for generation
   """
 
-  DEFAULT_MODEL = 'gemini-2.5-pro-preview-06-05'
+  DEFAULT_MODEL = 'gemini-2.5-pro'
 
   def __init__(
       self,
