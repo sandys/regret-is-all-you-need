@@ -42,15 +42,13 @@ services:
       - CHROME_DESKTOP_MODE=0
       # Memory tuning
       - EMULATOR_RAM=1536
-      # CDP socket name (predictable name for DevTools)
-      - CDP_SOCKET_NAME=wootzapp_world_devtools
-      # Gemini 2.5 Pro configuration
-      - GOOGLE_APPLICATION_CREDENTIALS=/app/credentials/gcp-service-account.json
-      - GCP_PROJECT_ID=lifeandhalf-24122025
+      # Gemini 2.5 Pro configuration (uses secrets from parent directory)
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/secrets/gcp-service-account.json
+      - GCP_PROJECT_ID=${GCP_PROJECT_ID:-lifeandhalf-24122025}
 
     # Volume mounts
     volumes:
-      - ./credentials:/app/credentials:ro
+      - ../secrets:/app/secrets:ro
 
     # Device access for KVM acceleration
     devices:
