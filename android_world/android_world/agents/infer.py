@@ -30,6 +30,16 @@ import numpy as np
 from PIL import Image
 import requests
 
+# Optional Vertex AI import for service account auth
+try:
+  import vertexai
+  from vertexai.generative_models import GenerativeModel, Part, Image as VertexImage
+  from vertexai.generative_models import SafetySetting, HarmCategory, HarmBlockThreshold
+  from vertexai.generative_models import GenerationConfig as VertexGenerationConfig
+  VERTEX_AI_AVAILABLE = True
+except ImportError:
+  VERTEX_AI_AVAILABLE = False
+
 
 ERROR_CALLING_LLM = 'Error calling LLM'
 
@@ -239,6 +249,140 @@ class GeminiGcpWrapper(LlmWrapper, MultimodalLlmWrapper):
       elif isinstance(item, Image.Image):
         converted.append(item)
     return converted
+
+
+class Gemini25ProWrapper(LlmWrapper, MultimodalLlmWrapper):
+  """Gemini 2.5 Pro wrapper using Vertex AI with service account auth.
+
+  This wrapper uses Vertex AI SDK which supports service account authentication
+  via GOOGLE_APPLICATION_CREDENTIALS environment variable.
+
+  Attributes:
+    model_name: Gemini model name (default: gemini-2.5-pro-preview-06-05)
+    project_id: GCP project ID
+    location: GCP region (default: us-central1)
+    max_retry: Max number of retries
+    temperature: Temperature for generation
+  """
+
+  DEFAULT_MODEL = 'gemini-2.5-pro-preview-06-05'
+
+  def __init__(
+      self,
+      model_name: str | None = None,
+      project_id: str | None = None,
+      location: str = 'us-central1',
+      max_retry: int = 3,
+      temperature: float = 0.0,
+      top_p: float = 0.95,
+      enable_safety_checks: bool = True,
+  ):
+    if not VERTEX_AI_AVAILABLE:
+      raise RuntimeError(
+          'Vertex AI SDK not installed. Run: pip install google-cloud-aiplatform'
+      )
+
+    # Check for service account credentials
+    if 'GOOGLE_APPLICATION_CREDENTIALS' not in os.environ:
+      raise RuntimeError(
+          'GOOGLE_APPLICATION_CREDENTIALS not set. '
+          'Set it to the path of your service account JSON file.'
+      )
+
+    # Get project ID from env or parameter
+    self.project_id = project_id or os.environ.get('GCP_PROJECT_ID')
+    if not self.project_id:
+      raise RuntimeError(
+          'GCP project ID not set. Either pass project_id parameter or '
+          'set GCP_PROJECT_ID environment variable.'
+      )
+
+    self.location = location
+    self.model_name = model_name or self.DEFAULT_MODEL
+    self.temperature = temperature
+    self.top_p = top_p
+    self.enable_safety_checks = enable_safety_checks
+
+    if max_retry <= 0:
+      max_retry = 3
+      print('Max_retry must be positive. Reset it to 3')
+    self.max_retry = min(max_retry, 5)
+
+    # Initialize Vertex AI
+    vertexai.init(project=self.project_id, location=self.location)
+    self.llm = GenerativeModel(self.model_name)
+
+    # Setup safety settings
+    if not enable_safety_checks:
+      self.safety_settings = [
+          SafetySetting(
+              category=HarmCategory.HARM_CATEGORY_HARASSMENT,
+              threshold=HarmBlockThreshold.OFF,
+          ),
+          SafetySetting(
+              category=HarmCategory.HARM_CATEGORY_HATE_SPEECH,
+              threshold=HarmBlockThreshold.OFF,
+          ),
+          SafetySetting(
+              category=HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT,
+              threshold=HarmBlockThreshold.OFF,
+          ),
+          SafetySetting(
+              category=HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
+              threshold=HarmBlockThreshold.OFF,
+          ),
+      ]
+    else:
+      self.safety_settings = None
+
+    # Setup generation config
+    self.generation_config = VertexGenerationConfig(
+        temperature=temperature,
+        top_p=top_p,
+        max_output_tokens=8192,
+    )
+
+    print(f'Initialized Gemini 2.5 Pro: model={self.model_name}, '
+          f'project={self.project_id}, location={self.location}')
+
+  def predict(
+      self,
+      text_prompt: str,
+  ) -> tuple[str, Optional[bool], Any]:
+    return self.predict_mm(text_prompt, [])
+
+  def predict_mm(
+      self,
+      text_prompt: str,
+      images: list[np.ndarray],
+  ) -> tuple[str, Optional[bool], Any]:
+    counter = self.max_retry
+    retry_delay = 1.0
+    output = None
+
+    # Build content list
+    contents = [text_prompt]
+    for image in images:
+      # Convert numpy array to bytes
+      img_bytes = array_to_jpeg_bytes(image)
+      contents.append(Part.from_data(img_bytes, mime_type='image/jpeg'))
+
+    while counter > 0:
+      try:
+        output = self.llm.generate_content(
+            contents,
+            safety_settings=self.safety_settings,
+            generation_config=self.generation_config,
+        )
+        return output.text, True, output
+      except Exception as e:  # pylint: disable=broad-exception-caught
+        counter -= 1
+        print(f'Error calling Gemini 2.5 Pro, will retry in {retry_delay}s: {e}')
+        if counter > 0:
+          time.sleep(retry_delay)
+          retry_delay *= 2
+
+    return ERROR_CALLING_LLM, None, None
 
 
 class Gpt4Wrapper(LlmWrapper, MultimodalLlmWrapper):
