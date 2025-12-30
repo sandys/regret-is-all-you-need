@@ -43,7 +43,7 @@ services:
       # Memory tuning
       - EMULATOR_RAM=1536
       # CDP socket name (predictable name for DevTools)
-      - CDP_SOCKET_NAME=android_world_devtools
+      - CDP_SOCKET_NAME=wootzapp_world_devtools
 
     # Device access for KVM acceleration
     devices:

@@ -12,7 +12,7 @@ EXTERNAL_PORT=9224
 MAX_RETRIES=60
 
 # Predictable socket name for Chrome DevTools (configurable via env var)
-CDP_SOCKET_NAME=${CDP_SOCKET_NAME:-android_world_devtools}
+CDP_SOCKET_NAME=${CDP_SOCKET_NAME:-wootzapp_world_devtools}
 
 # Desktop mode option (set CHROME_DESKTOP_MODE=1 to enable)
 DESKTOP_MODE=${CHROME_DESKTOP_MODE:-0}
