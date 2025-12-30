@@ -26,3 +26,7 @@ poetry.lock
 
 # APK files (large binaries, add to docker_setup/apks/ but don't track)
 *.apk
+
+# Credentials (never commit)
+credentials/*.json
+!credentials/.gitignore
