@@ -18,6 +18,7 @@ A research infrastructure for training reinforcement learning agents on real-wor
 - [Architecture](#architecture)
 - [Quickstart](#quickstart)
 - [Configuration](#configuration)
+- [Browser Selection](#browser-selection)
 - [Development Guide](#development-guide)
 - [Research Context](#research-context)
 - [Future Directions](#future-directions)
@@ -640,6 +641,112 @@ collection:
 
 ---
 
+## Browser Selection
+
+SWE-RL supports multiple browsers for visual reward capture. Currently supported:
+
+| Browser | Package | Status |
+|---------|---------|--------|
+| **Chrome** (default) | `com.android.chrome` | Fully supported |
+| **WootzApp** | `com.wootzapp.web` | Experimental (see notes) |
+
+### Option 1: Environment Variable (Recommended)
+
+Set the `BROWSER` environment variable before starting containers:
+
+```bash
+# Use Chrome (default)
+BROWSER=chrome docker compose up -d
+
+# Use WootzApp
+BROWSER=wootzapp docker compose up -d
+```
+
+Or in your `.env` file:
+
+```bash
+# .env
+BROWSER=chrome
+```
+
+### Option 2: Python API
+
+Use the `BrowserManager` class for programmatic control:
+
+```python
+from swe_rl.browser import BrowserManager, switch_browser
+
+# Create manager for a specific browser
+manager = BrowserManager(browser="chrome")  # or "wootzapp"
+
+# Get CDP client
+cdp = await manager.get_cdp_client()
+
+# Check current browser
+print(manager.get_browser_info())
+# {'browser': 'chrome', 'name': 'Chrome', 'package': 'com.android.chrome', ...}
+
+# Switch browser at runtime
+switch_browser("wootzapp")
+```
+
+### Option 3: Manual Switching
+
+For debugging or manual testing:
+
+```bash
+# Switch to Chrome
+docker exec android-world bash -c '
+adb shell am force-stop com.wootzapp.web
+adb shell am start -n com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity -d about:blank
+sleep 3
+adb forward --remove-all
+adb forward tcp:9222 localabstract:chrome_devtools_remote
+'
+
+# Switch to WootzApp
+docker exec android-world bash -c '
+adb shell am force-stop com.android.chrome
+adb shell dumpsys deviceidle whitelist +com.wootzapp.web
+adb shell am start -n com.wootzapp.web/com.google.android.apps.chrome.Main -d about:blank
+sleep 3
+adb forward --remove-all
+adb forward tcp:9222 localabstract:chrome_devtools_remote
+'
+```
+
+### Verify Current Browser
+
+```bash
+# Check which browser is connected via CDP
+curl -s http://localhost:9224/json/version | grep -E "Android-Package|Browser"
+
+# Chrome output:
+#   "Android-Package": "com.android.chrome",
+#   "Browser": "Chrome/109.0.5414.123",
+
+# WootzApp output:
+#   "Android-Package": "com.wootzapp.web",
+#   "Browser": "Chrome/127.0.6498.0",
+```
+
+### WootzApp Notes
+
+WootzApp is an experimental browser with some limitations:
+
+1. **Offline-first mode**: WootzApp aggressively caches pages for offline access. This can interfere with loading task containers. The `deviceidle whitelist` command helps but may need to be re-run.
+
+2. **Network access**: WootzApp requires being added to the Android deviceidle whitelist for reliable network access:
+   ```bash
+   adb shell dumpsys deviceidle whitelist +com.wootzapp.web
+   ```
+
+3. **CDP compatibility**: CDP works but some operations (like screenshots) may be slower than Chrome.
+
+**Recommendation**: Use Chrome for production RL training. WootzApp is useful for testing browser compatibility.
+
+---
+
 ## Development Guide
 
 ### Project Structure
@@ -656,7 +763,8 @@ SWE-RL/
 │   │   └── codeact_agent.py        # Claude-powered ReAct agent
 │   ├── browser/
 │   │   ├── cdp_client.py           # Chrome DevTools Protocol client
-│   │   └── web_vitals.py           # Core Web Vitals JS injection
+│   │   ├── web_vitals.py           # Core Web Vitals JS injection
+│   │   └── browser_manager.py      # Multi-browser switching (Chrome/WootzApp)
 │   ├── env/
 │   │   └── swe_bench_visual.py     # RL environment (Gym-style)
 │   ├── rewards/                    # Multi-signal reward modules
