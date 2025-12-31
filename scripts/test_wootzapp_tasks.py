@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Test SWE-RL visual rewards with WootzApp browser.
+
+WootzApp requires special network bridging:
+- socat: container localhost:3001 -> task container IP:3000
+- adb reverse: emulator localhost:3000 -> container localhost:3001
+"""
+
+import asyncio
+import base64
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import docker
+from swe_rl.browser.cdp_client import CDPClient
+from swe_rl.rewards import compute_screenshot_similarity
+
+TASKS_DIR = Path(__file__).parent / "test_tasks"
+
+
+def get_container_ip(container) -> str:
+    """Get container IP address on Docker network."""
+    container.reload()
+    networks = container.attrs.get("NetworkSettings", {}).get("Networks", {})
+    for net in networks.values():
+        ip = net.get("IPAddress")
+        if ip:
+            return ip
+    return ""
+
+
+def setup_bridge(container_ip: str, android_container: str = "android_world-android_world-1"):
+    """Set up socat bridge and adb reverse for WootzApp to reach task container."""
+    # Kill existing socat on port 3001
+    subprocess.run(
+        ["docker", "exec", android_container, "pkill", "-f", "TCP-LISTEN:3001"],
+        capture_output=True
+    )
+    time.sleep(0.5)
+    
+    # Start socat bridge: container localhost:3001 -> task container
+    subprocess.run(
+        ["docker", "exec", "-d", android_container, 
+         "socat", f"TCP-LISTEN:3001,bind=127.0.0.1,reuseaddr,fork", f"TCP:{container_ip}:3000"],
+        capture_output=True
+    )
+    time.sleep(1)
+    
+    # Setup adb reverse: emulator localhost:3000 -> container localhost:3001
+    subprocess.run(
+        ["docker", "exec", android_container, "adb", "reverse", "tcp:3000", "tcp:3001"],
+        capture_output=True
+    )
+    print(f"  Bridge: emulator:3000 -> container:3001 -> {container_ip}:3000")
+
+
+async def wait_for_server(container_ip: str, timeout: float = 30.0, android_container: str = "android_world-android_world-1") -> bool:
+    """Wait for task server to be ready (checked from android container)."""
+    start = time.time()
+    while (time.time() - start) < timeout:
+        result = subprocess.run(
+            ["docker", "exec", android_container, "curl", "-s", f"http://{container_ip}:3000/"],
+            capture_output=True, text=True
+        )
+        if result.returncode == 0 and "<!DOCTYPE" in result.stdout:
+            return True
+        await asyncio.sleep(1)
+    return False
+
+
+async def test_task(client: docker.DockerClient, cdp: CDPClient, task_name: str, task_dir: Path) -> dict:
+    """Test a single task with WootzApp."""
+    print(f"\n{'='*60}")
+    print(f"Testing: {task_name}")
+    print(f"{'='*60}")
+    
+    results = {"task": task_name, "success": False}
+    
+    try:
+        # Build images
+        buggy_tag = f"swe-test:{task_name}-buggy"
+        gold_tag = f"swe-test:{task_name}-gold"
+        
+        print("Building images...")
+        client.images.build(path=str(task_dir), dockerfile="Dockerfile", tag=buggy_tag, rm=True)
+        client.images.build(path=str(task_dir), dockerfile="Dockerfile.gold", tag=gold_tag, rm=True)
+        
+        # === GOLD ===
+        print("Starting GOLD container...")
+        gold_container = client.containers.run(
+            gold_tag,
+            name=f"{task_name}-gold-{int(time.time())}",
+            detach=True,
+            network="swe-rl_swe-rl-net",
+        )
+        await asyncio.sleep(2)
+        
+        gold_ip = get_container_ip(gold_container)
+        if not await wait_for_server(gold_ip):
+            raise RuntimeError("Gold server not ready")
+        
+        setup_bridge(gold_ip)
+        await cdp.navigate("http://localhost:3000/", wait_time=3)
+        gold_screenshot = await cdp.capture_screenshot()
+        print(f"  Captured GOLD screenshot")
+        
+        gold_container.stop()
+        gold_container.remove()
+        
+        # === BUGGY ===
+        print("Starting BUGGY container...")
+        buggy_container = client.containers.run(
+            buggy_tag,
+            name=f"{task_name}-buggy-{int(time.time())}",
+            detach=True,
+            network="swe-rl_swe-rl-net",
+        )
+        await asyncio.sleep(2)
+        
+        buggy_ip = get_container_ip(buggy_container)
+        if not await wait_for_server(buggy_ip):
+            raise RuntimeError("Buggy server not ready")
+        
+        setup_bridge(buggy_ip)
+        await cdp.navigate("http://localhost:3000/", wait_time=3)
+        buggy_screenshot = await cdp.capture_screenshot()
+        print(f"  Captured BUGGY screenshot")
+        
+        buggy_container.stop()
+        buggy_container.remove()
+        
+        # === FIXED (using gold again to simulate fix) ===
+        print("Starting FIXED container...")
+        fixed_container = client.containers.run(
+            gold_tag,
+            name=f"{task_name}-fixed-{int(time.time())}",
+            detach=True,
+            network="swe-rl_swe-rl-net",
+        )
+        await asyncio.sleep(2)
+        
+        fixed_ip = get_container_ip(fixed_container)
+        if not await wait_for_server(fixed_ip):
+            raise RuntimeError("Fixed server not ready")
+        
+        setup_bridge(fixed_ip)
+        await cdp.navigate("http://localhost:3000/", wait_time=3)
+        fixed_screenshot = await cdp.capture_screenshot()
+        print(f"  Captured FIXED screenshot")
+        
+        fixed_container.stop()
+        fixed_container.remove()
+        
+        # Compute rewards
+        buggy_reward = compute_screenshot_similarity(gold_screenshot, buggy_screenshot)
+        fixed_reward = compute_screenshot_similarity(gold_screenshot, fixed_screenshot)
+        
+        results["buggy_visual"] = buggy_reward
+        results["fixed_visual"] = fixed_reward
+        results["improvement"] = fixed_reward - buggy_reward
+        results["success"] = fixed_reward > buggy_reward
+        
+        print(f"\nResults:")
+        print(f"  Buggy vs Gold: {buggy_reward:.4f}")
+        print(f"  Fixed vs Gold: {fixed_reward:.4f}")
+        print(f"  Improvement:   {results['improvement']:+.4f}")
+        print(f"  Status: {'PASS' if results['success'] else 'FAIL'}")
+        
+        # Save screenshots
+        output_dir = Path("output/wootzapp_tests")
+        output_dir.mkdir(parents=True, exist_ok=True)
+        (output_dir / f"{task_name}_gold.png").write_bytes(base64.b64decode(gold_screenshot))
+        (output_dir / f"{task_name}_buggy.png").write_bytes(base64.b64decode(buggy_screenshot))
+        (output_dir / f"{task_name}_fixed.png").write_bytes(base64.b64decode(fixed_screenshot))
+        
+    except Exception as e:
+        print(f"ERROR: {e}")
+        results["error"] = str(e)
+    
+    return results
+
+
+async def main():
+    print("="*60)
+    print("WootzApp Visual Reward Test")
+    print("="*60)
+    
+    client = docker.from_env()
+    cdp = CDPClient(ws_url="http://localhost:9224")
+    
+    # Setup WootzApp
+    print("\nSetting up WootzApp...")
+    subprocess.run(["docker", "exec", "android_world-android_world-1", "bash", "-c", 
+        "adb shell am force-stop com.wootzapp.web; "
+        "adb shell dumpsys deviceidle whitelist +com.wootzapp.web; "
+        "adb shell am start -n com.wootzapp.web/com.google.android.apps.chrome.Main"
+    ], capture_output=True)
+    time.sleep(3)
+    
+    subprocess.run(["docker", "exec", "android_world-android_world-1", "bash", "-c",
+        "adb forward --remove-all; adb forward tcp:9222 localabstract:chrome_devtools_remote"
+    ], capture_output=True)
+    
+    try:
+        await cdp.wait_for_ready(timeout=30)
+        await cdp.connect()
+        await cdp.set_desktop_mode(width=1280, height=720)
+        print("CDP connected to WootzApp")
+        
+        # Test tasks
+        tasks = [
+            {"name": "real_task1", "dir": TASKS_DIR / "real_task1"},
+            {"name": "real_task2", "dir": TASKS_DIR / "real_task2"},
+            {"name": "real_task3", "dir": TASKS_DIR / "real_task3"},
+        ]
+        
+        all_results = []
+        for task in tasks:
+            if task["dir"].exists():
+                result = await test_task(client, cdp, task["name"], task["dir"])
+                all_results.append(result)
+        
+        # Summary
+        print("\n" + "="*60)
+        print("SUMMARY")
+        print("="*60)
+        success_count = sum(1 for r in all_results if r.get("success"))
+        for r in all_results:
+            status = "PASS" if r.get("success") else "FAIL"
+            imp = r.get("improvement", 0)
+            print(f"{r['task']}: {imp:+.4f} ({status})")
+        print(f"\nTotal: {success_count}/{len(all_results)} passed")
+        
+        # Save results
+        output_dir = Path("output/wootzapp_tests")
+        output_dir.mkdir(parents=True, exist_ok=True)
+        with open(output_dir / "results.json", "w") as f:
+            json.dump(all_results, f, indent=2)
+        
+    finally:
+        await cdp.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

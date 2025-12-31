@@ -14,6 +14,8 @@ services:
     volumes:
       - ./secrets:/app/secrets:ro
     environment:
+      # Browser selection: "chrome" or "wootzapp" (default: chrome)
+      - BROWSER=${BROWSER:-chrome}
       - CHROME_DESKTOP_MODE=${CHROME_DESKTOP_MODE:-1}
       # GCP credentials for Gemini API
       - GOOGLE_APPLICATION_CREDENTIALS=/app/secrets/gcp-service-account.json

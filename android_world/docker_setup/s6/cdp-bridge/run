@@ -5,23 +5,43 @@ set -e
 # ============================================
 # CDP Bridge Service
 # Exposes Chrome DevTools Protocol to network
+# Supports Chrome and WootzApp browsers
 # ============================================
 
 INTERNAL_PORT=9222
 EXTERNAL_PORT=9224
 MAX_RETRIES=60
 
-# Predictable socket name for Chrome DevTools (configurable via env var)
-CDP_SOCKET_NAME=${CDP_SOCKET_NAME:-wootzapp_world_devtools}
+# Browser selection: "chrome" or "wootzapp" (default: chrome)
+BROWSER=${BROWSER:-chrome}
 
 # Desktop mode option (set CHROME_DESKTOP_MODE=1 to enable)
 DESKTOP_MODE=${CHROME_DESKTOP_MODE:-0}
 
 log() { echo "[cdp-bridge] $(date '+%H:%M:%S') $*"; }
 
-# --- Exponential backoff helper (kernel-images pattern) ---
-# Usage: wait_with_backoff <max_attempts> <command>
-# Returns 0 on success, 1 on timeout
+# --- Browser Configuration ---
+case "$BROWSER" in
+    wootzapp|WootzApp|WOOTZAPP)
+        BROWSER_PACKAGE="com.wootzapp.web"
+        BROWSER_ACTIVITY="com.wootzapp.web/com.google.android.apps.chrome.Main"
+        BROWSER_NAME="WootzApp"
+        # WootzApp uses standard chrome_devtools_remote socket
+        CDP_SOCKET_NAME="chrome_devtools_remote"
+        COMMAND_LINE_FILE="/data/local/tmp/wootzapp-command-line"
+        ;;
+    chrome|Chrome|CHROME|*)
+        BROWSER_PACKAGE="com.android.chrome"
+        BROWSER_ACTIVITY="com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity"
+        BROWSER_NAME="Chrome"
+        CDP_SOCKET_NAME="chrome_devtools_remote"
+        COMMAND_LINE_FILE="/data/local/tmp/chrome-command-line"
+        ;;
+esac
+
+log "Browser: $BROWSER_NAME ($BROWSER_PACKAGE)"
+
+# --- Exponential backoff helper ---
 wait_with_backoff() {
     local max_attempts=$1
     shift
@@ -35,7 +55,6 @@ wait_with_backoff() {
         fi
         attempt=$((attempt + 1))
         sleep $delay
-        # Exponential backoff: 0.5, 0.75, 1.125, 1.6875... capped at 5s
         delay=$(echo "$delay * 1.5" | bc)
         if [ $(echo "$delay > 5" | bc) -eq 1 ]; then
             delay=5
@@ -46,7 +65,7 @@ wait_with_backoff() {
 
 # --- Wait for emulator boot ---
 wait_for_emulator() {
-    log "Waiting for emulator boot (with exponential backoff)..."
+    log "Waiting for emulator boot..."
     if wait_with_backoff $MAX_RETRIES 'adb shell getprop sys.boot_completed 2>/dev/null | grep -q "1"'; then
         log "Emulator boot complete"
         return 0
@@ -57,71 +76,55 @@ wait_for_emulator() {
 
 # --- Ensure browser is running with remote debugging ---
 ensure_browser() {
-    log "Ensuring browser is launched with remote debugging..."
-    log "Using DevTools socket name: $CDP_SOCKET_NAME"
+    log "Ensuring $BROWSER_NAME is launched with remote debugging..."
 
-    # Force stop Chrome to ensure it picks up command line flags
-    log "Stopping Chrome..."
-    adb shell "am force-stop com.android.chrome"
+    # Force stop browser
+    log "Stopping $BROWSER_NAME..."
+    adb shell "am force-stop $BROWSER_PACKAGE"
     sleep 1
 
+    # WootzApp-specific: Add to deviceidle whitelist (required for network access)
+    if [ "$BROWSER_PACKAGE" = "com.wootzapp.web" ]; then
+        log "Adding WootzApp to deviceidle whitelist (required for network)..."
+        adb shell "dumpsys deviceidle whitelist +$BROWSER_PACKAGE"
+    fi
+
     # Build command line flags
-    # NOTE: First word is ignored (argv[0]), so we use underscore
-    # Using --remote-debugging-socket-name for predictable Unix socket name
-    CHROME_FLAGS="_ --disable-fre --no-default-browser-check --no-first-run"
-    CHROME_FLAGS="$CHROME_FLAGS --remote-debugging-socket-name=$CDP_SOCKET_NAME"
+    BROWSER_FLAGS="_ --disable-fre --no-default-browser-check --no-first-run"
 
-    # Memory optimization flags (from kernel-images patterns)
-    CHROME_FLAGS="$CHROME_FLAGS --disable-features=TranslateUI"
-    CHROME_FLAGS="$CHROME_FLAGS --disable-background-networking"
-    CHROME_FLAGS="$CHROME_FLAGS --disable-sync"
-    CHROME_FLAGS="$CHROME_FLAGS --metrics-recording-only"
-    CHROME_FLAGS="$CHROME_FLAGS --disable-default-apps"
-    CHROME_FLAGS="$CHROME_FLAGS --disable-backgrounding-occluded-windows"
-    CHROME_FLAGS="$CHROME_FLAGS --disable-renderer-backgrounding"
-    CHROME_FLAGS="$CHROME_FLAGS --disable-background-timer-throttling"
+    # Memory optimization flags
+    BROWSER_FLAGS="$BROWSER_FLAGS --disable-features=TranslateUI"
+    BROWSER_FLAGS="$BROWSER_FLAGS --disable-background-networking"
+    BROWSER_FLAGS="$BROWSER_FLAGS --disable-sync"
+    BROWSER_FLAGS="$BROWSER_FLAGS --metrics-recording-only"
+    BROWSER_FLAGS="$BROWSER_FLAGS --disable-default-apps"
+    BROWSER_FLAGS="$BROWSER_FLAGS --disable-backgrounding-occluded-windows"
+    BROWSER_FLAGS="$BROWSER_FLAGS --disable-renderer-backgrounding"
+    BROWSER_FLAGS="$BROWSER_FLAGS --disable-background-timer-throttling"
 
-    # Add desktop mode flags if enabled
+    # Desktop mode flags
     if [ "$DESKTOP_MODE" = "1" ]; then
-        log "Desktop mode ENABLED - adding desktop viewport flags..."
-        # Desktop viewport: 1920x1080, disable mobile emulation
-        CHROME_FLAGS="$CHROME_FLAGS --force-device-scale-factor=1 --window-size=1920,1080"
-
-        # Set desktop user agent via Chrome preferences
-        DESKTOP_UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36"
-        adb shell "settings put global debug_user_agent '$DESKTOP_UA'" 2>/dev/null || true
+        log "Desktop mode ENABLED"
+        BROWSER_FLAGS="$BROWSER_FLAGS --force-device-scale-factor=1 --window-size=1920,1080"
     else
         log "Desktop mode disabled (mobile viewport)"
     fi
 
-    # Set command line flags for Chrome remote debugging
-    # File location: /data/local/tmp/chrome-command-line
-    log "Setting Chrome command line flags..."
-    adb shell "echo '$CHROME_FLAGS' > /data/local/tmp/chrome-command-line"
-    adb shell "chmod 666 /data/local/tmp/chrome-command-line"
+    # Set command line flags
+    log "Setting command line flags in $COMMAND_LINE_FILE"
+    adb shell "echo '$BROWSER_FLAGS' > $COMMAND_LINE_FILE"
+    adb shell "chmod 666 $COMMAND_LINE_FILE"
 
-    # Verify the command line file
-    log "Command line flags set:"
-    adb shell "cat /data/local/tmp/chrome-command-line"
+    # Launch browser
+    log "Starting $BROWSER_NAME..."
+    adb shell "am start -n $BROWSER_ACTIVITY -d about:blank"
 
-    # Launch Chrome using the correct activity
-    log "Starting Chrome..."
-    adb shell "am start -n com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity -d about:blank"
-
-    # If desktop mode, also request desktop site via content settings
-    if [ "$DESKTOP_MODE" = "1" ]; then
-        sleep 2
-        log "Enabling 'Request desktop site' preference..."
-        # Enable desktop site globally via Chrome's content settings
-        adb shell "content call --uri content://com.android.chrome.browser/settings --method update --arg request_desktop_site --extra value:b:true" 2>/dev/null || true
-    fi
-
-    # Give browser time to start and open DevTools socket
-    log "Waiting for browser to initialize and create DevTools socket..."
+    # Give browser time to start
+    log "Waiting for browser to initialize..."
     sleep 5
 
-    # Verify the socket was created
-    log "Verifying DevTools socket exists..."
+    # Verify socket was created
+    log "Verifying DevTools socket..."
     if adb shell "cat /proc/net/unix | grep -q $CDP_SOCKET_NAME"; then
         log "DevTools socket '$CDP_SOCKET_NAME' confirmed"
     else
@@ -133,30 +136,30 @@ ensure_browser() {
 setup_adb_forward() {
     log "Setting up ADB forward: tcp:$INTERNAL_PORT -> localabstract:$CDP_SOCKET_NAME"
 
-    # Remove any existing forward to avoid conflicts
-    adb forward --remove tcp:$INTERNAL_PORT 2>/dev/null || true
-
-    # Small delay after removal
+    adb forward --remove-all 2>/dev/null || true
     sleep 1
 
-    # Create new forward to our custom socket name
     if ! adb forward tcp:$INTERNAL_PORT localabstract:$CDP_SOCKET_NAME; then
         log "ERROR: Failed to create ADB forward"
         return 1
     fi
 
-    log "ADB forward established: tcp:$INTERNAL_PORT -> localabstract:$CDP_SOCKET_NAME"
+    log "ADB forward established"
     return 0
 }
 
 # --- Wait for CDP to be responsive ---
 wait_for_cdp() {
-    log "Waiting for CDP to be responsive on 127.0.0.1:$INTERNAL_PORT (with exponential backoff)..."
+    log "Waiting for CDP to be responsive..."
     local max_cdp_retries=30
 
     if wait_with_backoff $max_cdp_retries \
         'curl -s --max-time 2 -H "Host: localhost" "http://127.0.0.1:'"$INTERNAL_PORT"'/json/version" >/dev/null 2>&1'; then
         log "CDP is responsive!"
+
+        # Log browser version
+        VERSION=$(curl -s "http://127.0.0.1:$INTERNAL_PORT/json/version" | grep -o '"Browser":"[^"]*"' | cut -d'"' -f4)
+        log "Connected to: $VERSION"
         return 0
     fi
 
@@ -167,7 +170,7 @@ wait_for_cdp() {
 # --- Cleanup handler ---
 cleanup() {
     log "Cleaning up..."
-    adb forward --remove tcp:$INTERNAL_PORT 2>/dev/null || true
+    adb forward --remove-all 2>/dev/null || true
     exit 0
 }
 
@@ -175,20 +178,17 @@ trap cleanup SIGTERM SIGINT
 
 # --- Main Execution ---
 log "CDP Bridge Service starting..."
+log "Browser selection: $BROWSER_NAME"
 
 wait_for_emulator || exit 1
 ensure_browser
 setup_adb_forward || exit 1
 wait_for_cdp || exit 1
 
-# Create ready indicator file
-touch /tmp/cdp-bridge-ready
-log "CDP Bridge ready indicator created at /tmp/cdp-bridge-ready"
+# Create ready indicator file with browser info
+echo "$BROWSER_NAME" > /tmp/cdp-bridge-ready
+log "CDP Bridge ready ($BROWSER_NAME)"
 
 log "Starting socat bridge: 0.0.0.0:$EXTERNAL_PORT -> 127.0.0.1:$INTERNAL_PORT"
-log "External clients can now connect to port $EXTERNAL_PORT"
 
-# Run socat in foreground (s6 requirement - must not background)
-# fork: handle multiple connections
-# reuseaddr: allow quick restart
 exec socat TCP-LISTEN:$EXTERNAL_PORT,bind=0.0.0.0,reuseaddr,fork TCP:127.0.0.1:$INTERNAL_PORT

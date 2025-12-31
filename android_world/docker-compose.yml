@@ -39,6 +39,8 @@ services:
     environment:
       - EMULATOR_NAME=Pixel_6_API_33
       - EMULATOR_DEVICE=pixel_6
+      # Browser selection: "chrome" or "wootzapp" (default: chrome)
+      - BROWSER=${BROWSER:-chrome}
       - CHROME_DESKTOP_MODE=0
       # Memory tuning
       - EMULATOR_RAM=1536

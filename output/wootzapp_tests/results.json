@@ -1,0 +1,17 @@
+[
+  {
+    "task": "real_task1",
+    "success": false,
+    "error": "CDP command 'Page.captureScreenshot' timed out after 30.0s"
+  },
+  {
+    "task": "real_task2",
+    "success": false,
+    "error": "CDP command 'Page.captureScreenshot' timed out after 30.0s"
+  },
+  {
+    "task": "real_task3",
+    "success": false,
+    "error": "CDP command 'Page.captureScreenshot' timed out after 30.0s"
+  }
+]
