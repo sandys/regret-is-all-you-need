@@ -329,7 +329,7 @@ async def test_task_multi_signal(
             gold_tag,
             name=f"{task_name}-gold-{int(time.time())}",
             detach=True,
-            network="swe-rl_swe-rl-net",
+            network="swe-rl-net",
         )
         await asyncio.sleep(2)
 
@@ -364,7 +364,7 @@ async def test_task_multi_signal(
             buggy_tag,
             name=f"{task_name}-buggy-{int(time.time())}",
             detach=True,
-            network="swe-rl_swe-rl-net",
+            network="swe-rl-net",
         )
         await asyncio.sleep(2)
 
@@ -399,7 +399,7 @@ async def test_task_multi_signal(
             gold_tag,
             name=f"{task_name}-fixed-{int(time.time())}",
             detach=True,
-            network="swe-rl_swe-rl-net",
+            network="swe-rl-net",
         )
         await asyncio.sleep(2)
 

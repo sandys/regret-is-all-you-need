@@ -1,0 +1,25 @@
+#!/bin/bash
+# Enforce .venv/ as the only allowed virtual environment directory name
+#
+# Install this hook by running:
+#   cp scripts/hooks/pre-commit .git/hooks/pre-commit
+#   chmod +x .git/hooks/pre-commit
+
+FORBIDDEN_VENV_DIRS=("env" "venv" "ENV")
+
+for dir in "${FORBIDDEN_VENV_DIRS[@]}"; do
+    if [ -d "$dir" ]; then
+        echo "ERROR: Found forbidden virtual environment directory: $dir/"
+        echo ""
+        echo "This project requires virtual environments to be named .venv/"
+        echo "Please rename or remove '$dir/' and use '.venv/' instead:"
+        echo ""
+        echo "  rm -rf $dir"
+        echo "  python -m venv .venv"
+        echo "  source .venv/bin/activate"
+        echo ""
+        exit 1
+    fi
+done
+
+exit 0
