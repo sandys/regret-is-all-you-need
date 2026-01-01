@@ -78,7 +78,7 @@ class BrowserManager:
         self,
         browser: Optional[str] = None,
         cdp_url: str = "http://localhost:9224",
-        android_container: str = "android_world-android_world-1",
+        android_container: str = "android-world",
     ):
         """
         Initialize the browser manager.
@@ -216,7 +216,7 @@ class BrowserManager:
         return [b.value for b in BrowserType]
 
 
-def switch_browser(browser: str, android_container: str = "android_world-android_world-1") -> bool:
+def switch_browser(browser: str, android_container: str = "android-world") -> bool:
     """
     Switch to a different browser at runtime.
 

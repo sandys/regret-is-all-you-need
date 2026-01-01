@@ -210,20 +210,22 @@ async def main():
     print("\nCleaning up orphaned containers...")
     cleanup_test_containers(client)
 
-    # Setup WootzApp
-    print("\nSetting up WootzApp...")
-    subprocess.run(["docker", "exec", "android-world", "bash", "-c", 
-        "adb shell am force-stop com.wootzapp.web; "
-        "adb shell dumpsys deviceidle whitelist +com.wootzapp.web; "
-        "adb shell am start -n com.wootzapp.web/com.google.android.apps.chrome.Main"
-    ], capture_output=True)
-    time.sleep(3)
-    
+    # Setup WootzApp with remote debugging enabled
     # Use CDP_SOCKET_NAME from environment (matches docker-compose.yml)
-    # WootzApp supports custom socket names via --remote-debugging-socket-name
     socket_name = os.getenv("CDP_SOCKET_NAME", "wootzapp_world_devtools")
+    print(f"\nSetting up WootzApp (socket: {socket_name})...")
     subprocess.run(["docker", "exec", "android-world", "bash", "-c",
-        f"adb forward --remove-all; adb forward tcp:9222 localabstract:{socket_name}"
+        "adb shell am force-stop com.wootzapp.web; "
+        f"adb shell 'echo \"_ --enable-remote-debugging --remote-debugging-socket-name={socket_name}\" > /data/local/tmp/chrome-command-line'; "
+        "adb shell chmod 666 /data/local/tmp/chrome-command-line; "
+        "adb shell dumpsys deviceidle whitelist +com.wootzapp.web; "
+        "adb shell am start -n com.wootzapp.web/com.google.android.apps.chrome.Main -d about:blank"
+    ], capture_output=True)
+    time.sleep(5)
+
+    # Set up ADB forward for CDP
+    subprocess.run(["docker", "exec", "android-world", "bash", "-c",
+        f"adb forward tcp:9222 localabstract:{socket_name}"
     ], capture_output=True)
     
     try:

@@ -518,7 +518,40 @@ python scripts/test_real_tasks.py
 docker compose run agent bash
 ```
 
-### 5. Verify Multi-Signal Rewards
+### 5. Clean Shutdown
+
+```bash
+# Stop all containers and remove network
+docker compose down --remove-orphans
+
+# Verify cleanup (should show no orphaned containers)
+docker ps -a | grep -E 'gold|buggy|fixed' || echo "Clean!"
+```
+
+### Network Architecture
+
+The project uses a single Docker network `swe-rl-net` for all containers:
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  docker-compose.yml (single source of truth)                │
+│                                                             │
+│  Networks:                                                  │
+│    swe-rl-net:                                              │
+│      name: swe-rl-net  ← Explicit name, no prefix           │
+│                                                             │
+│  Services:                                                  │
+│    android:     Android emulator + CDP bridge               │
+│                                                             │
+│  Test containers (created by Python scripts):               │
+│    task-gold-*, task-buggy-*, task-fixed-*                  │
+│    (automatically cleaned up by test scripts)               │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Note:** The network uses `name: swe-rl-net` to prevent Docker Compose from prefixing it with the project name. This ensures consistency between the compose file and Python scripts that create test containers dynamically.
+
+### 6. Verify Multi-Signal Rewards
 
 ```bash
 # Check output screenshots and results
@@ -584,7 +617,7 @@ Total: 3/3 tasks passed
 | `ANTHROPIC_API_KEY` | Required | Claude API key for agent reasoning |
 | `CDP_URL` | `http://android:9224` | Chrome DevTools Protocol endpoint |
 | `CHROME_DESKTOP_MODE` | `1` | Set to `1` for desktop viewport (1280x720) |
-| `DOCKER_NETWORK` | `swe-rl_swe-rl-net` | Docker network for container communication |
+| `DOCKER_NETWORK` | `swe-rl-net` | Docker network for container communication |
 | `LOG_LEVEL` | `INFO` | Logging verbosity (DEBUG, INFO, WARNING, ERROR) |
 
 ### Configuration File
@@ -732,18 +765,32 @@ curl -s http://localhost:9224/json/version | grep -E "Android-Package|Browser"
 
 ### WootzApp Notes
 
-WootzApp is an experimental browser with some limitations:
+WootzApp is an experimental browser with some specific requirements:
 
-1. **Offline-first mode**: WootzApp aggressively caches pages for offline access. This can interfere with loading task containers. The `deviceidle whitelist` command helps but may need to be re-run.
-
-2. **Network access**: WootzApp requires being added to the Android deviceidle whitelist for reliable network access:
+1. **Network access**: WootzApp requires being added to the Android deviceidle whitelist:
    ```bash
    adb shell dumpsys deviceidle whitelist +com.wootzapp.web
    ```
 
-3. **CDP compatibility**: CDP works but some operations (like screenshots) may be slower than Chrome.
+2. **Custom CDP socket**: WootzApp supports custom socket names via `--remote-debugging-socket-name`. Configure via `CDP_SOCKET_NAME` environment variable (default: `wootzapp_world_devtools`).
 
-**Recommendation**: Use Chrome for production RL training. WootzApp is useful for testing browser compatibility.
+3. **Critical gotcha - Command line file path**: Both Chrome and WootzApp read flags from the **same file**:
+   ```
+   /data/local/tmp/chrome-command-line
+   ```
+
+   WootzApp does NOT use `/data/local/tmp/wootzapp-command-line`. This was discovered by extracting strings from the APK - the constant `COMMAND_LINE_FILE = "chrome-command-line"` is inherited from Chromium.
+
+   The command-line file format must start with an underscore:
+   ```bash
+   echo '_ --enable-remote-debugging --remote-debugging-socket-name=wootzapp_world_devtools' > /data/local/tmp/chrome-command-line
+   chmod 666 /data/local/tmp/chrome-command-line
+   ```
+
+4. **Emulator requirement**: The emulator must be `userdebug` build type for command-line flags to be read. Check with:
+   ```bash
+   adb shell getprop ro.build.type  # Should return "userdebug"
+   ```
 
 ---
 
