@@ -113,10 +113,13 @@ wait_for_emulator() {
 ensure_browser() {
     log "Ensuring $BROWSER_NAME is launched with remote debugging..."
 
-    # Force stop browser
+    # Force stop the browser to ensure it picks up command line flags
     log "Stopping $BROWSER_NAME..."
-    adb shell "am force-stop $BROWSER_PACKAGE"
+    adb shell "am force-stop $BROWSER_PACKAGE" 2>/dev/null || true
     sleep 1
+
+    # NOTE: Do NOT use 'pm clear' - it prevents DevTools socket from being created
+    # The working version (58931b8) did not clear app data
 
     # WootzApp-specific setup
     if [ "$BROWSER_PACKAGE" = "com.wootzapp.web" ]; then
@@ -124,8 +127,8 @@ ensure_browser() {
         adb shell "dumpsys deviceidle whitelist +$BROWSER_PACKAGE"
     fi
 
-    # Build command line flags
-    BROWSER_FLAGS="_ --disable-fre --no-default-browser-check --no-first-run"
+    # Build command line flags - keep minimal like working commit (58931b8)
+    BROWSER_FLAGS="_ --disable-fre --no-default-browser-check --no-first-run --remote-debugging-port=9222"
 
     # Add custom socket name for WootzApp (Chrome ignores this flag)
     if [ "$USE_CUSTOM_SOCKET" = "true" ]; then
@@ -133,22 +136,10 @@ ensure_browser() {
         BROWSER_FLAGS="$BROWSER_FLAGS --remote-debugging-socket-name=$CDP_SOCKET_NAME"
     fi
 
-    # Memory optimization flags
-    BROWSER_FLAGS="$BROWSER_FLAGS --disable-features=TranslateUI"
-    BROWSER_FLAGS="$BROWSER_FLAGS --disable-background-networking"
-    BROWSER_FLAGS="$BROWSER_FLAGS --disable-sync"
-    BROWSER_FLAGS="$BROWSER_FLAGS --metrics-recording-only"
-    BROWSER_FLAGS="$BROWSER_FLAGS --disable-default-apps"
-    BROWSER_FLAGS="$BROWSER_FLAGS --disable-backgrounding-occluded-windows"
-    BROWSER_FLAGS="$BROWSER_FLAGS --disable-renderer-backgrounding"
-    BROWSER_FLAGS="$BROWSER_FLAGS --disable-background-timer-throttling"
-
     # Desktop mode flags
     if [ "$DESKTOP_MODE" = "1" ]; then
         log "Desktop mode ENABLED"
         BROWSER_FLAGS="$BROWSER_FLAGS --force-device-scale-factor=1 --window-size=1920,1080"
-    else
-        log "Desktop mode disabled (mobile viewport)"
     fi
 
     # Set command line flags
@@ -160,17 +151,19 @@ ensure_browser() {
     log "Starting $BROWSER_NAME..."
     adb shell "am start -n $BROWSER_ACTIVITY -d about:blank"
 
-    # Give browser time to start
+    # Give browser time to start and create DevTools socket
+    # (Working version 58931b8 used simple 8-second sleep)
     log "Waiting for browser to initialize..."
-    sleep 5
+    sleep 8
 
-    # Verify socket was created
-    log "Verifying DevTools socket..."
-    if adb shell "cat /proc/net/unix | grep -q $CDP_SOCKET_NAME"; then
+    # Verify socket exists
+    if adb shell "cat /proc/net/unix" 2>/dev/null | grep -q "$CDP_SOCKET_NAME"; then
         log "DevTools socket '$CDP_SOCKET_NAME' confirmed"
-    else
-        log "WARNING: DevTools socket not found, will retry via ADB forward"
+        return 0
     fi
+
+    log "WARNING: DevTools socket not found"
+    return 1
 }
 
 # --- Setup ADB forward ---
@@ -217,15 +210,36 @@ cleanup() {
 
 trap cleanup SIGTERM SIGINT
 
+# --- Setup everything and return success if CDP is working ---
+setup_cdp() {
+    ensure_browser || return 1
+    setup_adb_forward || return 1
+    wait_for_cdp || return 1
+    return 0
+}
+
 # --- Main Execution ---
 log "CDP Bridge Service starting..."
 log "Browser selection: $BROWSER_NAME"
 
 wait_for_emulator || exit 1
 verify_browser_installed || exit 1
-ensure_browser
-setup_adb_forward || exit 1
-wait_for_cdp || exit 1
+
+# Try to setup CDP with retries
+MAX_SETUP_RETRIES=5
+for attempt in $(seq 1 $MAX_SETUP_RETRIES); do
+    log "Setup attempt $attempt/$MAX_SETUP_RETRIES..."
+    if setup_cdp; then
+        log "CDP setup successful on attempt $attempt"
+        break
+    fi
+    if [ $attempt -eq $MAX_SETUP_RETRIES ]; then
+        log "FATAL: CDP setup failed after $MAX_SETUP_RETRIES attempts"
+        exit 1
+    fi
+    log "Retrying in 5 seconds..."
+    sleep 5
+done
 
 # Create ready indicator file with browser info
 echo "$BROWSER_NAME" > /tmp/cdp-bridge-ready
@@ -233,4 +247,31 @@ log "CDP Bridge ready ($BROWSER_NAME)"
 
 log "Starting socat bridge: 0.0.0.0:$EXTERNAL_PORT -> 127.0.0.1:$INTERNAL_PORT"
 
-exec socat TCP-LISTEN:$EXTERNAL_PORT,bind=0.0.0.0,reuseaddr,fork TCP:127.0.0.1:$INTERNAL_PORT
+# Run socat in background and monitor CDP health
+socat TCP-LISTEN:$EXTERNAL_PORT,bind=0.0.0.0,reuseaddr,fork TCP:127.0.0.1:$INTERNAL_PORT &
+SOCAT_PID=$!
+
+# Monitor CDP health - restart browser if it dies
+while kill -0 $SOCAT_PID 2>/dev/null; do
+    sleep 10
+    if ! curl -s --max-time 2 "http://127.0.0.1:$INTERNAL_PORT/json/version" >/dev/null 2>&1; then
+        log "WARNING: CDP health check failed, restarting browser..."
+
+        # Kill socat
+        kill $SOCAT_PID 2>/dev/null || true
+        wait $SOCAT_PID 2>/dev/null || true
+
+        # Restart CDP setup
+        if setup_cdp; then
+            log "CDP recovered, restarting socat..."
+            socat TCP-LISTEN:$EXTERNAL_PORT,bind=0.0.0.0,reuseaddr,fork TCP:127.0.0.1:$INTERNAL_PORT &
+            SOCAT_PID=$!
+        else
+            log "FATAL: CDP recovery failed"
+            exit 1
+        fi
+    fi
+done
+
+log "socat exited unexpectedly"
+exit 1

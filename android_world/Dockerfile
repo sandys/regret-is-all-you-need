@@ -107,10 +107,12 @@ RUN mkdir -p /opt && \
         ln -s /opt/android-sdk /opt/android; \
     fi
 
-# Install Android 15 (API 35) system image and create AVD
+# Install Android 13 (API 33) system image and create AVD
+# NOTE: Chrome command-line flags for remote debugging work reliably on API 33.
+# API 35 has issues with DevTools socket not being created.
 RUN yes | sdkmanager --licenses && \
-    sdkmanager "system-images;android-35;google_apis;x86_64" && \
-    echo "no" | avdmanager create avd --force --name "${EMULATOR_NAME}" --device "${EMULATOR_DEVICE}" --package "system-images;android-35;google_apis;x86_64"
+    sdkmanager "system-images;android-33;google_apis;x86_64" && \
+    echo "no" | avdmanager create avd --force --name "${EMULATOR_NAME}" --device "${EMULATOR_DEVICE}" --package "system-images;android-33;google_apis;x86_64"
 
 #=============================
 # 7. Health Check

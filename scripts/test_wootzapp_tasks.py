@@ -210,23 +210,9 @@ async def main():
     print("\nCleaning up orphaned containers...")
     cleanup_test_containers(client)
 
-    # Setup WootzApp with remote debugging enabled
-    # Use CDP_SOCKET_NAME from environment (matches docker-compose.yml)
-    socket_name = os.getenv("CDP_SOCKET_NAME", "wootzapp_world_devtools")
-    print(f"\nSetting up WootzApp (socket: {socket_name})...")
-    subprocess.run(["docker", "exec", "android-world", "bash", "-c",
-        "adb shell am force-stop com.wootzapp.web; "
-        f"adb shell 'echo \"_ --enable-remote-debugging --remote-debugging-socket-name={socket_name}\" > /data/local/tmp/chrome-command-line'; "
-        "adb shell chmod 666 /data/local/tmp/chrome-command-line; "
-        "adb shell dumpsys deviceidle whitelist +com.wootzapp.web; "
-        "adb shell am start -n com.wootzapp.web/com.google.android.apps.chrome.Main -d about:blank"
-    ], capture_output=True)
-    time.sleep(5)
-
-    # Set up ADB forward for CDP
-    subprocess.run(["docker", "exec", "android-world", "bash", "-c",
-        f"adb forward tcp:9222 localabstract:{socket_name}"
-    ], capture_output=True)
+    # CDP is managed by cdp-bridge s6 service in the android-world container.
+    # Just wait for it to be ready - don't reconfigure the browser.
+    print("\nWaiting for CDP bridge (managed by android-world container)...")
     
     try:
         await cdp.wait_for_ready(timeout=30)
