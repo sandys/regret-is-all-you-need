@@ -20,26 +20,61 @@ DESKTOP_MODE=${CHROME_DESKTOP_MODE:-0}
 
 log() { echo "[cdp-bridge] $(date '+%H:%M:%S') $*"; }
 
+# CDP socket name from environment (set in docker-compose.yml)
+# Falls back to chrome_devtools_remote for Chrome compatibility
+CDP_SOCKET_NAME=${CDP_SOCKET_NAME:-chrome_devtools_remote}
+
 # --- Browser Configuration ---
+# IMPORTANT: Both Chrome and WootzApp use /data/local/tmp/chrome-command-line
+# WootzApp is built with the same command line file path as Chrome.
+COMMAND_LINE_FILE="/data/local/tmp/chrome-command-line"
+
 case "$BROWSER" in
     wootzapp|WootzApp|WOOTZAPP)
         BROWSER_PACKAGE="com.wootzapp.web"
         BROWSER_ACTIVITY="com.wootzapp.web/com.google.android.apps.chrome.Main"
         BROWSER_NAME="WootzApp"
-        # WootzApp uses standard chrome_devtools_remote socket
-        CDP_SOCKET_NAME="chrome_devtools_remote"
-        COMMAND_LINE_FILE="/data/local/tmp/wootzapp-command-line"
+        # WootzApp supports custom socket names via --remote-debugging-socket-name
+        USE_CUSTOM_SOCKET=true
         ;;
     chrome|Chrome|CHROME|*)
         BROWSER_PACKAGE="com.android.chrome"
         BROWSER_ACTIVITY="com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity"
         BROWSER_NAME="Chrome"
+        # Chrome always uses standard socket name (ignores --remote-debugging-socket-name)
         CDP_SOCKET_NAME="chrome_devtools_remote"
-        COMMAND_LINE_FILE="/data/local/tmp/chrome-command-line"
+        USE_CUSTOM_SOCKET=false
         ;;
 esac
 
 log "Browser: $BROWSER_NAME ($BROWSER_PACKAGE)"
+log "CDP Socket: $CDP_SOCKET_NAME"
+
+# --- Verify browser is installed (fail-fast) ---
+verify_browser_installed() {
+    log "Verifying $BROWSER_NAME is installed..."
+
+    if adb shell "pm list packages $BROWSER_PACKAGE" 2>/dev/null | grep -q "$BROWSER_PACKAGE"; then
+        log "$BROWSER_NAME is installed"
+        return 0
+    else
+        log "============================================"
+        log "FATAL ERROR: $BROWSER_NAME is NOT installed!"
+        log "============================================"
+        log ""
+        log "BROWSER=$BROWSER is configured but package '$BROWSER_PACKAGE' was not found."
+        log ""
+        log "To fix this, either:"
+        log "  1. Install the APK: adb install /path/to/WootzApp-x86_64.apk"
+        log "  2. Or switch to Chrome: export BROWSER=chrome"
+        log ""
+        log "Available packages matching 'chrome' or 'wootz':"
+        adb shell "pm list packages" 2>/dev/null | grep -iE "chrome|wootz" || log "  (none found)"
+        log ""
+        log "Exiting with error..."
+        return 1
+    fi
+}
 
 # --- Exponential backoff helper ---
 wait_with_backoff() {
@@ -83,7 +118,7 @@ ensure_browser() {
     adb shell "am force-stop $BROWSER_PACKAGE"
     sleep 1
 
-    # WootzApp-specific: Add to deviceidle whitelist (required for network access)
+    # WootzApp-specific setup
     if [ "$BROWSER_PACKAGE" = "com.wootzapp.web" ]; then
         log "Adding WootzApp to deviceidle whitelist (required for network)..."
         adb shell "dumpsys deviceidle whitelist +$BROWSER_PACKAGE"
@@ -91,6 +126,12 @@ ensure_browser() {
 
     # Build command line flags
     BROWSER_FLAGS="_ --disable-fre --no-default-browser-check --no-first-run"
+
+    # Add custom socket name for WootzApp (Chrome ignores this flag)
+    if [ "$USE_CUSTOM_SOCKET" = "true" ]; then
+        log "Using custom CDP socket: $CDP_SOCKET_NAME"
+        BROWSER_FLAGS="$BROWSER_FLAGS --remote-debugging-socket-name=$CDP_SOCKET_NAME"
+    fi
 
     # Memory optimization flags
     BROWSER_FLAGS="$BROWSER_FLAGS --disable-features=TranslateUI"
@@ -181,6 +222,7 @@ log "CDP Bridge Service starting..."
 log "Browser selection: $BROWSER_NAME"
 
 wait_for_emulator || exit 1
+verify_browser_installed || exit 1
 ensure_browser
 setup_adb_forward || exit 1
 wait_for_cdp || exit 1

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM budtmo/docker-android:emulator_13.0
+FROM budtmo/docker-android:emulator_14.0
 
 # Switch to root to install packages and s6
 USER root
@@ -47,9 +47,10 @@ RUN set -eux; \
     PY311="$(uv python find 3.11)"; \
     uv venv -p "$PY311" --seed /opt/py311
 
-# Define emulator environment variables
-ENV EMULATOR_NAME="Pixel_6_API_33"
+# Define emulator environment variables - Using Android 15 (API 35)
+ENV EMULATOR_NAME="Pixel_6_API_35"
 ENV EMULATOR_DEVICE="pixel_6"
+ENV ANDROID_API_LEVEL=35
 # Ensure AVD is created in root's home and visible
 ENV HOME=/root
 ENV ANDROID_SDK_HOME=/root/.android
@@ -106,8 +107,10 @@ RUN mkdir -p /opt && \
         ln -s /opt/android-sdk /opt/android; \
     fi
 
-# Create the AVD
-RUN echo "no" | avdmanager create avd --force --name "${EMULATOR_NAME}" --device "${EMULATOR_DEVICE}" --package "system-images;android-33;google_apis;x86_64"
+# Install Android 15 (API 35) system image and create AVD
+RUN yes | sdkmanager --licenses && \
+    sdkmanager "system-images;android-35;google_apis;x86_64" && \
+    echo "no" | avdmanager create avd --force --name "${EMULATOR_NAME}" --device "${EMULATOR_DEVICE}" --package "system-images;android-35;google_apis;x86_64"
 
 #=============================
 # 7. Health Check

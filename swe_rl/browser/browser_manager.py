@@ -56,8 +56,11 @@ BROWSER_CONFIGS = {
         name="WootzApp",
         package="com.wootzapp.web",
         activity="com.wootzapp.web/com.google.android.apps.chrome.Main",
-        socket_name="chrome_devtools_remote",
-        command_line_file="/data/local/tmp/wootzapp-command-line",
+        # Socket name from CDP_SOCKET_NAME env var (set in docker-compose.yml)
+        # WootzApp supports custom socket names via --remote-debugging-socket-name
+        socket_name=os.getenv("CDP_SOCKET_NAME", "wootzapp_world_devtools"),
+        # IMPORTANT: WootzApp uses chrome-command-line (same as Chrome!)
+        command_line_file="/data/local/tmp/chrome-command-line",
         needs_whitelist=True,  # Required for network access
     ),
 }

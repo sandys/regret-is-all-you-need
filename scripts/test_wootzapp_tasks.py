@@ -203,8 +203,11 @@ async def main():
     ], capture_output=True)
     time.sleep(3)
     
+    # Use CDP_SOCKET_NAME from environment (matches docker-compose.yml)
+    # WootzApp supports custom socket names via --remote-debugging-socket-name
+    socket_name = os.getenv("CDP_SOCKET_NAME", "wootzapp_world_devtools")
     subprocess.run(["docker", "exec", "android_world-android_world-1", "bash", "-c",
-        "adb forward --remove-all; adb forward tcp:9222 localabstract:chrome_devtools_remote"
+        f"adb forward --remove-all; adb forward tcp:9222 localabstract:{socket_name}"
     ], capture_output=True)
     
     try:

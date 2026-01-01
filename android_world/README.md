@@ -294,6 +294,128 @@ docker run -d --name android_world \
   android_world:latest
 ```
 
+### WootzApp Browser Support
+
+The Docker image supports both Chrome and WootzApp browsers. WootzApp is the default browser (configured in `docker-compose.yml`).
+
+#### Browser Selection
+
+Set the `BROWSER` environment variable:
+
+```bash
+# Use WootzApp (default)
+docker run -e BROWSER=wootzapp ...
+
+# Use Chrome
+docker run -e BROWSER=chrome ...
+```
+
+#### Custom CDP Socket Name
+
+WootzApp supports custom DevTools socket names via the `--remote-debugging-socket-name` flag. Configure via `CDP_SOCKET_NAME`:
+
+```bash
+# docker-compose.yml default
+CDP_SOCKET_NAME=wootzapp_world_devtools
+
+# Or override at runtime
+docker run -e CDP_SOCKET_NAME=my_custom_socket ...
+```
+
+**Note:** Chrome ignores the `--remote-debugging-socket-name` flag and always uses `chrome_devtools_remote`.
+
+#### Important: Command Line File Location (Gotcha!)
+
+Both Chrome and WootzApp read command-line flags from the **same file**:
+
+```
+/data/local/tmp/chrome-command-line
+```
+
+This is a critical discovery: **WootzApp does NOT use `/data/local/tmp/wootzapp-command-line`**. Despite being a separate browser, WootzApp was built to read from Chrome's command-line file path.
+
+This was discovered by extracting strings from the WootzApp APK:
+```bash
+# Found in classes.dex:
+strings classes.dex | grep "command-line"
+# Output: chrome-command-line
+```
+
+**Why this matters:**
+- If you set flags in `wootzapp-command-line`, they will be ignored
+- The `--remote-debugging-socket-name` flag only works when placed in `chrome-command-line`
+- The emulator must be `userdebug` build type for command-line flags to be read
+
+#### Modifying WootzApp Source to Use Custom Path
+
+To make WootzApp use `/data/local/tmp/wootzapp-command-line` instead, modify the Chromium source:
+
+**File:** `chrome/android/java/src/org/chromium/chrome/browser/base/SplitCompatApplication.java`
+
+```java
+// Before (inherited from Chrome)
+private static final String COMMAND_LINE_FILE = "chrome-command-line";
+
+// After (WootzApp-specific)
+private static final String COMMAND_LINE_FILE = "wootzapp-command-line";
+```
+
+The full path is constructed by combining this constant with the base path from `CommandLineInitUtil.java`:
+
+```java
+// Base paths (in CommandLineInitUtil.java)
+private static final String COMMAND_LINE_FILE_PATH = "/data/local";
+private static final String COMMAND_LINE_FILE_PATH_DEBUG_APP = "/data/local/tmp";
+
+// Result: /data/local/tmp/ + "wootzapp-command-line"
+```
+
+**Alternative locations** (depending on codebase version):
+- `ChromeApplication.java` - Legacy Chrome / older forks
+- `ContentApplication.java` - Base content layer
+
+After modifying, rebuild the APK:
+```bash
+autoninja -C out/Release chrome_public_apk
+```
+
+**Source references:**
+- [SplitCompatApplication.java](https://chromium.googlesource.com/chromium/src/+/main/chrome/android/java/src/org/chromium/chrome/browser/base/SplitCompatApplication.java)
+- [CommandLineInitUtil.java](https://chromium.googlesource.com/chromium/src/+/main/base/android/java/src/org/chromium/base/CommandLineInitUtil.java)
+
+#### Command Line File Format
+
+The command-line file must start with an underscore:
+
+```bash
+# Correct format
+echo '_ --disable-fre --remote-debugging-socket-name=wootzapp_world_devtools' > /data/local/tmp/chrome-command-line
+
+# Set permissions
+chmod 666 /data/local/tmp/chrome-command-line
+```
+
+#### Verifying Configuration
+
+Check that the custom socket is created:
+
+```bash
+# Inside container
+adb shell "cat /proc/net/unix | grep wootzapp"
+# Expected: @wootzapp_world_devtools
+
+# Test CDP connection
+curl http://localhost:9224/json/version
+```
+
+#### Environment Variables Summary
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `BROWSER` | `wootzapp` | Browser to use (`chrome` or `wootzapp`) |
+| `CDP_SOCKET_NAME` | `wootzapp_world_devtools` | Custom DevTools socket name (WootzApp only) |
+| `CHROME_DESKTOP_MODE` | `0` | Enable desktop viewport (`1` to enable) |
+
 ### APK Install in Docker
 
 You can pre-install APK files that will be automatically installed when the emulator boots.

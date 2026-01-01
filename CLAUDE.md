@@ -1,3 +1,75 @@
+# SWE-RL Project Preferences
+
+## Browser Selection
+
+**ALWAYS use WootzApp as the preferred browser for RL tasks.**
+
+- Default browser: `wootzapp` (NOT chrome)
+- Package: `com.wootzapp.web`
+- Set `BROWSER=wootzapp` in environment or docker-compose
+
+When running codegen tasks or any visual RL testing:
+1. Always use WootzApp first
+2. Only fall back to Chrome if WootzApp is unavailable or crashing
+3. Report any WootzApp issues to the user immediately
+
+## APK Location
+
+WootzApp APK: `android_world/docker_setup/apks/WootzApp-x86_64.apk`
+
+## WootzApp Technical Details
+
+### Critical Gotcha: Command Line File Path
+
+**WootzApp uses `/data/local/tmp/chrome-command-line` (NOT `wootzapp-command-line`)**
+
+Despite being a separate browser, WootzApp was built to read command-line flags from Chrome's file path. This was discovered by extracting strings from the APK's `classes.dex`.
+
+```bash
+# WRONG - flags will be ignored!
+/data/local/tmp/wootzapp-command-line
+
+# CORRECT - WootzApp reads this file
+/data/local/tmp/chrome-command-line
+```
+
+### Custom CDP Socket Name
+
+WootzApp supports the `--remote-debugging-socket-name` flag (Chrome ignores it):
+
+```bash
+# Set in chrome-command-line file:
+_ --remote-debugging-socket-name=wootzapp_world_devtools
+```
+
+Default socket: `wootzapp_world_devtools` (configured in `docker-compose.yml` via `CDP_SOCKET_NAME`)
+
+### Requirements for Command Line Flags
+
+1. **Emulator must be `userdebug` build type** - verify with:
+   ```bash
+   adb shell getprop ro.build.type  # Should output: userdebug
+   ```
+
+2. **File must start with underscore:**
+   ```bash
+   echo '_ --flag1 --flag2' > /data/local/tmp/chrome-command-line
+   ```
+
+3. **Browser must be restarted** after changing flags
+
+### Verification Commands
+
+```bash
+# Check socket exists
+adb shell "cat /proc/net/unix | grep wootzapp_world_devtools"
+
+# Test CDP connection
+curl http://localhost:9224/json/version
+```
+
+---
+
 ---
 name: using-git-worktrees
 description: Use when starting feature work that needs isolation from current workspace or before executing implementation plans - creates isolated git worktrees with smart directory selection and safety verification

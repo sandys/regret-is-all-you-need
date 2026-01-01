@@ -1,17 +1,23 @@
 [
   {
     "task": "real_task1",
-    "success": false,
-    "error": "CDP command 'Page.captureScreenshot' timed out after 30.0s"
+    "success": true,
+    "buggy_visual": 0.9876608055454801,
+    "fixed_visual": 1.0,
+    "improvement": 0.01233919445451992
   },
   {
     "task": "real_task2",
-    "success": false,
-    "error": "CDP command 'Page.captureScreenshot' timed out after 30.0s"
+    "success": true,
+    "buggy_visual": 0.9654526867743712,
+    "fixed_visual": 1.0,
+    "improvement": 0.03454731322562876
   },
   {
     "task": "real_task3",
-    "success": false,
-    "error": "CDP command 'Page.captureScreenshot' timed out after 30.0s"
+    "success": true,
+    "buggy_visual": 0.9857421842050771,
+    "fixed_visual": 1.0,
+    "improvement": 0.014257815794922912
   }
 ]
