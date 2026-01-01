@@ -40,7 +40,7 @@ async def collect_trajectory(
     trajectory = Trajectory(
         instance_id=task.instance_id,
         problem_statement=task.problem_statement,
-        agent_name="claude",
+        agent_name="gemini",
         agent_model=config.llm.model,
     )
     trajectory.start()

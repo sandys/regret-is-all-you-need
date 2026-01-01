@@ -1,16 +1,18 @@
 """
-CodeAct-style agent using Claude API.
+CodeAct-style agent using Gemini via Vertex AI.
 
 Implements a ReAct-style agent that reasons about code and takes actions
 to fix bugs in frontend applications.
 """
 
+import base64
 import json
 import logging
 import re
 from typing import Any, Dict, List, Optional
 
-from anthropic import Anthropic
+import vertexai
+from vertexai.generative_models import GenerativeModel, Part, Content
 
 from ..config import LLMConfig
 
@@ -76,7 +78,7 @@ Important guidelines:
 
 class CodeActAgent:
     """
-    Agent that uses Claude to reason about code and take actions.
+    Agent that uses Gemini to reason about code and take actions.
 
     Implements the CodeAct paradigm where the agent reasons in natural language
     and produces structured actions.
@@ -90,8 +92,16 @@ class CodeActAgent:
             config: LLM configuration
         """
         self.config = config or LLMConfig()
-        self.client = Anthropic(api_key=self.config.api_key)
-        self.conversation_history: List[Dict[str, str]] = []
+        # Initialize Vertex AI with GCP credentials
+        vertexai.init(
+            project=self.config.gcp_project,
+            location=self.config.gcp_location,
+        )
+        self.model = GenerativeModel(
+            self.config.model,
+            system_instruction=SYSTEM_PROMPT,
+        )
+        self.conversation_history: List[Content] = []
 
     def reset(self, problem_statement: str):
         """
@@ -101,10 +111,10 @@ class CodeActAgent:
             problem_statement: The bug report/problem to solve
         """
         self.conversation_history = [
-            {
-                "role": "user",
-                "content": f"Please fix the following issue:\n\n{problem_statement}",
-            }
+            Content(
+                role="user",
+                parts=[Part.from_text(f"Please fix the following issue:\n\n{problem_statement}")],
+            )
         ]
 
     async def act(self, observation: Dict[str, Any]) -> Dict[str, Any]:
@@ -120,28 +130,33 @@ class CodeActAgent:
         # Add observation to conversation (if we have one from previous step)
         if len(self.conversation_history) > 1:
             obs_text = self._format_observation(observation)
-            self.conversation_history.append({
-                "role": "user",
-                "content": f"<observation>\n{obs_text}\n</observation>",
-            })
+            self.conversation_history.append(
+                Content(
+                    role="user",
+                    parts=[Part.from_text(f"<observation>\n{obs_text}\n</observation>")],
+                )
+            )
 
-        # Generate response from Claude
-        response = self.client.messages.create(
-            model=self.config.model,
-            max_tokens=self.config.max_tokens,
-            temperature=self.config.temperature,
-            system=SYSTEM_PROMPT,
-            messages=self.conversation_history,
+        # Generate response from Gemini
+        generation_config = {
+            "max_output_tokens": self.config.max_tokens,
+            "temperature": self.config.temperature,
+        }
+        response = self.model.generate_content(
+            self.conversation_history,
+            generation_config=generation_config,
         )
 
         # Extract the response text
-        response_text = response.content[0].text
+        response_text = response.text
 
         # Add to conversation history
-        self.conversation_history.append({
-            "role": "assistant",
-            "content": response_text,
-        })
+        self.conversation_history.append(
+            Content(
+                role="model",
+                parts=[Part.from_text(response_text)],
+            )
+        )
 
         # Parse thought and action from response
         thought, action = self._parse_response(response_text)
@@ -251,7 +266,7 @@ class CodeActAgent:
 
         return thought, action
 
-    def get_conversation_history(self) -> List[Dict[str, str]]:
+    def get_conversation_history(self) -> List[Content]:
         """Get the full conversation history."""
         return self.conversation_history.copy()
 
@@ -261,9 +276,11 @@ class CodeActAgent:
 
         Returns rough estimates based on character count.
         """
-        total_chars = sum(
-            len(msg["content"]) for msg in self.conversation_history
-        )
+        total_chars = 0
+        for msg in self.conversation_history:
+            for part in msg.parts:
+                if hasattr(part, 'text'):
+                    total_chars += len(part.text)
         # Rough estimate: ~4 chars per token
         estimated_tokens = total_chars // 4
 
@@ -277,7 +294,7 @@ class MultimodalCodeActAgent(CodeActAgent):
     """
     Extended agent that can process screenshots.
 
-    Uses Claude's vision capabilities to analyze visual output.
+    Uses Gemini's vision capabilities to analyze visual output.
     """
 
     async def act(self, observation: Dict[str, Any]) -> Dict[str, Any]:
@@ -294,53 +311,50 @@ class MultimodalCodeActAgent(CodeActAgent):
         screenshot = observation.get("screenshot")
         if screenshot and len(self.conversation_history) > 1:
             # Create multimodal message with image
-            obs_parts = []
+            parts = []
 
             # Add text observations
             text_obs = {k: v for k, v in observation.items() if k != "screenshot"}
             if text_obs:
-                obs_parts.append({
-                    "type": "text",
-                    "text": f"<observation>\n{self._format_observation(text_obs)}\n</observation>",
-                })
+                parts.append(
+                    Part.from_text(f"<observation>\n{self._format_observation(text_obs)}\n</observation>")
+                )
 
-            # Add screenshot as image
-            obs_parts.append({
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": "image/png",
-                    "data": screenshot,
-                },
-            })
+            # Add screenshot as image (Gemini uses inline_data for base64 images)
+            image_bytes = base64.b64decode(screenshot)
+            parts.append(Part.from_data(image_bytes, mime_type="image/png"))
 
-            self.conversation_history.append({
-                "role": "user",
-                "content": obs_parts,
-            })
+            self.conversation_history.append(
+                Content(role="user", parts=parts)
+            )
         elif len(self.conversation_history) > 1:
             # Text-only observation
             obs_text = self._format_observation(observation)
-            self.conversation_history.append({
-                "role": "user",
-                "content": f"<observation>\n{obs_text}\n</observation>",
-            })
+            self.conversation_history.append(
+                Content(
+                    role="user",
+                    parts=[Part.from_text(f"<observation>\n{obs_text}\n</observation>")],
+                )
+            )
 
-        # Generate response from Claude
-        response = self.client.messages.create(
-            model=self.config.model,
-            max_tokens=self.config.max_tokens,
-            temperature=self.config.temperature,
-            system=SYSTEM_PROMPT,
-            messages=self.conversation_history,
+        # Generate response from Gemini
+        generation_config = {
+            "max_output_tokens": self.config.max_tokens,
+            "temperature": self.config.temperature,
+        }
+        response = self.model.generate_content(
+            self.conversation_history,
+            generation_config=generation_config,
         )
 
-        response_text = response.content[0].text
+        response_text = response.text
 
-        self.conversation_history.append({
-            "role": "assistant",
-            "content": response_text,
-        })
+        self.conversation_history.append(
+            Content(
+                role="model",
+                parts=[Part.from_text(response_text)],
+            )
+        )
 
         thought, action = self._parse_response(response_text)
         action["thought"] = thought

@@ -107,8 +107,8 @@ class Trajectory:
     # Metadata
     started_at: Optional[str] = None
     completed_at: Optional[str] = None
-    agent_name: str = "claude"
-    agent_model: str = "claude-sonnet-4-20250514"
+    agent_name: str = "gemini"
+    agent_model: str = "gemini-2.5-pro"
     error: Optional[str] = None
 
     def add_step(
@@ -224,8 +224,8 @@ class Trajectory:
             gold_screenshot=data.get("gold_screenshot"),
             started_at=data.get("started_at"),
             completed_at=data.get("completed_at"),
-            agent_name=data.get("agent_name", "claude"),
-            agent_model=data.get("agent_model", "claude-sonnet-4-20250514"),
+            agent_name=data.get("agent_name", "gemini"),
+            agent_model=data.get("agent_model", "gemini-2.5-pro"),
             error=data.get("error"),
         )
         trajectory.steps = [

@@ -14,17 +14,36 @@ import yaml
 
 @dataclass
 class LLMConfig:
-    """Configuration for the LLM (Claude)."""
+    """Configuration for the LLM (Gemini via Vertex AI)."""
 
-    model: str = "claude-sonnet-4-20250514"
-    api_key: Optional[str] = None
+    model: str = "gemini-2.5-pro"
     max_tokens: int = 4096
     temperature: float = 0.0
+    # GCP configuration
+    gcp_project: Optional[str] = None
+    gcp_location: str = "global"
+    credentials_path: Optional[str] = None
 
     def __post_init__(self):
-        # Load API key from environment if not provided
-        if self.api_key is None:
-            self.api_key = os.getenv("ANTHROPIC_API_KEY")
+        # Load credentials path from environment if not provided
+        if self.credentials_path is None:
+            self.credentials_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+
+        # Auto-extract project ID from service account JSON if not provided
+        if self.gcp_project is None and self.credentials_path:
+            self.gcp_project = self._extract_project_from_credentials()
+
+    def _extract_project_from_credentials(self) -> Optional[str]:
+        """Extract project_id from service account JSON file."""
+        import json
+        try:
+            if self.credentials_path and Path(self.credentials_path).exists():
+                with open(self.credentials_path) as f:
+                    creds = json.load(f)
+                    return creds.get("project_id")
+        except Exception:
+            pass
+        return None
 
 
 @dataclass
@@ -161,9 +180,8 @@ class Config:
         """
         config = cls()
 
-        # LLM config
-        if api_key := os.getenv("ANTHROPIC_API_KEY"):
-            config.llm.api_key = api_key
+        # LLM config (Gemini via Vertex AI)
+        # Note: gcp_project is auto-extracted from credentials file in __post_init__
         if model := os.getenv("SWE_RL_LLM_MODEL"):
             config.llm.model = model
 
@@ -204,6 +222,8 @@ class Config:
                 "model": self.llm.model,
                 "max_tokens": self.llm.max_tokens,
                 "temperature": self.llm.temperature,
+                "gcp_location": self.llm.gcp_location,
+                # gcp_project auto-extracted from credentials, not serialized
             },
             "cdp": {
                 "url": self.cdp.url,
@@ -265,8 +285,11 @@ def load_config(config_path: Optional[str] = None) -> Config:
         # Merge (file takes precedence for non-None values)
         # For simplicity, just use file config for now
         config = file_config
-        # But still load API key from env if not in file
-        if config.llm.api_key is None:
-            config.llm.api_key = os.getenv("ANTHROPIC_API_KEY")
+        # Credentials path from env, project auto-extracted from JSON
+        if config.llm.credentials_path is None:
+            config.llm.credentials_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+            # Trigger project extraction
+            if config.llm.gcp_project is None:
+                config.llm.gcp_project = config.llm._extract_project_from_credentials()
 
     return config

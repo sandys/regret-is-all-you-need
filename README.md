@@ -6,6 +6,29 @@ A research infrastructure for training reinforcement learning agents on real-wor
 
 ---
 
+## TL;DR - Run in 5 Commands
+
+```bash
+# 1. Place required files
+cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/
+cp /path/to/gcp-service-account.json secrets/
+
+# 2. Build and start
+docker compose build
+BROWSER=wootzapp docker compose up -d android
+
+# 3. Wait for healthy, then run tests
+docker compose ps  # Wait for "healthy"
+pip install -e . && python scripts/test_wootzapp_tasks.py
+
+# 4. Cleanup
+docker compose down --remove-orphans
+```
+
+See [Quickstart](#quickstart) for detailed instructions.
+
+---
+
 ## Table of Contents
 
 - [Vision](#vision)
@@ -415,7 +438,7 @@ async with CDPClient("http://localhost:9224") as cdp:
 │  │   Container    │──────▶│   Container    │◀──────│   Container    │   │
 │  │                │       │                │       │                │   │
 │  │  • swe_rl/     │       │  • Emulator    │       │  • Buggy repo  │   │
-│  │  • Claude API  │       │  • Chrome      │       │  • npm serve   │   │
+│  │  • Gemini API  │       │  • Chrome      │       │  • npm serve   │   │
 │  │  • Orchestrate │◀──────│  • Screenshot  │       │  • Port 3000   │   │
 │  │  • Compute     │  PNG  │  • Navigate    │       │                │   │
 │  │    Reward      │       └────────────────┘       └────────────────┘   │
@@ -451,7 +474,7 @@ async with CDPClient("http://localhost:9224") as cdp:
 | Performance | CDP Performance domain | Memory, script duration |
 | Container Orchestration | Docker + Docker Compose | Isolated, reproducible execution |
 | Process Supervision | s6-overlay | Reliable service management |
-| LLM Agent | Claude API (Anthropic) | Reasoning and code editing |
+| LLM Agent | Gemini API (Vertex AI) | Reasoning and code editing |
 | Dataset | HuggingFace Datasets | SWE-bench Multimodal loading |
 
 ---
@@ -463,70 +486,126 @@ async with CDPClient("http://localhost:9224") as cdp:
 - **Docker** and **Docker Compose** (v2.0+)
 - **Linux with KVM support** (`/dev/kvm` for Android emulator acceleration)
 - **8GB+ RAM** recommended (Android emulator requires ~4GB)
-- **Anthropic API key** (for Claude-powered agent)
+- **WootzApp APK** (x86_64 build for emulator)
+- **GCP Service Account** with Vertex AI API access (for Gemini-powered agent)
 
-### 1. Clone and Setup
+### Step 1: Clone Repository
 
 ```bash
-# Clone the repository
 git clone https://github.com/your-org/swe-rl.git
 cd swe-rl
-
-# Create environment file
-echo "ANTHROPIC_API_KEY=your-api-key-here" > .env
 ```
 
-### 2. Build Containers
+### Step 2: Add Required Files
+
+**Two files are required before running:**
 
 ```bash
-# Build all containers (first run takes ~10-15 minutes)
+# 1. WootzApp APK (REQUIRED)
+# Download WootzApp x86_64 APK and place it here:
+cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/WootzApp-x86_64.apk
+
+# 2. GCP Service Account JSON (REQUIRED for Gemini API)
+mkdir -p secrets
+cp /path/to/your-service-account.json secrets/gcp-service-account.json
+```
+
+**Verify files exist:**
+```bash
+ls -la android_world/docker_setup/apks/WootzApp-x86_64.apk
+ls -la secrets/gcp-service-account.json
+```
+
+### Step 3: Build and Start
+
+```bash
+# Build containers (first run takes ~10-15 minutes)
 docker compose build
 
-# The build includes:
-# - Android emulator with Chrome
-# - Agent controller with swe_rl package
-# - Example task containers
-```
+# Start the Android emulator with WootzApp
+BROWSER=wootzapp docker compose up -d android
 
-### 3. Start the Environment
-
-```bash
-# Start the Android emulator (wait for healthy status)
-docker compose up -d android
-
-# Check status (wait for "healthy")
+# Wait for healthy status (takes ~2 minutes)
 docker compose ps
-
-# Expected output:
-# NAME            STATUS                   PORTS
-# android-world   Up 2 minutes (healthy)   5555->5555, 9224->9224
+# Expected: android-world   Up X minutes (healthy)
 ```
 
-### 4. Run the Demo
+### Step 4: Run the 3 Codegen Tests
+
+The repository includes 3 test tasks in `scripts/test_tasks/`:
+- `real_task1` - Button color bug
+- `real_task2` - Layout alignment bug
+- `real_task3` - Text styling bug
+
+**Run the tests:**
 
 ```bash
-# Install dependencies on host (for running test scripts)
+# Install Python dependencies on host
 pip install -e .
 
-# Run the MULTI-SIGNAL reward demo (recommended)
-python scripts/test_real_tasks_multi_signal.py
-
-# Or run the visual-only version for comparison
-python scripts/test_real_tasks.py
-
-# Or run the agent container interactively
-docker compose run agent bash
+# Run all 3 codegen tasks with WootzApp
+python scripts/test_wootzapp_tasks.py
 ```
 
-### 5. Clean Shutdown
+**Expected output:**
+```
+============================================================
+WootzApp Visual Reward Test
+============================================================
+
+Cleaning up orphaned containers...
+Setting up WootzApp (socket: wootzapp_world_devtools)...
+CDP connected to WootzApp
+
+============================================================
+Testing: real_task1
+============================================================
+Building images...
+Starting GOLD container...
+  Captured GOLD screenshot
+Starting BUGGY container...
+  Captured BUGGY screenshot
+Starting FIXED container...
+  Captured FIXED screenshot
+
+Results:
+  Buggy vs Gold: 0.8234
+  Fixed vs Gold: 0.9891
+  Improvement:   +0.1657
+  Status: PASS
+
+... (repeats for real_task2 and real_task3)
+
+============================================================
+SUMMARY
+============================================================
+real_task1: +0.1657 (PASS)
+real_task2: +0.1423 (PASS)
+real_task3: +0.0892 (PASS)
+
+Total: 3/3 passed
+```
+
+Screenshots are saved to `output/wootzapp_tests/`.
+
+### Step 5: Clean Shutdown
 
 ```bash
-# Stop all containers and remove network
+# Stop all containers
 docker compose down --remove-orphans
 
-# Verify cleanup (should show no orphaned containers)
+# Verify no orphaned containers remain
 docker ps -a | grep -E 'gold|buggy|fixed' || echo "Clean!"
 ```
+
+### Troubleshooting
+
+| Error | Solution |
+|-------|----------|
+| `ERROR: WootzApp APK not found!` | Place APK at `android_world/docker_setup/apks/WootzApp-x86_64.apk` |
+| `ERROR: GCP Service Account JSON not found!` | Place JSON at `secrets/gcp-service-account.json` |
+| `CDP connection failed` | Wait for emulator to be healthy: `docker compose ps` |
+| `Container android-world unhealthy` | Check logs: `docker compose logs android` |
 
 ### Network Architecture
 
@@ -614,7 +693,7 @@ Total: 3/3 tasks passed
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ANTHROPIC_API_KEY` | Required | Claude API key for agent reasoning |
+| `GOOGLE_APPLICATION_CREDENTIALS` | `/app/secrets/gcp-service-account.json` | Path to GCP service account JSON (project ID auto-extracted) |
 | `CDP_URL` | `http://android:9224` | Chrome DevTools Protocol endpoint |
 | `CHROME_DESKTOP_MODE` | `1` | Set to `1` for desktop viewport (1280x720) |
 | `DOCKER_NETWORK` | `swe-rl-net` | Docker network for container communication |
@@ -626,9 +705,10 @@ Create `configs/custom.yaml` to override defaults:
 
 ```yaml
 llm:
-  model: claude-sonnet-4-20250514
+  model: gemini-2.5-pro
   max_tokens: 4096
   temperature: 0.0
+  gcp_location: global
 
 cdp:
   url: http://localhost:9224
@@ -807,7 +887,7 @@ SWE-RL/
 │
 ├── swe_rl/                         # Main Python package
 │   ├── agent/
-│   │   └── codeact_agent.py        # Claude-powered ReAct agent
+│   │   └── codeact_agent.py        # Gemini-powered ReAct agent
 │   ├── browser/
 │   │   ├── cdp_client.py           # Chrome DevTools Protocol client
 │   │   ├── web_vitals.py           # Core Web Vitals JS injection
@@ -1042,7 +1122,7 @@ Tasks are sourced from [SWE-bench Multimodal](https://www.swebench.com/multimoda
 ### Near-Term
 
 - **Full SWE-bench Multimodal integration**: Process all 617 tasks with visual rewards
-- **Multi-agent evaluation**: Compare Claude, GPT-4, and open-source agents
+- **Multi-agent evaluation**: Compare Gemini, GPT-4, and open-source agents
 - **Curriculum learning**: Progress from simple CSS fixes to complex rendering bugs
 
 ### Medium-Term
@@ -1244,5 +1324,5 @@ MIT License. See [LICENSE](LICENSE) for details.
 - [SWE-bench](https://www.swebench.com/) team for the benchmark infrastructure
 - [Google Research](https://github.com/google-research/android_world) for AndroidWorld
 - [Prime Intellect](https://github.com/PrimeIntellect-ai/prime-environments) for the environments framework
-- [Anthropic](https://www.anthropic.com/) for Claude API
+- [Google Cloud](https://cloud.google.com/vertex-ai) for Gemini API via Vertex AI
 - The open-source maintainers of Chart.js, D3, React, and other frontend libraries

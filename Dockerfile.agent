@@ -1,5 +1,5 @@
 # SWE-RL Agent Controller
-# Runs the Claude agent and orchestrates SWE-bench task containers
+# Runs the Gemini agent (via Vertex AI) and orchestrates SWE-bench task containers
 
 FROM python:3.11-slim
 
@@ -25,6 +25,9 @@ RUN pip install --no-cache-dir -e .
 COPY scripts/ ./scripts/
 COPY configs/ ./configs/
 
+# Make entrypoint executable
+RUN chmod +x /app/scripts/agent-entrypoint.sh
+
 # Create output directories
 RUN mkdir -p /app/output /app/trajectories
 
@@ -33,6 +36,9 @@ ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app
 ENV OUTPUT_DIR=/app/output
 ENV TRAJECTORIES_DIR=/app/trajectories
+
+# Entrypoint validates GCP credentials before running
+ENTRYPOINT ["/app/scripts/agent-entrypoint.sh"]
 
 # Default command - interactive shell, or run a specific script
 CMD ["python", "-m", "swe_rl.cli"]

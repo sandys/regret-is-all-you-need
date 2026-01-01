@@ -30,8 +30,9 @@ dependencies = [
     "docker>=7.0.0",
     "pyyaml>=6.0",
 
-    # LLM
-    "anthropic>=0.18.0",
+    # LLM (Gemini via Vertex AI)
+    "google-cloud-aiplatform>=1.38.0",
+    "google-auth>=2.23.0",
 
     # OpenHands integration (requires Python 3.12+, optional for now)
     # "openhands-ai>=0.30.0",

@@ -1,10 +1,12 @@
 # SWE-RL Default Configuration
 
 llm:
-  model: claude-sonnet-4-20250514
+  model: gemini-2.5-pro
   max_tokens: 4096
   temperature: 0.0
-  # api_key: Set via ANTHROPIC_API_KEY environment variable
+  gcp_location: global
+  # gcp_project: Auto-extracted from service account JSON
+  # credentials: Set via GOOGLE_APPLICATION_CREDENTIALS environment variable
 
 cdp:
   url: http://localhost:9224
