@@ -30,6 +30,18 @@ logger = logging.getLogger(__name__)
 TASKS_DIR = Path(__file__).parent / "test_tasks"
 
 
+def cleanup_test_containers(client: docker.DockerClient):
+    """Remove orphaned test containers created by previous runs."""
+    patterns = ["-gold-", "-buggy-", "-fixed-"]
+    for container in client.containers.list(all=True):
+        if any(p in container.name for p in patterns):
+            try:
+                container.remove(force=True)
+                logger.info(f"Cleaned up: {container.name}")
+            except Exception:
+                pass
+
+
 def get_container_ip(container) -> str:
     """Get container IP address on Docker network."""
     container.reload()
@@ -119,7 +131,7 @@ async def test_task(
             gold_tag,
             name=f"{task_name}-gold-{int(time.time())}",
             detach=True,
-            network="swe-rl_swe-rl-net",
+            network="swe-rl-net",
         )
         await asyncio.sleep(2)
 
@@ -148,7 +160,7 @@ async def test_task(
             buggy_tag,
             name=f"{task_name}-buggy-{int(time.time())}",
             detach=True,
-            network="swe-rl_swe-rl-net",
+            network="swe-rl-net",
         )
         await asyncio.sleep(2)
 
@@ -179,7 +191,7 @@ async def test_task(
             gold_tag,
             name=f"{task_name}-fixed-{int(time.time())}",
             detach=True,
-            network="swe-rl_swe-rl-net",
+            network="swe-rl-net",
         )
         await asyncio.sleep(2)
 
@@ -243,6 +255,10 @@ async def main():
     client = docker.from_env()
     cdp = CDPClient(ws_url="http://localhost:9224")
 
+    # Cleanup any orphaned test containers from previous runs
+    logger.info("Cleaning up orphaned containers...")
+    cleanup_test_containers(client)
+
     output_dir = Path("output/real_task_tests")
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -297,6 +313,9 @@ async def main():
 
     finally:
         await cdp.close()
+        # Final cleanup
+        logger.info("Final cleanup...")
+        cleanup_test_containers(client)
 
 
 if __name__ == "__main__":

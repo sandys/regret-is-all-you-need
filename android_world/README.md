@@ -166,19 +166,47 @@ ensure a consistent environment.
 
 ### Quick Start with Docker Compose (Recommended)
 
+**Important:** Use the root `docker-compose.yml` in the SWE-RL project directory, not this subdirectory.
+
 ```bash
-# Build and run with resource limits
-docker compose up -d
+# From SWE-RL project root:
+cd /path/to/SWE-RL
 
-# Check health status
-curl http://localhost:5000/health
+# Build and start the Android emulator
+docker compose up android -d
 
-# View logs
-docker compose logs -f
+# Wait for healthy
+until docker compose exec android curl -sf http://localhost:5000/health; do sleep 5; done
 
-# Stop
-docker compose down
+# Run tests (containers auto-cleanup on exit)
+python scripts/test_wootzapp_tasks.py
+
+# Clean shutdown (removes all containers and networks)
+docker compose down --remove-orphans
 ```
+
+### Network Architecture
+
+The project uses a single Docker network `swe-rl-net` for all containers:
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  docker-compose.yml (root - single source of truth)        │
+│                                                             │
+│  Networks:                                                  │
+│    swe-rl-net:                                              │
+│      name: swe-rl-net  ← Explicit name, no prefix!          │
+│                                                             │
+│  Services:                                                  │
+│    android:     Android emulator + CDP bridge               │
+│                                                             │
+│  Test containers (created by Python scripts):               │
+│    task-gold-*, task-buggy-*, task-fixed-*                  │
+│    (automatically cleaned up by test scripts)               │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Key design decision:** The network uses `name: swe-rl-net` to prevent Docker Compose from prefixing it with the project name (which would result in `swe-rl_swe-rl-net`). This ensures consistency between the compose file and Python scripts that create test containers.
 
 ### Manual Docker Build
 

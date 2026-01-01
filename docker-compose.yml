@@ -44,7 +44,7 @@ services:
     environment:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
       - CDP_URL=http://android-world:9224
-      - DOCKER_NETWORK=swe-rl_swe-rl-net
+      - DOCKER_NETWORK=swe-rl-net
       - OUTPUT_DIR=/app/output
       - TRAJECTORIES_DIR=/app/trajectories
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
@@ -59,4 +59,5 @@ services:
 
 networks:
   swe-rl-net:
+    name: swe-rl-net  # Explicit name prevents docker-compose prefixing
     driver: bridge

@@ -65,7 +65,7 @@ class SWEBenchSandbox:
     """
 
     task: Task
-    network: str = "swe-rl_swe-rl-net"
+    network: str = "swe-rl-net"
     workdir: str = "/testbed"
     timeout: int = 300  # 5 minutes default
 

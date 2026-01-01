@@ -16,7 +16,7 @@ cdp:
   viewport_height: 720
 
 docker:
-  network: swe-rl_swe-rl-net
+  network: swe-rl-net
   image_prefix: swe-rl-task
   android_container: android-world
 

@@ -24,6 +24,18 @@ from swe_rl.rewards import compute_screenshot_similarity
 TASKS_DIR = Path(__file__).parent / "test_tasks"
 
 
+def cleanup_test_containers(client: docker.DockerClient):
+    """Remove orphaned test containers created by previous runs."""
+    patterns = ["-gold-", "-buggy-", "-fixed-"]
+    for container in client.containers.list(all=True):
+        if any(p in container.name for p in patterns):
+            try:
+                container.remove(force=True)
+                print(f"  Cleaned up: {container.name}")
+            except Exception:
+                pass
+
+
 def get_container_ip(container) -> str:
     """Get container IP address on Docker network."""
     container.reload()
@@ -35,7 +47,7 @@ def get_container_ip(container) -> str:
     return ""
 
 
-def setup_bridge(container_ip: str, android_container: str = "android_world-android_world-1"):
+def setup_bridge(container_ip: str, android_container: str = "android-world"):
     """Set up socat bridge and adb reverse for WootzApp to reach task container."""
     # Kill existing socat on port 3001
     subprocess.run(
@@ -60,7 +72,7 @@ def setup_bridge(container_ip: str, android_container: str = "android_world-andr
     print(f"  Bridge: emulator:3000 -> container:3001 -> {container_ip}:3000")
 
 
-async def wait_for_server(container_ip: str, timeout: float = 30.0, android_container: str = "android_world-android_world-1") -> bool:
+async def wait_for_server(container_ip: str, timeout: float = 30.0, android_container: str = "android-world") -> bool:
     """Wait for task server to be ready (checked from android container)."""
     start = time.time()
     while (time.time() - start) < timeout:
@@ -97,7 +109,7 @@ async def test_task(client: docker.DockerClient, cdp: CDPClient, task_name: str,
             gold_tag,
             name=f"{task_name}-gold-{int(time.time())}",
             detach=True,
-            network="swe-rl_swe-rl-net",
+            network="swe-rl-net",
         )
         await asyncio.sleep(2)
         
@@ -119,7 +131,7 @@ async def test_task(client: docker.DockerClient, cdp: CDPClient, task_name: str,
             buggy_tag,
             name=f"{task_name}-buggy-{int(time.time())}",
             detach=True,
-            network="swe-rl_swe-rl-net",
+            network="swe-rl-net",
         )
         await asyncio.sleep(2)
         
@@ -141,7 +153,7 @@ async def test_task(client: docker.DockerClient, cdp: CDPClient, task_name: str,
             gold_tag,
             name=f"{task_name}-fixed-{int(time.time())}",
             detach=True,
-            network="swe-rl_swe-rl-net",
+            network="swe-rl-net",
         )
         await asyncio.sleep(2)
         
@@ -193,10 +205,14 @@ async def main():
     
     client = docker.from_env()
     cdp = CDPClient(ws_url="http://localhost:9224")
-    
+
+    # Cleanup any orphaned test containers from previous runs
+    print("\nCleaning up orphaned containers...")
+    cleanup_test_containers(client)
+
     # Setup WootzApp
     print("\nSetting up WootzApp...")
-    subprocess.run(["docker", "exec", "android_world-android_world-1", "bash", "-c", 
+    subprocess.run(["docker", "exec", "android-world", "bash", "-c", 
         "adb shell am force-stop com.wootzapp.web; "
         "adb shell dumpsys deviceidle whitelist +com.wootzapp.web; "
         "adb shell am start -n com.wootzapp.web/com.google.android.apps.chrome.Main"
@@ -206,7 +222,7 @@ async def main():
     # Use CDP_SOCKET_NAME from environment (matches docker-compose.yml)
     # WootzApp supports custom socket names via --remote-debugging-socket-name
     socket_name = os.getenv("CDP_SOCKET_NAME", "wootzapp_world_devtools")
-    subprocess.run(["docker", "exec", "android_world-android_world-1", "bash", "-c",
+    subprocess.run(["docker", "exec", "android-world", "bash", "-c",
         f"adb forward --remove-all; adb forward tcp:9222 localabstract:{socket_name}"
     ], capture_output=True)
     
@@ -248,6 +264,9 @@ async def main():
         
     finally:
         await cdp.close()
+        # Final cleanup
+        print("\nFinal cleanup...")
+        cleanup_test_containers(client)
 
 
 if __name__ == "__main__":

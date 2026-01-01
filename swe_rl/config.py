@@ -44,7 +44,7 @@ class CDPConfig:
 class DockerConfig:
     """Configuration for Docker containers."""
 
-    network: str = "swe-rl_swe-rl-net"
+    network: str = "swe-rl-net"
     image_prefix: str = "swe-rl-task"
     android_container: str = "android-world"
 

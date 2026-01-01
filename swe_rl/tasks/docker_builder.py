@@ -63,7 +63,7 @@ class TaskImageBuilder:
         self,
         docker_client: Optional[docker.DockerClient] = None,
         image_prefix: str = "swe-rl-task",
-        network: str = "swe-rl_swe-rl-net",
+        network: str = "swe-rl-net",
     ):
         """
         Initialize the builder.
