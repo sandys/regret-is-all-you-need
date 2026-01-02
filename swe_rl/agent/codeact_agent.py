@@ -34,12 +34,15 @@ You have access to the following actions:
    {"type": "read", "path": "path/to/file"}
    ```
 
-4. **edit** - Edit a file (provide full new content)
+3. **edit** - Edit a file (provide full new content)
    ```json
    {"type": "edit", "path": "path/to/file", "content": "new file content"}
    ```
 
-5. **exec** - Execute a shell command
+4. **exec** - Execute a shell command
+   ```json
+   {"type": "exec", "command": "npm test"}
+   ```
 
 5. **navigate** - Navigate the browser to a URL
    ```json
