@@ -568,6 +568,47 @@ class CDPClient:
             "awaitPromise": await_promise,
         })
 
+    # ============================================
+    # ChromiumRL Domain (Custom Fork Extensions)
+    # ============================================
+
+    async def chromium_rl_enable(
+        self,
+        capture_touch_traces: bool = True,
+        capture_layout_timings: bool = True,
+        capture_cls_attribution: bool = True,
+        capture_compositor_layers: bool = True,
+    ) -> str:
+        """
+        Enable ChromiumRL custom domain features.
+        
+        Returns:
+            Session ID string
+        """
+        result = await self.send("ChromiumRL.enable", {
+            "captureTouchTraces": capture_touch_traces,
+            "captureLayoutTimings": capture_layout_timings,
+            "captureCLSAttribution": capture_cls_attribution,
+            "captureCompositorLayers": capture_compositor_layers,
+        })
+        return result.get("sessionId", "")
+
+    async def chromium_rl_get_cls_attribution(self) -> Dict:
+        """Get Cumulative Layout Shift attribution data."""
+        return await self.send("ChromiumRL.getCLSAttribution")
+
+    async def chromium_rl_get_layout_timings(self, frame_id: str) -> Dict:
+        """Get layout timing metrics for a specific frame."""
+        return await self.send("ChromiumRL.getLayoutTimings", {"frameId": frame_id})
+
+    async def chromium_rl_get_touch_traces(self) -> Dict:
+        """Get recorded touch interaction traces."""
+        return await self.send("ChromiumRL.getTouchTraces")
+
+    async def chromium_rl_get_compositor_layers(self) -> Dict:
+        """Get compositor layer tree information."""
+        return await self.send("ChromiumRL.getCompositorLayers")
+
     async def __aenter__(self):
         await self.connect()
         return self

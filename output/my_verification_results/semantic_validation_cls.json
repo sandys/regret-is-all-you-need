@@ -1,0 +1,186 @@
+{
+  "entries": [
+    {
+      "timestamp": 6226.419974,
+      "score": 0.06934564216010866,
+      "hadRecentInput": false,
+      "shiftedElements": [
+        {
+          "nodeId": 38049,
+          "selectorPath": "html.client-js > body.mediawiki > div#mw-mf-viewport > div#mw-mf-page-center > main#content > div#bodyContent > div#mw-content-text > div.mw-content-ltr > section#mf-section-0 > div#mp-upper > div#mp-left > div#mp-tfa > p",
+          "previousRect": {
+            "x": 63,
+            "y": 372,
+            "width": 952,
+            "height": 72
+          },
+          "currentRect": {
+            "x": 63,
+            "y": 531,
+            "width": 513,
+            "height": 72
+          },
+          "shiftDistance": 0,
+          "scoreContribution": 0.013869128432021732
+        },
+        {
+          "nodeId": 38043,
+          "selectorPath": "html.client-js > body.mediawiki > div#mw-mf-viewport > div#mw-mf-page-center > main#content > div#bodyContent > div#mw-content-text > div.mw-content-ltr > section#mf-section-0 > div#mp-upper > div#mp-left > div#mp-tfa > p",
+          "previousRect": {
+            "x": 63,
+            "y": 267,
+            "width": 952,
+            "height": 98
+          },
+          "currentRect": {
+            "x": 63,
+            "y": 293,
+            "width": 513,
+            "height": 98
+          },
+          "shiftDistance": 0,
+          "scoreContribution": 0.013869128432021732
+        },
+        {
+          "nodeId": 38044,
+          "selectorPath": "html.client-js > body.mediawiki > div#mw-mf-viewport > div#mw-mf-page-center > main#content > div#bodyContent > div#mw-content-text > div.mw-content-ltr > section#mf-section-0 > div#mp-upper > div#mp-left > div#mp-tfa > p > a",
+          "previousRect": {
+            "x": 63,
+            "y": 293,
+            "width": 952,
+            "height": 46
+          },
+          "currentRect": {
+            "x": 63,
+            "y": 372,
+            "width": 513,
+            "height": 46
+          },
+          "shiftDistance": 0,
+          "scoreContribution": 0.013869128432021732
+        },
+        {
+          "nodeId": 38045,
+          "selectorPath": "html.client-js > body.mediawiki > div#mw-mf-viewport > div#mw-mf-page-center > main#content > div#bodyContent > div#mw-content-text > div.mw-content-ltr > section#mf-section-0 > div#mp-upper > div#mp-left > div#mp-tfa > p",
+          "previousRect": {
+            "x": 63,
+            "y": 293,
+            "width": 952,
+            "height": 125
+          },
+          "currentRect": {
+            "x": 63,
+            "y": 399,
+            "width": 513,
+            "height": 124
+          },
+          "shiftDistance": 0,
+          "scoreContribution": 0.013869128432021732
+        },
+        {
+          "nodeId": 38054,
+          "selectorPath": "html.client-js > body.mediawiki > div#mw-mf-viewport > div#mw-mf-page-center > main#content > div#bodyContent > div#mw-content-text > div.mw-content-ltr > section#mf-section-0 > div#mp-upper > div#mp-left > div#mp-tfa > p > i",
+          "previousRect": {
+            "x": 63,
+            "y": 425,
+            "width": 952,
+            "height": 46
+          },
+          "currentRect": {
+            "x": 63,
+            "y": 636,
+            "width": 513,
+            "height": 46
+          },
+          "shiftDistance": 0,
+          "scoreContribution": 0.013869128432021732
+        }
+      ],
+      "sources": [],
+      "sessionWindowId": ""
+    },
+    {
+      "timestamp": 6226.438159,
+      "score": 6.809667952966292e-05,
+      "hadRecentInput": false,
+      "shiftedElements": [
+        {
+          "nodeId": 38516,
+          "selectorPath": "div.sizing-small > div > div > div",
+          "previousRect": {
+            "x": 413,
+            "y": 876,
+            "width": 163,
+            "height": 48
+          },
+          "currentRect": {
+            "x": 413,
+            "y": 900,
+            "width": 163,
+            "height": 48
+          },
+          "shiftDistance": 0,
+          "scoreContribution": 6.809667952966292e-05
+        }
+      ],
+      "sources": [],
+      "sessionWindowId": ""
+    },
+    {
+      "timestamp": 6226.473401,
+      "score": 6.809667952966292e-05,
+      "hadRecentInput": false,
+      "shiftedElements": [
+        {
+          "nodeId": 38516,
+          "selectorPath": "div.sizing-small > div > div > div",
+          "previousRect": {
+            "x": 413,
+            "y": 900,
+            "width": 163,
+            "height": 48
+          },
+          "currentRect": {
+            "x": 413,
+            "y": 876,
+            "width": 163,
+            "height": 48
+          },
+          "shiftDistance": 0,
+          "scoreContribution": 6.809667952966292e-05
+        }
+      ],
+      "sources": [],
+      "sessionWindowId": ""
+    },
+    {
+      "timestamp": 6232.500807,
+      "score": 6.809667952966292e-05,
+      "hadRecentInput": false,
+      "shiftedElements": [
+        {
+          "nodeId": 41691,
+          "selectorPath": "div.sizing-small > div > div > div",
+          "previousRect": {
+            "x": 413,
+            "y": 876,
+            "width": 163,
+            "height": 48
+          },
+          "currentRect": {
+            "x": 413,
+            "y": 900,
+            "width": 163,
+            "height": 48
+          },
+          "shiftDistance": 0,
+          "scoreContribution": 6.809667952966292e-05
+        }
+      ],
+      "sources": [],
+      "sessionWindowId": ""
+    }
+  ],
+  "totalCLS": 0.06954993219869764,
+  "exceedsGoodThreshold": false
+}
