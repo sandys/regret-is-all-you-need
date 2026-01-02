@@ -607,6 +607,30 @@ docker ps -a | grep -E 'gold|buggy|fixed' || echo "Clean!"
 | `CDP connection failed` | Wait for emulator to be healthy: `docker compose ps` |
 | `Container android-world unhealthy` | Check logs: `docker compose logs android` |
 
+### Running a Single Task
+
+To run the full agent on a single, specific SWE-bench task (e.g., for debugging or evaluation), use the `swe_rl.cli` module.
+
+1.  **Ensure the Android container is running:**
+    ```bash
+    docker compose ps
+    # Make sure android-world is "healthy"
+    ```
+
+2.  **Activate the virtual environment and set credentials:**
+    The agent requires Google Cloud credentials to run.
+    ```bash
+    source venv/bin/activate
+    export GOOGLE_APPLICATION_CREDENTIALS="secrets/gcp-service-account.json"
+    ```
+
+3.  **Run the task:**
+    Use the `run` command followed by the task's `instance_id`.
+    ```bash
+    python -m swe_rl.cli run grommet__grommet-5243
+    ```
+    The agent will now attempt to solve the task, logging its thoughts and actions. Trajectories and other outputs will be saved to the `output/` directory.
+
 ### Network Architecture
 
 The project uses a single Docker network `swe-rl-net` for all containers:
