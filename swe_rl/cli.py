@@ -31,6 +31,7 @@ async def run_single_task(
     instance_id: str,
     config: Config,
     output_dir: Path,
+    force_rebuild: bool = False,
 ) -> dict:
     """
     Run the agent on a single SWE-bench task.
@@ -82,7 +83,7 @@ async def run_single_task(
     try:
         # Start sandbox
         sandbox = SWEBenchSandbox(task=task, network=config.docker.network)
-        if not await sandbox.start():
+        if not await sandbox.start(force_rebuild=force_rebuild):
             raise RuntimeError("Failed to start sandbox")
 
         # Connect CDP for visual rewards (if available)
@@ -279,9 +280,12 @@ def main():
     run_parser = subparsers.add_parser("run", help="Run agent on a single task")
     run_parser.add_argument("instance_id", help="SWE-bench instance ID")
     run_parser.add_argument("--config", "-c", help="Path to config file")
+    run_parser.add_argument("--force", action="store_true", help="Force rebuild task image")
 
     # Collect trajectories
-    collect_parser = subparsers.add_parser("collect", help="Collect trajectories for multiple tasks")
+    collect_parser = subparsers.add_parser(
+        "collect", help="Collect trajectories for multiple tasks"
+    )
     collect_parser.add_argument("--tasks", "-t", nargs="+", help="Task instance IDs")
     collect_parser.add_argument("--repo", "-r", help="Run all tasks from a repository")
     collect_parser.add_argument("--limit", "-n", type=int, default=10, help="Max tasks to run")
@@ -305,7 +309,7 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if args.command == "run":
-        asyncio.run(run_single_task(args.instance_id, config, output_dir))
+        asyncio.run(run_single_task(args.instance_id, config, output_dir, force_rebuild=args.force))
 
     elif args.command == "collect":
         loader = SWEBenchMultimodalLoader()
@@ -314,11 +318,12 @@ def main():
             task_ids = args.tasks
         elif args.repo:
             tasks = loader.get_tasks_by_repo(args.repo)
-            task_ids = [t.instance_id for t in tasks[:args.limit]]
+            task_ids = [t.instance_id for t in tasks[: args.limit]]
         else:
             # Random sample
             import random
-            all_ids = [t.instance_id for t in loader.get_all_tasks()]
+
+            all_ids = [t.instance_id for t in loader.iter_tasks()]
             task_ids = random.sample(all_ids, min(args.limit, len(all_ids)))
 
         asyncio.run(collect_trajectories(task_ids, config, output_dir))
@@ -336,6 +341,7 @@ def main():
                 print(f"  {repo}: {count} tasks")
 
     elif args.command == "test":
+
         async def test_connections():
             print("Testing connections...")
 
@@ -354,6 +360,7 @@ def main():
             # Test Docker
             try:
                 import docker
+
                 client = docker.from_env()
                 client.ping()
                 print("✓ Docker connected")

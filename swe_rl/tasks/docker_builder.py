@@ -19,7 +19,7 @@ from .task import Task
 logger = logging.getLogger(__name__)
 
 # Default Dockerfile template for Node.js frontend tasks
-DOCKERFILE_TEMPLATE = '''
+DOCKERFILE_TEMPLATE = """
 FROM node:{node_version}
 
 # Install git and enable yarn via corepack
@@ -30,7 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \\
     && rm -rf /var/lib/apt/lists/* \\
     && corepack enable
 
-WORKDIR /app
+WORKDIR /testbed
 
 # Clone the repository
 RUN git clone {github_url} .
@@ -46,7 +46,7 @@ EXPOSE {serve_port}
 
 # Default command: serve the app
 CMD ["/bin/sh", "-c", "{serve_cmd}"]
-'''
+"""
 
 
 class TaskImageBuilder:
@@ -221,7 +221,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \\
     && rm -rf /var/lib/apt/lists/* \\
     && corepack enable
 
-WORKDIR /app
+WORKDIR /testbed
 
 # Clone and checkout base commit
 RUN git clone {task.github_url} .

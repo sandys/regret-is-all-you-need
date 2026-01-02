@@ -34,15 +34,12 @@ You have access to the following actions:
    {"type": "read", "path": "path/to/file"}
    ```
 
-3. **edit** - Edit a file (provide full new content)
+4. **edit** - Edit a file (provide full new content)
    ```json
    {"type": "edit", "path": "path/to/file", "content": "new file content"}
    ```
 
-4. **exec** - Execute a shell command
-   ```json
-   {"type": "exec", "command": "npm test"}
-   ```
+5. **exec** - Execute a shell command
 
 5. **navigate** - Navigate the browser to a URL
    ```json
@@ -137,6 +134,9 @@ class CodeActAgent:
                 )
             )
 
+        # Manage context window to prevent token overflow
+        self._manage_context_window()
+
         # Generate response from Gemini
         generation_config = {
             "max_output_tokens": self.config.max_tokens,
@@ -169,6 +169,69 @@ class CodeActAgent:
 
         return action
 
+    def _manage_context_window(self):
+        """
+        Manage conversation history to keep it within token limits.
+        
+        Strategy: Keep the first message (problem statement) and the most recent messages.
+        Discard the middle if the estimated token count exceeds the safe threshold.
+        """
+        # Safe threshold for Gemini 1.5 Pro/Flash (1M context window)
+        # Using 900k as a safe upper bound
+        MAX_TOKENS = 900000
+        # Estimate: 4 characters per token
+        EST_CHARS_PER_TOKEN = 4
+        
+        # Calculate total characters in text parts
+        current_chars = 0
+        for msg in self.conversation_history:
+            for part in msg.parts:
+                if hasattr(part, 'text'):
+                    current_chars += len(part.text)
+                    
+        estimated_tokens = current_chars // EST_CHARS_PER_TOKEN
+        
+        if estimated_tokens > MAX_TOKENS:
+            logger.warning(f"Context size ({estimated_tokens} tokens) exceeds limit. Pruning history.")
+            
+            # Keep first message (problem statement)
+            pruned_history = [self.conversation_history[0]]
+            
+            # Keep last N messages that fit in the remaining budget
+            # We reserve 20% for the first message + generation
+            budget_chars = (MAX_TOKENS * 0.8) * EST_CHARS_PER_TOKEN
+            
+            recent_msgs = []
+            current_recent_chars = 0
+            
+            # Iterate backwards through history (skipping the first one)
+            for msg in reversed(self.conversation_history[1:]):
+                msg_chars = 0
+                for part in msg.parts:
+                    if hasattr(part, 'text'):
+                        msg_chars += len(part.text)
+                
+                if current_recent_chars + msg_chars < budget_chars:
+                    recent_msgs.insert(0, msg)
+                    current_recent_chars += msg_chars
+                else:
+                    break
+            
+            # Add a placeholder message indicating skipped context
+            skipped_count = len(self.conversation_history) - 1 - len(recent_msgs)
+            if skipped_count > 0:
+                pruned_history.append(
+                    Content(
+                        role="user", 
+                        parts=[Part.from_text(f"[... {skipped_count} intermediate messages summarized/omitted for brevity ...]")]
+                    )
+                )
+            
+            pruned_history.extend(recent_msgs)
+            self.conversation_history = pruned_history
+            
+            logger.info(f"History pruned.")
+
     def _format_observation(self, observation: Dict[str, Any]) -> str:
         """Format observation for the agent."""
         parts = []
@@ -181,8 +244,11 @@ class CodeActAgent:
                 parts.append(f"Command output:\n```\n{value}\n```")
             elif key == "error":
                 parts.append(f"Error: {value}")
-            elif isinstance(value, str) and len(value) > 100000:
-                parts.append(f"{key}:\n{value[:100000]}...[truncated]")
+            elif key == "files":
+                files_list = "\n".join(f"  - {f}" for f in value[:50])
+                parts.append(f"Available files:\n{files_list}")
+            elif isinstance(value, str) and len(value) > 10000:
+                parts.append(f"{key}:\n{value[:10000]}...[truncated]")
             else:
                 parts.append(f"{key}: {value}")
 

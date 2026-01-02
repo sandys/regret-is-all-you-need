@@ -2,7 +2,7 @@
 
 llm:
   model: gemini-2.5-pro
-  max_tokens: 4096
+  max_tokens: 8192
   temperature: 0.0
   gcp_location: global
   # gcp_project: Auto-extracted from service account JSON
