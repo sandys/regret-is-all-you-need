@@ -6,7 +6,7 @@ llm:
   temperature: 0.0
   gcp_location: global
   # gcp_project: Auto-extracted from service account JSON
-  # credentials: Set via GOOGLE_APPLICATION_CREDENTIALS environment variable
+  credentials: secrets/gcp-service-account.json
 
 cdp:
   url: http://localhost:9224
@@ -31,7 +31,7 @@ environment:
 reward:
   test_weight: 0.5
   visual_weight: 0.5
-  mode: weighted  # weighted, multiplicative, or hierarchical
+  mode: multi_signal  # weighted, multiplicative, or hierarchical
   success_threshold: 0.9
 
 collection:

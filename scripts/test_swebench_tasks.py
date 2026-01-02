@@ -88,7 +88,7 @@ async def test_task(
             "nginx:alpine",
             name=f"task-{task_name}-{int(time.time())}",
             detach=True,
-            network="swe-rl_swe-rl-net",
+            network="swe-rl-net",
         )
         await asyncio.sleep(2)
 

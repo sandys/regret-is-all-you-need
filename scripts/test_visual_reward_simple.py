@@ -71,8 +71,7 @@ async def test_visual_reward_pipeline():
             "nginx:alpine",
             name="visual-test-server",
             detach=True,
-            network="swe-rl_swe-rl-net",
-            remove=True,
+            network="swe-rl-net",
         )
 
         # Wait for container to start

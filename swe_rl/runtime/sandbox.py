@@ -226,9 +226,11 @@ class SWEBenchSandbox:
 
     async def write_file(self, path: str, content: str) -> bool:
         """Write a file in the sandbox."""
-        # Use heredoc for multi-line content
-        escaped = content.replace("'", "'\\''")
-        result = await self.exec(f"cat > {repr(path)} << 'SWERL_EOF'\n{content}\nSWERL_EOF")
+        # Use base64 to avoid escaping issues with shell
+        import base64
+        content_bytes = content.encode('utf-8')
+        encoded = base64.b64encode(content_bytes).decode('ascii')
+        result = await self.exec(f"echo '{encoded}' | base64 -d > {repr(path)}")
         return result.exit_code == 0
 
     async def list_files(self, path: str = ".", pattern: str = "*") -> List[str]:

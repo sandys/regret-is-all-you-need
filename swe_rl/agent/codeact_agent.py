@@ -181,8 +181,8 @@ class CodeActAgent:
                 parts.append(f"Command output:\n```\n{value}\n```")
             elif key == "error":
                 parts.append(f"Error: {value}")
-            elif isinstance(value, str) and len(value) > 1000:
-                parts.append(f"{key}:\n{value[:1000]}...[truncated]")
+            elif isinstance(value, str) and len(value) > 100000:
+                parts.append(f"{key}:\n{value[:100000]}...[truncated]")
             else:
                 parts.append(f"{key}: {value}")
 
