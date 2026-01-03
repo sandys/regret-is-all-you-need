@@ -20,6 +20,7 @@ from ..utils.docker_labels import get_compose_labels, SERVICE_TASK_RUNNER
 logger = logging.getLogger(__name__)
 
 # Default Dockerfile template for Node.js frontend tasks
+# Uses shallow clone with specific commit fetch for speed
 DOCKERFILE_TEMPLATE = """
 FROM node:{node_version}
 
@@ -33,20 +34,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \\
 
 WORKDIR /testbed
 
-# Clone the repository
-RUN git clone {github_url} .
+# Try shallow clone first, fall back to full clone if commit is orphaned
+RUN git init && \\
+    git remote add origin {github_url} && \\
+    (git fetch --depth 1 origin {base_commit} && git checkout FETCH_HEAD) || \\
+    (echo "Shallow clone failed, doing full clone..." && \\
+     git fetch origin && git checkout {base_commit})
 
-# Checkout the buggy commit (base state)
-RUN git checkout {base_commit}
+# Install dependencies (with --ignore-scripts fallback for native build issues)
+RUN {install_cmd} || ({install_cmd} --ignore-scripts)
 
-# Install dependencies
-RUN {install_cmd}
+# Install serve as fallback for static files
+RUN npm install -g serve
 
 # Expose the dev server port
 EXPOSE {serve_port}
 
-# Default command: serve the app
-CMD ["/bin/sh", "-c", "{serve_cmd}"]
+# Default command: try serve command, fall back to npm start or static serve
+CMD ["/bin/sh", "-c", "{serve_cmd} || npm start -- --port {serve_port} 2>/dev/null || npm start 2>/dev/null || serve -l {serve_port} ."]
 """
 
 
@@ -210,7 +215,7 @@ class TaskImageBuilder:
 
         logger.info(f"Building gold image {image_name} for task {task.instance_id}")
 
-        # Gold Dockerfile: clone, checkout base, apply patch
+        # Gold Dockerfile: shallow clone, apply patch (optimized for speed)
         gold_dockerfile = f'''
 FROM node:{task.node_version}
 
@@ -224,19 +229,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \\
 
 WORKDIR /testbed
 
-# Clone and checkout base commit
-RUN git clone {task.github_url} .
-RUN git checkout {task.base_commit}
+# Try shallow clone first, fall back to full clone if commit is orphaned
+RUN git init && \\
+    git remote add origin {task.github_url} && \\
+    (git fetch --depth 1 origin {task.base_commit} && git checkout FETCH_HEAD) || \\
+    (echo "Shallow clone failed, doing full clone..." && \\
+     git fetch origin && git checkout {task.base_commit})
 
 # Apply the fix patch
 COPY fix.patch /tmp/fix.patch
 RUN git apply /tmp/fix.patch || patch -p1 < /tmp/fix.patch
 
-# Install dependencies
-RUN {task.install_cmd}
+# Install dependencies (with --ignore-scripts fallback for native build issues)
+RUN {task.install_cmd} || ({task.install_cmd} --ignore-scripts)
+
+# Install serve as fallback for static files
+RUN npm install -g serve
 
 EXPOSE {task.serve_port}
-CMD ["/bin/sh", "-c", "{task.serve_cmd}"]
+
+# Default command: try serve command, fall back to npm start or static serve
+CMD ["/bin/sh", "-c", "{task.serve_cmd} || npm start -- --port {task.serve_port} 2>/dev/null || npm start 2>/dev/null || serve -l {task.serve_port} ."]
 '''
 
         with tempfile.TemporaryDirectory() as tmpdir:

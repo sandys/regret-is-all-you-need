@@ -2,23 +2,30 @@
 #
 # SWE-RL Runner
 #
-# Usage: ./run [command]
+# Runs real SWE-bench tasks with full ChromiumRL integration.
+# Uses swe_rl.cli internally (DRY principle).
+#
+# Usage: ./run [command] [args]
 #
 # Commands:
-#   (no args)    Start stack, validate, run codegen tasks
+#   (no args)    Restart stack, validate, run SWE-bench tasks (default: 10 tasks)
 #   start        Start the docker compose stack only
 #   stop         Stop all containers (including orphans)
-#   test         Run codegen tasks (assumes stack is running)
+#   restart      Restart stack (mandatory before each run for clean browser state)
+#   test [N]     Restart stack + run N tasks (default: 10, uses swe_rl.cli collect)
 #   validate     Run pre-flight checks only
 #   logs         Show android container logs
 #   status       Show container status
 #   shell        Open shell in agent container
 #
 # Examples:
-#   ./run              # Full pipeline: start -> validate -> test
-#   ./run start        # Just start the stack
-#   ./run test         # Run tests (stack must be running)
+#   ./run              # Full pipeline: start -> validate -> run 10 tasks
+#   ./run 50           # Full pipeline with 50 tasks
+#   ./run test 20      # Run 20 tasks (stack must be running)
 #   ./run stop         # Clean shutdown
+#
+# Individual tasks:
+#   python -m swe_rl.cli run grommet__grommet-6282
 #
 
 set -e
@@ -324,9 +331,9 @@ asyncio.run(check())
     print_step "Stack validation complete"
 }
 
-# Run codegen tasks
-run_tests() {
-    print_header "Running Codegen Tasks"
+# Run SWE-bench tasks with full ChromiumRL integration
+run_tasks() {
+    print_header "Running SWE-bench Tasks"
 
     # Check if stack is running
     if ! docker ps | grep -q "android-world"; then
@@ -340,10 +347,48 @@ run_tests() {
         pip install -e . -q
     fi
 
-    # Run the tests
-    echo "Running WootzApp codegen tasks..."
+    # Get limit from args or default
+    local limit="${1:-10}"
+
+    # Run real SWE-bench tasks using the CLI (DRY - reuses swe_rl.cli)
+    # This uses SWEBenchVisualEnv with full ChromiumRL integration
+    echo "Running SWE-bench tasks with ChromiumRL rewards..."
+    echo "Limit: $limit tasks"
     echo ""
-    python3 scripts/test_wootzapp_tasks.py
+    python3 -m swe_rl.cli collect --limit "$limit"
+}
+
+# Restart the stack (stop, rebuild, and start fresh)
+# MANDATORY after each run to prevent browser state accumulation
+restart_stack() {
+    print_header "Restarting Stack (Mandatory)"
+    echo "Rebuilding image to pick up latest APK, then starting fresh."
+    echo ""
+
+    # Stop everything
+    docker compose down --remove-orphans 2>/dev/null || true
+
+    # Clean up any orphaned task containers
+    orphans=$(docker ps -a --filter "name=task_" -q 2>/dev/null)
+    if [ -n "$orphans" ]; then
+        echo "Cleaning up task containers..."
+        echo "$orphans" | xargs -r docker rm -f 2>/dev/null || true
+    fi
+
+    # Rebuild to bake in latest APK
+    # Skip if image exists and SKIP_REBUILD is set (for when Google SDK servers are down)
+    if [ -n "${SKIP_REBUILD:-}" ] && docker images | grep -q "swe-rl-android"; then
+        echo "Using existing image (SKIP_REBUILD is set)"
+    else
+        echo "Rebuilding android image..."
+        docker compose build android
+    fi
+
+    # Start fresh
+    start_stack
+    validate_stack
+
+    print_step "Stack restarted successfully"
 }
 
 # Stop all containers
@@ -396,7 +441,11 @@ case "${1:-}" in
         stop_stack
         ;;
     test)
-        run_tests
+        restart_stack  # Mandatory restart for clean browser state
+        run_tasks "${2:-10}"
+        ;;
+    restart)
+        restart_stack
         ;;
     validate)
         validate_stack
@@ -414,20 +463,19 @@ case "${1:-}" in
         head -30 "$0" | tail -28
         ;;
     "")
-        # Full pipeline: preflight -> start -> validate -> test
+        # Full pipeline: preflight -> restart -> run SWE-bench tasks
         print_header "SWE-RL Full Pipeline"
         preflight_checks
-        start_stack
-        validate_stack
-        run_tests
+        restart_stack  # Mandatory restart for clean browser state
+        run_tasks "${2:-10}"
         echo ""
         print_header "Done!"
-        echo "Screenshots saved to: output/wootzapp_tests/"
+        echo "Trajectories saved to: output/"
         echo ""
         echo "Next steps:"
-        echo "  ./run stop     # Clean shutdown"
-        echo "  ./run test     # Re-run tests"
-        echo "  ./run logs     # View logs"
+        echo "  ./run stop       # Clean shutdown"
+        echo "  ./run test 20    # Run 20 more tasks"
+        echo "  ./run logs       # View logs"
         ;;
     *)
         print_error "Unknown command: $1"

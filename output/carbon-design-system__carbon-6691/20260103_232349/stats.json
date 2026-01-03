@@ -1,0 +1,7 @@
+{
+  "instance_id": "carbon-design-system__carbon-6691",
+  "run_id": "20260103_232349",
+  "started_at": "2026-01-03T17:53:49.776024",
+  "success": false,
+  "error": "The command '/bin/sh -c yarn install --frozen-lockfile || yarn install || (yarn install --frozen-lockfile || yarn install --ignore-scripts)' returned a non-zero code: 1"
+}

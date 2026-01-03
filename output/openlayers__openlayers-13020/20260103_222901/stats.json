@@ -1,0 +1,7 @@
+{
+  "instance_id": "openlayers__openlayers-13020",
+  "run_id": "20260103_222901",
+  "started_at": "2026-01-03T16:59:01.994702",
+  "success": false,
+  "error": "Server not ready after 60.0s: http://172.18.0.3:3000/"
+}

@@ -1,0 +1,7 @@
+{
+  "instance_id": "scratchfoundation__scratch-gui-4568",
+  "run_id": "20260103_210939",
+  "started_at": "2026-01-03T15:39:39.908574",
+  "success": false,
+  "error": "CDP command 'ChromiumRL.getCompositorLayers' timed out after 30.0s"
+}

@@ -1,0 +1,17 @@
+{
+  "instance_id": "PrismJS__prism-2295",
+  "problem_statement": "Java doesn't highlight single-package package names \n**Information**\r\n- Language: Java\r\n- Plugins: none\r\n\r\n**Description**\r\nA clear and concise description of what is being highlighted incorrectly and how it should be highlighted instead. Add screenshots to illustrate the problem.\r\n\r\n**Code snippet**\r\n\r\n```java\r\npackage baz;\r\nimport foo.Bar;\r\n```\r\n![Screenshot from 2020-04-08 12-40-16](https://user-images.githubusercontent.com/20878432/78775231-27eb2a80-7996-11ea-81c0-9bcddcbedab7.png)\r\n\n",
+  "steps": [],
+  "success": false,
+  "total_steps": 0,
+  "total_duration_seconds": 95.74057,
+  "final_test_reward": 0.0,
+  "final_visual_reward": 0.0,
+  "final_composite_reward": 0.0,
+  "gold_screenshot": null,
+  "started_at": "2026-01-03T17:52:10.668235",
+  "completed_at": "2026-01-03T17:53:46.408805",
+  "agent_name": "gemini",
+  "agent_model": "gemini-2.5-pro",
+  "error": "Failed to connect to CDP at http://localhost:9224 after 5 attempts. Last error: CDP command 'Page.enable' timed out after 10.0s"
+}

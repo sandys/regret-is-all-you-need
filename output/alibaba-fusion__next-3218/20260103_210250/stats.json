@@ -1,0 +1,7 @@
+{
+  "instance_id": "alibaba-fusion__next-3218",
+  "run_id": "20260103_210250",
+  "started_at": "2026-01-03T15:32:50.143539",
+  "success": false,
+  "error": "Server not ready after 60.0s: http://172.18.0.3:3000/"
+}

@@ -1,0 +1,7 @@
+{
+  "instance_id": "PrismJS__prism-2295",
+  "run_id": "20260103_232210",
+  "started_at": "2026-01-03T17:52:10.668235",
+  "success": false,
+  "error": "Failed to connect to CDP at http://localhost:9224 after 5 attempts. Last error: CDP command 'Page.enable' timed out after 10.0s"
+}

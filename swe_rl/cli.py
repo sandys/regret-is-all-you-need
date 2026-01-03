@@ -17,6 +17,7 @@ from .agent.codeact_agent import CodeActAgent
 from .browser.cdp_client import CDPClient
 from .collection.trajectory import Trajectory
 from .config import Config, load_config
+from .env.swe_bench_visual import SWEBenchVisualEnv
 from .runtime.sandbox import SWEBenchSandbox
 from .tasks.swebench_loader import SWEBenchMultimodalLoader
 
@@ -35,6 +36,8 @@ async def run_single_task(
 ) -> dict:
     """
     Run the agent on a single SWE-bench task.
+
+    Uses SWEBenchVisualEnv which integrates ChromiumRL for multi-signal rewards.
 
     Returns stats dictionary.
     """
@@ -67,9 +70,9 @@ async def run_single_task(
     )
     trajectory.start()
 
-    # Initialize components
+    # Initialize agent and environment
     agent = CodeActAgent(config.llm)
-    cdp = CDPClient(ws_url=config.cdp.url)
+    env = SWEBenchVisualEnv(config)
 
     stats = {
         "instance_id": instance_id,
@@ -79,35 +82,14 @@ async def run_single_task(
         "error": None,
     }
 
-    sandbox = None
     try:
-        # Start sandbox
-        sandbox = SWEBenchSandbox(task=task, network=config.docker.network)
-        if not await sandbox.start(force_rebuild=force_rebuild):
-            raise RuntimeError("Failed to start sandbox")
-
-        # Connect CDP for visual rewards (if available)
-        cdp_connected = False
-        try:
-            if await cdp.wait_for_ready(timeout=10):
-                await cdp.connect()
-                await cdp.set_desktop_mode()
-                cdp_connected = True
-                logger.info("CDP connected for visual rewards")
-        except Exception as e:
-            logger.warning(f"CDP not available (visual rewards disabled): {e}")
-
-        # Reset agent
+        # Reset environment (starts container, captures gold screenshot, enables ChromiumRL)
+        observation = await env.reset(task)
         agent.reset(task.problem_statement)
 
-        # Initial observation
-        files = await sandbox.list_files(".", "*.py")
-        files.extend(await sandbox.list_files(".", "*.js"))
-        observation = {
-            "files": files[:50],  # Limit to 50 files
-            "workdir": "/testbed",
-            "task": task.problem_statement,
-        }
+        # Store gold screenshot
+        if env.gold_screenshot:
+            trajectory.gold_screenshot = env.gold_screenshot
 
         # Agent loop
         done = False
@@ -125,54 +107,56 @@ async def run_single_task(
             logger.info(f"Thought: {thought[:150]}...")
             logger.info(f"Action: {action_type}")
 
-            # Execute action in sandbox
-            observation = await execute_action(sandbox, action)
-
-            # Record step
+            # Record step (before execution)
             traj_step = trajectory.add_step(
-                observation=observation,
+                observation=_sanitize_observation(observation, config),
                 action=action,
                 thought=thought,
             )
 
-            # Compute rewards
-            test_reward = 0.0
-            visual_reward = 0.0
+            # Execute action through environment (computes ChromiumRL rewards)
+            observation, reward, done, info = await env.step(action)
 
-            if action_type == "submit":
-                # Run tests
-                passed, test_output = await sandbox.run_tests()
-                test_reward = 1.0 if passed else 0.0
-                observation["test_result"] = test_output
-                logger.info(f"Tests {'PASSED' if passed else 'FAILED'}")
+            # Log reward breakdown
+            if "chromiumrl_reward" in info:
+                cr = info["chromiumrl_reward"]
+                logger.info(f"ChromiumRL: layout={cr['layout_timing']:.3f}, "
+                           f"cls={cr['cls_attribution']:.3f}, "
+                           f"compositor={cr['compositor']:.3f}")
 
-                # Visual reward (if CDP available)
-                if cdp_connected:
-                    try:
-                        # Navigate to app
-                        url = await sandbox.get_container_url()
-                        await cdp.navigate(url)
-                        screenshot = await cdp.capture_screenshot()
-                        # TODO: Compare with gold screenshot
-                        visual_reward = 0.5  # Placeholder
-                    except Exception as e:
-                        logger.warning(f"Visual reward failed: {e}")
+            # Extract ChromiumRL rewards from info
+            cr = info.get("chromiumrl_reward", {})
 
-                done = True
-
+            # Record rewards (now includes ChromiumRL signals!)
             trajectory.add_reward(
                 step_index=step,
-                test_reward=test_reward,
-                visual_reward=visual_reward,
-                composite_reward=(test_reward + visual_reward) / 2,
+                test_reward=info.get("test_reward", 0.0),
+                visual_reward=info.get("visual_reward", 0.0),
+                composite_reward=reward,
+                chromiumrl_layout=cr.get("layout_timing", 0.0),
+                chromiumrl_cls=cr.get("cls_attribution", 0.0),
+                chromiumrl_compositor=cr.get("compositor", 0.0),
+                chromiumrl_touch=cr.get("touch_fidelity", 0.0),
             )
+
+            # Store full multi-signal breakdown in metadata
+            if "multi_signal_reward" in info:
+                traj_step.metadata["multi_signal_reward"] = info["multi_signal_reward"]
 
             step += 1
 
         # Complete trajectory
-        trajectory.complete(success=trajectory.final_test_reward > 0.5)
+        success = info.get("tests_passed", False) and trajectory.final_visual_reward > 0.85
+        trajectory.complete(success=success)
         stats["success"] = trajectory.success
         stats["total_steps"] = trajectory.total_steps
+        stats["final_reward"] = trajectory.final_composite_reward
+
+        # Include ChromiumRL summary in stats
+        if "chromiumrl_reward" in info:
+            stats["chromiumrl_reward"] = info["chromiumrl_reward"]
+        if "multi_signal_reward" in info:
+            stats["multi_signal_reward"] = info["multi_signal_reward"]
 
     except Exception as e:
         logger.error(f"Task failed: {e}")
@@ -181,18 +165,7 @@ async def run_single_task(
 
     finally:
         # Cleanup
-        if sandbox:
-            # Save the diff before stopping
-            try:
-                diff = await sandbox.get_diff()
-                if diff:
-                    (run_dir / "changes.diff").write_text(diff)
-            except Exception:
-                pass
-            await sandbox.stop()
-
-        if cdp.ws:
-            await cdp.close()
+        await env.close()
 
     # Save outputs
     trajectory.save(str(run_dir / "trajectory.json"))
@@ -202,6 +175,20 @@ async def run_single_task(
     logger.info(f"Success: {stats['success']}")
 
     return stats
+
+
+def _sanitize_observation(observation: dict, config: Config) -> dict:
+    """Sanitize observation for storage (omit large screenshots if not needed)."""
+    result = {}
+    for key, value in observation.items():
+        if key == "screenshot":
+            if config.collection.save_screenshots:
+                result[key] = value
+            else:
+                result[key] = "[screenshot omitted]"
+        else:
+            result[key] = value
+    return result
 
 
 async def execute_action(sandbox: SWEBenchSandbox, action: dict) -> dict:
@@ -256,8 +243,17 @@ async def collect_trajectories(
         logger.info(f"Task {i + 1}/{len(task_ids)}: {task_id}")
         logger.info(f"{'=' * 60}")
 
-        stats = await run_single_task(task_id, config, output_dir)
-        results.append(stats)
+        try:
+            stats = await run_single_task(task_id, config, output_dir)
+            results.append(stats)
+        except Exception as e:
+            # Log error but continue to next task
+            logger.error(f"Task {task_id} crashed unexpectedly: {e}")
+            results.append({
+                "instance_id": task_id,
+                "success": False,
+                "error": f"Unexpected crash: {e}",
+            })
 
         # Save aggregate results
         summary = {

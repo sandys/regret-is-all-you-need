@@ -51,7 +51,7 @@ class CDPConfig:
     """Configuration for CDP (Chrome DevTools Protocol)."""
 
     url: str = "http://localhost:9224"
-    max_retries: int = 30
+    max_retries: int = 5  # Reduced from 30 to fail fast on unresponsive browser
     initial_delay: float = 1.0
     max_delay: float = 10.0
     desktop_mode: bool = True

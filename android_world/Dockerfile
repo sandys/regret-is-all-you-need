@@ -57,7 +57,24 @@ ENV ANDROID_SDK_HOME=/root/.android
 ENV ANDROID_AVD_HOME=/root/.android/avd
 
 #=============================
-# 3. Dependencies (Cached)
+# 3. Android SDK Setup (BEFORE source code for caching)
+#=============================
+# Symlink SDK for internal tools
+RUN mkdir -p /opt && \
+    if [ -d "$ANDROID_SDK_ROOT" ]; then \
+        if [ ! -d "/opt/android" ]; then ln -s "$ANDROID_SDK_ROOT" /opt/android; fi \
+    elif [ -d "/opt/android-sdk" ]; then \
+        ln -s /opt/android-sdk /opt/android; \
+    fi
+
+# Install Android 13 (API 33) system image and create AVD
+# Placed BEFORE source code COPY so SDK is cached even when source/APK changes
+RUN yes | sdkmanager --licenses && \
+    sdkmanager "system-images;android-33;google_apis;x86_64" && \
+    echo "no" | avdmanager create avd --force --name "${EMULATOR_NAME}" --device "${EMULATOR_DEVICE}" --package "system-images;android-33;google_apis;x86_64"
+
+#=============================
+# 4. Python Dependencies (Cached)
 #=============================
 WORKDIR /app
 COPY pyproject.toml requirements.txt ./
@@ -66,7 +83,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --only-binary=:all: -r requirements.txt
 
 #=============================
-# 4. Copy Application Code
+# 5. Copy Application Code
 #=============================
 WORKDIR /app
 COPY . /app
@@ -78,9 +95,8 @@ ENV PYTHONPATH="/app:${PYTHONPATH}"
 RUN chmod a+x /app/docker_setup/*.sh
 
 #=============================
-# 5. S6 Service Setup (Active Mode)
+# 6. S6 Service Setup
 #=============================
-# We restore the s6 scripts to auto-start services
 COPY docker_setup/s6/emulator/run /etc/services.d/emulator/run
 COPY docker_setup/s6/android_world/run /etc/services.d/android_world/run
 COPY docker_setup/s6/cdp-bridge/run /etc/services.d/cdp-bridge/run
@@ -93,29 +109,12 @@ RUN chmod +x /etc/services.d/emulator/run \
              /etc/services.d/install-apks/run
 
 #=============================
-# 6. APKs to Install on Boot
+# 7. APKs (LAST layer - baked into image)
 #=============================
-# Copy APKs to be installed when emulator boots
-# Add your .apk files to docker_setup/apks/ directory
 COPY docker_setup/apks/ /android/apks/
 
-# Symlink SDK for internal tools
-RUN mkdir -p /opt && \
-    if [ -d "$ANDROID_SDK_ROOT" ]; then \
-        if [ ! -d "/opt/android" ]; then ln -s "$ANDROID_SDK_ROOT" /opt/android; fi \
-    elif [ -d "/opt/android-sdk" ]; then \
-        ln -s /opt/android-sdk /opt/android; \
-    fi
-
-# Install Android 13 (API 33) system image and create AVD
-# NOTE: Chrome command-line flags for remote debugging work reliably on API 33.
-# API 35 has issues with DevTools socket not being created.
-RUN yes | sdkmanager --licenses && \
-    sdkmanager "system-images;android-33;google_apis;x86_64" && \
-    echo "no" | avdmanager create avd --force --name "${EMULATOR_NAME}" --device "${EMULATOR_DEVICE}" --package "system-images;android-33;google_apis;x86_64"
-
 #=============================
-# 7. Health Check
+# 8. Health Check
 #=============================
 # Container health check - waits for emulator boot + FastAPI ready
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \

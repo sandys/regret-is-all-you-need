@@ -73,13 +73,24 @@ async def collect_trajectory(
             # Execute action
             observation, reward, done, info = await env.step(action)
 
-            # Record rewards
+            # Extract ChromiumRL rewards
+            cr = info.get("chromiumrl_reward", {})
+
+            # Record rewards (includes ChromiumRL signals)
             trajectory.add_reward(
                 step_index=step,
                 test_reward=info.get("test_reward", 0.0),
                 visual_reward=info.get("visual_reward", 0.0),
                 composite_reward=reward,
+                chromiumrl_layout=cr.get("layout_timing", 0.0),
+                chromiumrl_cls=cr.get("cls_attribution", 0.0),
+                chromiumrl_compositor=cr.get("compositor", 0.0),
+                chromiumrl_touch=cr.get("touch_fidelity", 0.0),
             )
+
+            # Store multi-signal breakdown in step metadata
+            if "multi_signal_reward" in info:
+                traj_step.metadata["multi_signal_reward"] = info["multi_signal_reward"]
 
             # Save intermediate if configured
             if config.collection.save_intermediate:

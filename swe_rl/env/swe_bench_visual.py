@@ -14,7 +14,13 @@ import docker
 
 from ..browser.cdp_client import CDPClient, CDPConnectionError
 from ..config import Config
-from ..rewards.composite import composite_reward
+from ..rewards.chromiumrl import (
+    verify_chromiumrl_available,
+    enable_chromiumrl_tracing,
+    collect_all_chromiumrl_signals,
+    compute_chromiumrl_reward,
+)
+from ..rewards.composite import composite_reward, compute_multi_signal_reward
 from ..rewards.visual import compute_screenshot_similarity
 from ..tasks.docker_builder import TaskImageBuilder
 from ..tasks.task import Task
@@ -67,6 +73,10 @@ class SWEBenchVisualEnv:
         self.step_count: int = 0
         self._started: bool = False
 
+        # ChromiumRL signal storage for reward computation
+        self.gold_chromiumrl_signals: Optional[Dict[str, Any]] = None
+        self.current_chromiumrl_signals: Optional[Dict[str, Any]] = None
+
     async def reset(
         self,
         task: Task,
@@ -84,6 +94,9 @@ class SWEBenchVisualEnv:
         """
         # Cleanup any previous task
         await self._cleanup_task()
+
+        # Reset browser state between tasks to prevent accumulation
+        await self._reset_browser_state()
 
         self.current_task = task
         self.step_count = 0
@@ -203,24 +216,53 @@ class SWEBenchVisualEnv:
         # Compute rewards
         test_reward = 0.0
         visual_reward = 0.0
+        chromiumrl_reward = None
 
         if self.config.environment.capture_screenshots:
             current_screenshot = observation.get("screenshot", "")
             visual_reward = compute_screenshot_similarity(self.gold_screenshot, current_screenshot)
             info["visual_reward"] = visual_reward
 
+            # Compute ChromiumRL reward comparing gold vs current signals
+            if self.gold_chromiumrl_signals and self.current_chromiumrl_signals:
+                chromiumrl_reward = compute_chromiumrl_reward(
+                    before_signals=self.gold_chromiumrl_signals,
+                    after_signals=self.current_chromiumrl_signals,
+                )
+                info["chromiumrl_reward"] = {
+                    "layout_timing": chromiumrl_reward.layout_timing,
+                    "cls_attribution": chromiumrl_reward.cls_attribution,
+                    "compositor": chromiumrl_reward.compositor,
+                    "touch_fidelity": chromiumrl_reward.touch_fidelity,
+                    "total": chromiumrl_reward.total,
+                }
+
         # Run tests for test reward (optionally on every step)
         if action_type == "submit" or self.step_count % 5 == 0:
             test_reward = await self._compute_test_reward()
             info["test_reward"] = test_reward
 
-        # Compute composite reward
-        reward = composite_reward(
-            test_reward=test_reward,
-            visual_reward=visual_reward,
-            test_weight=self.config.reward.test_weight,
-            mode=self.config.reward.mode,
-        )
+        # Compute reward using multi-signal system when ChromiumRL is available
+        if chromiumrl_reward:
+            multi_reward = compute_multi_signal_reward(
+                visual=visual_reward,
+                chromiumrl_layout=chromiumrl_reward.layout_timing,
+                chromiumrl_cls=chromiumrl_reward.cls_attribution,
+                chromiumrl_compositor=chromiumrl_reward.compositor,
+                chromiumrl_touch=chromiumrl_reward.touch_fidelity,
+            )
+            reward = multi_reward.total
+            info["multi_signal_reward"] = multi_reward.to_dict()
+            logger.debug(f"Multi-signal reward: {reward:.4f} (visual={visual_reward:.4f}, "
+                        f"chromiumrl={chromiumrl_reward.total:.4f})")
+        else:
+            # Fallback to legacy composite reward (should not happen with WootzApp)
+            reward = composite_reward(
+                test_reward=test_reward,
+                visual_reward=visual_reward,
+                test_weight=self.config.reward.test_weight,
+                mode=self.config.reward.mode,
+            )
 
         # Check termination
         done = False
@@ -244,11 +286,13 @@ class SWEBenchVisualEnv:
         if self.config.environment.capture_screenshots and self.cdp:
             try:
                 observation["screenshot"] = await self.cdp.capture_screenshot()
-            except Exception as e:
-                logger.error(f"Failed to capture screenshot: {e}")
-                observation["screenshot"] = ""
 
-        # Could add more observations here (file contents, git status, etc.)
+                # Collect current ChromiumRL signals for reward computation
+                self.current_chromiumrl_signals = await collect_all_chromiumrl_signals(self.cdp)
+            except Exception as e:
+                logger.error(f"Failed to capture screenshot/signals: {e}")
+                observation["screenshot"] = ""
+                self.current_chromiumrl_signals = None
 
         return observation
 
@@ -345,6 +389,11 @@ class SWEBenchVisualEnv:
             await asyncio.sleep(self.config.environment.wait_after_action)
             gold_screenshot = await self.cdp.capture_screenshot()
 
+            # Collect gold ChromiumRL signals for reward comparison
+            self.gold_chromiumrl_signals = await collect_all_chromiumrl_signals(self.cdp)
+            logger.info(f"Collected gold ChromiumRL signals: CLS={self.gold_chromiumrl_signals.get('total_cls', 0):.4f}, "
+                       f"GPU={self.gold_chromiumrl_signals.get('total_gpu_memory', 0) / 1024:.1f}KB")
+
             return gold_screenshot
 
         finally:
@@ -375,6 +424,34 @@ class SWEBenchVisualEnv:
                 width=self.config.cdp.viewport_width,
                 height=self.config.cdp.viewport_height,
             )
+
+        # Verify and enable ChromiumRL (fail fast if not WootzApp)
+        await verify_chromiumrl_available(self.cdp)
+        await enable_chromiumrl_tracing(self.cdp)
+        logger.info("ChromiumRL domain enabled for reward computation")
+
+    async def _reset_browser_state(self):
+        """Reset browser to clean state between tasks.
+
+        Heavy pages can leave the browser sluggish. Navigating to about:blank
+        and giving it time to settle helps prevent CDP timeouts on next task.
+        """
+        if self.cdp is None:
+            return
+
+        try:
+            if await self.cdp.is_connected():
+                logger.info("Resetting browser state...")
+                await self.cdp.navigate("about:blank", wait_time=1.0)
+                await asyncio.sleep(1.0)  # Give browser time to settle
+        except Exception as e:
+            # Browser may be dead - close CDP and will reconnect on next task
+            logger.warning(f"Browser reset failed, will reconnect: {e}")
+            try:
+                await self.cdp.close()
+            except:
+                pass
+            self.cdp = None
 
     async def _wait_for_container_ready(self, timeout: float = 30.0):
         """Wait for task container to be running."""

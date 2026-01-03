@@ -39,6 +39,12 @@ class TrajectoryStep:
     visual_reward: float = 0.0
     composite_reward: float = 0.0
 
+    # ChromiumRL rewards (WootzApp custom CDP domain)
+    chromiumrl_layout: float = 0.0      # Per-element layout timing improvement
+    chromiumrl_cls: float = 0.0         # CLS attribution improvement
+    chromiumrl_compositor: float = 0.0  # GPU compositor efficiency
+    chromiumrl_touch: float = 0.0       # Touch event handling fidelity
+
     # Timing
     duration_seconds: float = 0.0
 
@@ -55,6 +61,10 @@ class TrajectoryStep:
             "test_reward": self.test_reward,
             "visual_reward": self.visual_reward,
             "composite_reward": self.composite_reward,
+            "chromiumrl_layout": self.chromiumrl_layout,
+            "chromiumrl_cls": self.chromiumrl_cls,
+            "chromiumrl_compositor": self.chromiumrl_compositor,
+            "chromiumrl_touch": self.chromiumrl_touch,
             "duration_seconds": self.duration_seconds,
             "metadata": self.metadata,
         }
@@ -70,6 +80,10 @@ class TrajectoryStep:
             test_reward=data.get("test_reward", 0.0),
             visual_reward=data.get("visual_reward", 0.0),
             composite_reward=data.get("composite_reward", 0.0),
+            chromiumrl_layout=data.get("chromiumrl_layout", 0.0),
+            chromiumrl_cls=data.get("chromiumrl_cls", 0.0),
+            chromiumrl_compositor=data.get("chromiumrl_compositor", 0.0),
+            chromiumrl_touch=data.get("chromiumrl_touch", 0.0),
             duration_seconds=data.get("duration_seconds", 0.0),
             metadata=data.get("metadata", {}),
         )
@@ -147,6 +161,10 @@ class Trajectory:
         test_reward: float = 0.0,
         visual_reward: float = 0.0,
         composite_reward: float = 0.0,
+        chromiumrl_layout: float = 0.0,
+        chromiumrl_cls: float = 0.0,
+        chromiumrl_compositor: float = 0.0,
+        chromiumrl_touch: float = 0.0,
     ):
         """
         Add rewards to a step.
@@ -156,11 +174,19 @@ class Trajectory:
             test_reward: Test pass rate reward
             visual_reward: Visual similarity reward
             composite_reward: Combined reward
+            chromiumrl_layout: ChromiumRL layout timing reward
+            chromiumrl_cls: ChromiumRL CLS attribution reward
+            chromiumrl_compositor: ChromiumRL compositor efficiency reward
+            chromiumrl_touch: ChromiumRL touch fidelity reward
         """
         if 0 <= step_index < len(self.steps):
             self.steps[step_index].test_reward = test_reward
             self.steps[step_index].visual_reward = visual_reward
             self.steps[step_index].composite_reward = composite_reward
+            self.steps[step_index].chromiumrl_layout = chromiumrl_layout
+            self.steps[step_index].chromiumrl_cls = chromiumrl_cls
+            self.steps[step_index].chromiumrl_compositor = chromiumrl_compositor
+            self.steps[step_index].chromiumrl_touch = chromiumrl_touch
 
         # Update final rewards
         self.final_test_reward = test_reward

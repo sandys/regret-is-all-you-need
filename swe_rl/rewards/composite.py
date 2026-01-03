@@ -60,10 +60,10 @@ class MultiSignalReward:
         "inp": 0.04,
         "layout_similarity": 0.08,
         "performance": 0.04,
-        # ChromiumRL signals
+        # ChromiumRL signals (compositor disabled - getCompositorLayers times out)
         "chromiumrl_layout": 0.06,
         "chromiumrl_cls": 0.06,
-        "chromiumrl_compositor": 0.04,
+        "chromiumrl_compositor": 0.0,  # Disabled
         "chromiumrl_touch": 0.02,
     })
 

@@ -155,8 +155,8 @@ class CDPClient:
                 self.session = aiohttp.ClientSession(headers=headers)
                 self.ws = await self.session.ws_connect(
                     final_ws_url,
-                    timeout=30,
-                    heartbeat=30,
+                    timeout=10,  # Reduced from 30s to fail fast
+                    heartbeat=10,
                 )
                 self._listening = True
 
@@ -204,7 +204,7 @@ class CDPClient:
             f"Last error: {last_error}"
         )
 
-    async def send(self, method: str, params: Optional[Dict] = None, timeout: float = 30.0) -> Any:
+    async def send(self, method: str, params: Optional[Dict] = None, timeout: float = 10.0) -> Any:
         """Send CDP command and wait for response with timeout."""
         if not self.ws or self.ws.closed:
             raise RuntimeError("CDP WebSocket not connected")

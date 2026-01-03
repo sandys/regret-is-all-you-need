@@ -14,6 +14,60 @@ If the user asks you to push code, remind them of this restriction and let them 
 
 ---
 
+## CRITICAL: No Fake/Placeholder Values
+
+**NEVER use hardcoded or placeholder reward values.**
+
+This is a strict, non-negotiable rule:
+- Do NOT use `visual_reward = 0.5  # Placeholder` or any such fake values
+- Do NOT create separate "simple test scripts" that bypass the real RL flow
+- All reward computation MUST use the real ChromiumRL signals from WootzApp
+- If something is not working, report the failure honestly - do NOT fake success
+
+### DRY Principle (Don't Repeat Yourself)
+
+- `./run` MUST use `swe_rl.cli` internally - never reimplement reward logic
+- `./run` runs real SWE-bench tasks with full ChromiumRL integration
+- `python -m swe_rl.cli run <task>` runs individual tasks
+- Both paths MUST use the same `SWEBenchVisualEnv` with ChromiumRL
+
+### Entry Points
+
+```bash
+./run              # Full pipeline: restart stack + run 10 tasks with ChromiumRL
+./run 50           # Full pipeline with 50 tasks
+./run test 20      # Restart stack + run 20 tasks
+./run restart      # Just restart the stack (stop + start + validate)
+
+python -m swe_rl.cli run grommet__grommet-6282   # Individual task
+python -m swe_rl.cli collect --limit 10          # Collect trajectories
+```
+
+### CRITICAL: Mandatory Stack Restart
+
+**The stack MUST be restarted before each run.**
+
+This is automatically enforced by `./run` and `./run test` commands.
+
+**Why this is mandatory:**
+- WootzApp accumulates browser state between tasks (tabs, memory, cached resources)
+- Heavy pages (like Storybook) leave the browser sluggish for subsequent tasks
+- CDP connections can become stale, causing `Page.enable` timeouts
+- A fresh emulator ensures clean, reproducible CDP connections
+
+**What happens on restart:**
+1. All containers stopped (`docker compose down --remove-orphans`)
+2. Orphaned task containers cleaned up
+3. Android emulator started fresh
+4. Stack validated (CDP + ChromiumRL domain check)
+
+**Never:**
+- Run multiple task batches without restarting between them
+- Assume the browser is in a good state from a previous run
+- Skip the restart to "save time" - it will cost more time debugging hangs
+
+---
+
 ## Browser Selection
 
 **ALWAYS use WootzApp as the preferred browser for RL tasks.**

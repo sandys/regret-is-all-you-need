@@ -1,0 +1,7 @@
+{
+  "instance_id": "bpmn-io__bpmn-js-1567",
+  "run_id": "20260103_232525",
+  "started_at": "2026-01-03T17:55:25.046692",
+  "success": false,
+  "error": "Server not ready after 60.0s: http://172.18.0.4:3000/"
+}

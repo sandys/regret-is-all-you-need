@@ -280,7 +280,7 @@ async def collect_all_chromiumrl_signals(
     touch = await collect_touch_traces(cdp_client)
     layout = await collect_layout_timings(cdp_client, frame_id)
     cls = await collect_cls_attribution(cdp_client)
-    compositor = await collect_compositor_layers(cdp_client)
+    # NOTE: compositor layers disabled - getCompositorLayers times out on complex pages
 
     return {
         "touch_traces": touch["traces"],
@@ -290,9 +290,9 @@ async def collect_all_chromiumrl_signals(
         "cls_entries": cls["entries"],
         "total_cls": cls["totalCLS"],
         "cls_exceeds_threshold": cls["exceedsGoodThreshold"],
-        "compositor_layers": compositor["layers"],
-        "total_gpu_memory": compositor["totalGPUMemory"],
-        "pending_texture_uploads": compositor["pendingTextureUploads"],
+        "compositor_layers": [],  # Disabled
+        "total_gpu_memory": 0,
+        "pending_texture_uploads": 0,
     }
 
 
@@ -455,10 +455,10 @@ def compute_touch_fidelity_reward(
 def compute_chromiumrl_reward(
     before_signals: Dict[str, Any],
     after_signals: Dict[str, Any],
-    layout_weight: float = 0.3,
-    cls_weight: float = 0.3,
-    compositor_weight: float = 0.25,
-    touch_weight: float = 0.15,
+    layout_weight: float = 0.35,
+    cls_weight: float = 0.35,
+    compositor_weight: float = 0.0,  # Disabled - getCompositorLayers times out
+    touch_weight: float = 0.30,
 ) -> ChromiumRLReward:
     """
     Compute combined ChromiumRL reward.
