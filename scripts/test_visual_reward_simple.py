@@ -72,7 +72,7 @@ async def test_visual_reward_pipeline():
             "nginx:alpine",
             name="visual-test-server",
             detach=True,
-            network="swe-rl_swe-rl-net",
+            network="swe-rl-net",
             remove=True,
             labels=get_compose_labels("visual-test"),
         )

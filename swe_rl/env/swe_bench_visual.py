@@ -189,7 +189,9 @@ class SWEBenchVisualEnv:
             if action_type in ("edit", "exec"):
                 # Use timestamp-based cache busting to ensure fresh content
                 cache_bust_url = f"{self._get_task_url()}?_t={int(time.time() * 1000)}"
-                await self.cdp.navigate(cache_bust_url, wait_time=self.config.environment.wait_after_action)
+                await self.cdp.navigate(
+                    cache_bust_url, wait_time=self.config.environment.wait_after_action
+                )
 
         except Exception as e:
             logger.error(f"Action execution failed: {e}")
@@ -204,9 +206,7 @@ class SWEBenchVisualEnv:
 
         if self.config.environment.capture_screenshots:
             current_screenshot = observation.get("screenshot", "")
-            visual_reward = compute_screenshot_similarity(
-                self.gold_screenshot, current_screenshot
-            )
+            visual_reward = compute_screenshot_similarity(self.gold_screenshot, current_screenshot)
             info["visual_reward"] = visual_reward
 
         # Run tests for test reward (optionally on every step)
@@ -266,7 +266,7 @@ class SWEBenchVisualEnv:
 
         exit_code, output = self.task_container.exec_run(
             ["sh", "-c", cmd],
-            workdir="/app",
+            workdir="/testbed",
         )
 
         if exit_code != 0:
@@ -278,7 +278,7 @@ class SWEBenchVisualEnv:
 
         exit_code, output = self.task_container.exec_run(
             ["sh", "-c", command],
-            workdir="/app",
+            workdir="/testbed",
         )
 
         output_str = output.decode("utf-8") if isinstance(output, bytes) else str(output)
@@ -293,7 +293,7 @@ class SWEBenchVisualEnv:
 
         exit_code, output = self.task_container.exec_run(
             ["sh", "-c", self.current_task.test_cmd],
-            workdir="/app",
+            workdir="/testbed",
         )
 
         return exit_code == 0
@@ -400,9 +400,7 @@ class SWEBenchVisualEnv:
         while (time.time() - start) < timeout:
             try:
                 async with aiohttp.ClientSession() as session:
-                    async with session.get(
-                        url, timeout=aiohttp.ClientTimeout(total=5)
-                    ) as resp:
+                    async with session.get(url, timeout=aiohttp.ClientTimeout(total=5)) as resp:
                         if resp.status in (200, 404, 403):
                             logger.info(f"Server ready at {url}")
                             return

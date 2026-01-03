@@ -1,0 +1,102 @@
+{
+  "layers": [
+    {
+      "layerId": "119",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 0,
+        "height": 0
+      },
+      "gpuMemoryBytes": 0,
+      "compositingReasons": [],
+      "layerType": "picture",
+      "isVisible": true,
+      "isOpaque": false,
+      "paintCount": 0,
+      "usesGpuRasterization": false
+    },
+    {
+      "layerId": "93",
+      "bounds": {
+        "x": 1076,
+        "y": 0,
+        "width": 4,
+        "height": 1953
+      },
+      "gpuMemoryBytes": 0,
+      "compositingReasons": [],
+      "layerType": "picture",
+      "isVisible": true,
+      "isOpaque": false,
+      "paintCount": 0,
+      "usesGpuRasterization": false
+    },
+    {
+      "layerId": "92",
+      "bounds": {
+        "x": 0,
+        "y": 1953,
+        "width": 1076,
+        "height": 4
+      },
+      "gpuMemoryBytes": 0,
+      "compositingReasons": [],
+      "layerType": "picture",
+      "isVisible": true,
+      "isOpaque": false,
+      "paintCount": 0,
+      "usesGpuRasterization": false
+    },
+    {
+      "layerId": "91",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1080,
+        "height": 1957
+      },
+      "gpuMemoryBytes": 0,
+      "compositingReasons": [],
+      "layerType": "picture",
+      "isVisible": true,
+      "isOpaque": false,
+      "paintCount": 0,
+      "usesGpuRasterization": false
+    },
+    {
+      "layerId": "121",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1080,
+        "height": 4257
+      },
+      "gpuMemoryBytes": 0,
+      "compositingReasons": [],
+      "layerType": "picture",
+      "isVisible": true,
+      "isOpaque": true,
+      "paintCount": 0,
+      "usesGpuRasterization": false
+    },
+    {
+      "layerId": "120",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1080,
+        "height": 1957
+      },
+      "gpuMemoryBytes": 0,
+      "compositingReasons": [],
+      "layerType": "picture",
+      "isVisible": true,
+      "isOpaque": false,
+      "paintCount": 0,
+      "usesGpuRasterization": false
+    }
+  ],
+  "totalGPUMemory": 35347184,
+  "pendingTextureUploads": 0
+}

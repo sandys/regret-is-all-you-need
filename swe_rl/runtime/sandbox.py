@@ -38,14 +38,15 @@ def instance_id_to_image_name(instance_id: str) -> str:
 
     The '__' separator is replaced with '_s_' for Docker naming compliance.
     """
-    # Replace __ with _s_ for Docker compliance
-    safe_id = instance_id.replace("__", "_s_")
+    # Replace __ with _s_ for Docker compliance and lowercase the entire name
+    safe_id = instance_id.replace("__", "_s_").lower()
     return f"{SWEBENCH_REGISTRY}/{IMAGE_PREFIX}.{safe_id}:latest"
 
 
 @dataclass
 class ExecResult:
     """Result of executing a command in the sandbox."""
+
     exit_code: int
     stdout: str
     stderr: str
@@ -83,9 +84,12 @@ class SWEBenchSandbox:
         safe_id = self.task.instance_id.replace("__", "-").replace("/", "-")
         self.container_name = f"swe-task-{safe_id}-{os.getpid()}"
 
-    async def start(self) -> bool:
+    async def start(self, force_rebuild: bool = False) -> bool:
         """
         Start the sandbox container.
+
+        Args:
+            force_rebuild: Force rebuilding/pulling the image
 
         Tries to use pre-built SWE-bench image, falls back to building our own.
         Returns True if successful.
@@ -96,22 +100,20 @@ class SWEBenchSandbox:
         image_ready = False
 
         # Strategy 1: Check if pre-built SWE-bench image exists locally
-        try:
-            self._client.images.get(self.image_name)
-            logger.info(f"Image already present: {self.image_name}")
-            image_ready = True
-        except ImageNotFound:
-            pass
+        if not force_rebuild:
+            try:
+                self._client.images.get(self.image_name)
+                logger.info(f"Image already present: {self.image_name}")
+                image_ready = True
+            except ImageNotFound:
+                pass
 
         # Strategy 2: Try pulling pre-built image from xingyaoww registry
         if not image_ready:
             logger.info(f"Trying to pull: {self.image_name}")
             try:
                 loop = asyncio.get_event_loop()
-                await loop.run_in_executor(
-                    None,
-                    lambda: self._client.images.pull(self.image_name)
-                )
+                await loop.run_in_executor(None, lambda: self._client.images.pull(self.image_name))
                 logger.info(f"Successfully pulled: {self.image_name}")
                 image_ready = True
             except Exception as e:
@@ -122,6 +124,7 @@ class SWEBenchSandbox:
             logger.info(f"Building custom image for {self.task.instance_id}")
             try:
                 from ..tasks.docker_builder import TaskImageBuilder
+
                 builder = TaskImageBuilder()
                 self.image_name = builder.build_image(self.task)
                 logger.info(f"Successfully built: {self.image_name}")
@@ -228,14 +231,19 @@ class SWEBenchSandbox:
 
     async def write_file(self, path: str, content: str) -> bool:
         """Write a file in the sandbox."""
-        # Use heredoc for multi-line content
-        escaped = content.replace("'", "'\\''")
-        result = await self.exec(f"cat > {repr(path)} << 'SWERL_EOF'\n{content}\nSWERL_EOF")
+        # Use base64 to avoid escaping issues with shell
+        import base64
+
+        content_bytes = content.encode("utf-8")
+        encoded = base64.b64encode(content_bytes).decode("ascii")
+        result = await self.exec(f"echo '{encoded}' | base64 -d > {repr(path)}")
         return result.exit_code == 0
 
     async def list_files(self, path: str = ".", pattern: str = "*") -> List[str]:
         """List files in the sandbox."""
-        result = await self.exec(f"find {path} -name {repr(pattern)} -type f 2>/dev/null | head -100")
+        result = await self.exec(
+            f"find {path} -name {repr(pattern)} -type f 2>/dev/null | head -100"
+        )
         if result.exit_code == 0:
             return [f.strip() for f in result.stdout.split("\n") if f.strip()]
         return []
@@ -251,11 +259,13 @@ class SWEBenchSandbox:
                 if ":" in line:
                     parts = line.split(":", 2)
                     if len(parts) >= 3:
-                        matches.append({
-                            "file": parts[0],
-                            "line": int(parts[1]) if parts[1].isdigit() else 0,
-                            "content": parts[2],
-                        })
+                        matches.append(
+                            {
+                                "file": parts[0],
+                                "line": int(parts[1]) if parts[1].isdigit() else 0,
+                                "content": parts[2],
+                            }
+                        )
         return matches
 
     async def run_tests(self, test_cmd: Optional[str] = None) -> Tuple[bool, str]:
@@ -365,10 +375,13 @@ class SWEBenchSandbox:
     def _calc_cpu_percent(self, stats: dict) -> float:
         """Calculate CPU percentage from Docker stats."""
         try:
-            cpu_delta = stats["cpu_stats"]["cpu_usage"]["total_usage"] - \
-                       stats["precpu_stats"]["cpu_usage"]["total_usage"]
-            system_delta = stats["cpu_stats"]["system_cpu_usage"] - \
-                          stats["precpu_stats"]["system_cpu_usage"]
+            cpu_delta = (
+                stats["cpu_stats"]["cpu_usage"]["total_usage"]
+                - stats["precpu_stats"]["cpu_usage"]["total_usage"]
+            )
+            system_delta = (
+                stats["cpu_stats"]["system_cpu_usage"] - stats["precpu_stats"]["system_cpu_usage"]
+            )
             if system_delta > 0:
                 return (cpu_delta / system_delta) * 100.0
         except (KeyError, ZeroDivisionError):
