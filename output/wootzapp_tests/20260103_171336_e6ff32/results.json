@@ -1,0 +1,23 @@
+[
+  {
+    "task": "real_task1",
+    "success": true,
+    "buggy_visual": 0.9876294064315173,
+    "fixed_visual": 1.0,
+    "improvement": 0.01237059356848269
+  },
+  {
+    "task": "real_task2",
+    "success": true,
+    "buggy_visual": 0.9652743688316764,
+    "fixed_visual": 1.0,
+    "improvement": 0.03472563116832361
+  },
+  {
+    "task": "real_task3",
+    "success": true,
+    "buggy_visual": 0.9857488819760297,
+    "fixed_visual": 1.0,
+    "improvement": 0.014251118023970277
+  }
+]
