@@ -21,6 +21,7 @@ import docker
 from swe_rl.browser.cdp_client import CDPClient
 from swe_rl.rewards import compute_screenshot_similarity
 from swe_rl.utils.docker_labels import get_task_container_labels
+from swe_rl.utils.session import get_session_id, get_session_output_dir
 
 TASKS_DIR = Path(__file__).parent / "test_tasks"
 
@@ -265,9 +266,8 @@ async def test_task(client: docker.DockerClient, cdp: CDPClient, task_name: str,
         print(f"  Improvement:   {results['improvement']:+.4f}")
         print(f"  Status: {'PASS' if results['success'] else 'FAIL'}")
         
-        # Save screenshots
-        output_dir = Path("output/wootzapp_tests")
-        output_dir.mkdir(parents=True, exist_ok=True)
+        # Save screenshots (session-scoped to prevent conflicts)
+        output_dir = get_session_output_dir("output", "wootzapp_tests")
         (output_dir / f"{task_name}_gold.png").write_bytes(base64.b64decode(gold_screenshot))
         (output_dir / f"{task_name}_buggy.png").write_bytes(base64.b64decode(buggy_screenshot))
         (output_dir / f"{task_name}_fixed.png").write_bytes(base64.b64decode(fixed_screenshot))
@@ -280,10 +280,12 @@ async def test_task(client: docker.DockerClient, cdp: CDPClient, task_name: str,
 
 
 async def main():
+    session_id = get_session_id()
     print("="*60)
     print("WootzApp Visual Reward Test")
+    print(f"Session: {session_id}")
     print("="*60)
-    
+
     client = docker.from_env()
     cdp = CDPClient(ws_url="http://localhost:9224")
 
@@ -328,12 +330,13 @@ async def main():
             print(f"{r['task']}: {imp:+.4f} ({status})")
         print(f"\nTotal: {success_count}/{len(all_results)} passed")
         
-        # Save results
-        output_dir = Path("output/wootzapp_tests")
-        output_dir.mkdir(parents=True, exist_ok=True)
+        # Save results (session-scoped)
+        output_dir = get_session_output_dir("output", "wootzapp_tests")
         with open(output_dir / "results.json", "w") as f:
             json.dump(all_results, f, indent=2)
-        
+
+        print(f"\nResults saved to: {output_dir}/")
+
     finally:
         await cdp.close()
         # Final cleanup
