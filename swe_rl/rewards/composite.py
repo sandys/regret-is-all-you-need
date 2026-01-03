@@ -40,20 +40,31 @@ class MultiSignalReward:
     # Performance signals
     performance: float = 1.0        # Performance metrics score
 
+    # ChromiumRL signals (WootzApp custom CDP domain)
+    chromiumrl_layout: float = 0.0      # Per-element layout timing improvement
+    chromiumrl_cls: float = 1.0         # CLS attribution (root cause)
+    chromiumrl_compositor: float = 1.0  # GPU compositor efficiency
+    chromiumrl_touch: float = 1.0       # Touch event handling fidelity
+
     # Issues for interpretability
     issues: List[str] = field(default_factory=list)
 
     # Weights (can be customized)
     _weights: dict = field(default_factory=lambda: {
-        "visual": 0.30,
-        "dom_structure": 0.15,
-        "accessibility": 0.10,
+        "visual": 0.25,
+        "dom_structure": 0.12,
+        "accessibility": 0.08,
         "console_errors": 0.05,
-        "cls": 0.10,
-        "lcp": 0.10,
-        "inp": 0.05,
-        "layout_similarity": 0.10,
-        "performance": 0.05,
+        "cls": 0.08,
+        "lcp": 0.08,
+        "inp": 0.04,
+        "layout_similarity": 0.08,
+        "performance": 0.04,
+        # ChromiumRL signals
+        "chromiumrl_layout": 0.06,
+        "chromiumrl_cls": 0.06,
+        "chromiumrl_compositor": 0.04,
+        "chromiumrl_touch": 0.02,
     })
 
     @property
@@ -68,7 +79,12 @@ class MultiSignalReward:
             self._weights["lcp"] * self.lcp +
             self._weights["inp"] * self.inp +
             self._weights["layout_similarity"] * self.layout_similarity +
-            self._weights["performance"] * self.performance
+            self._weights["performance"] * self.performance +
+            # ChromiumRL signals
+            self._weights["chromiumrl_layout"] * self.chromiumrl_layout +
+            self._weights["chromiumrl_cls"] * self.chromiumrl_cls +
+            self._weights["chromiumrl_compositor"] * self.chromiumrl_compositor +
+            self._weights["chromiumrl_touch"] * self.chromiumrl_touch
         )
 
     def to_dict(self) -> dict:
@@ -83,6 +99,11 @@ class MultiSignalReward:
             "inp": self.inp,
             "layout_similarity": self.layout_similarity,
             "performance": self.performance,
+            # ChromiumRL signals
+            "chromiumrl_layout": self.chromiumrl_layout,
+            "chromiumrl_cls": self.chromiumrl_cls,
+            "chromiumrl_compositor": self.chromiumrl_compositor,
+            "chromiumrl_touch": self.chromiumrl_touch,
             "total": self.total,
             "issues": self.issues,
         }
@@ -139,6 +160,11 @@ def compute_multi_signal_reward(
     inp: float = 1.0,
     layout_similarity: float = 0.0,
     performance: float = 1.0,
+    # ChromiumRL signals
+    chromiumrl_layout: float = 0.0,
+    chromiumrl_cls: float = 1.0,
+    chromiumrl_compositor: float = 1.0,
+    chromiumrl_touch: float = 1.0,
     issues: List[str] = None,
     weights: dict = None,
 ) -> MultiSignalReward:
@@ -155,6 +181,10 @@ def compute_multi_signal_reward(
         inp: INP reward (1.0 = responsive)
         layout_similarity: Layout comparison score (0.0-1.0)
         performance: Performance metrics score (0.0-1.0)
+        chromiumrl_layout: Per-element layout timing improvement (-1.0 to 1.0)
+        chromiumrl_cls: CLS attribution improvement (-1.0 to 1.0)
+        chromiumrl_compositor: GPU compositor efficiency (-1.0 to 1.0)
+        chromiumrl_touch: Touch event handling fidelity (0.0 to 1.0)
         issues: List of human-readable issues
         weights: Custom weight dict (overrides defaults)
 
@@ -171,6 +201,10 @@ def compute_multi_signal_reward(
         inp=inp,
         layout_similarity=layout_similarity,
         performance=performance,
+        chromiumrl_layout=chromiumrl_layout,
+        chromiumrl_cls=chromiumrl_cls,
+        chromiumrl_compositor=chromiumrl_compositor,
+        chromiumrl_touch=chromiumrl_touch,
         issues=issues or [],
     )
 

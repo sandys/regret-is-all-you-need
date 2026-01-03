@@ -6,31 +6,42 @@ A research infrastructure for training reinforcement learning agents on real-wor
 
 ---
 
-## TL;DR - Run in 5 Commands
+## TL;DR - "Run SWE-RL"
 
 ```bash
 # 1. Place required files
 cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/
 cp /path/to/gcp-service-account.json secrets/
 
-# 2. Build and start
-docker compose build
-BROWSER=wootzapp docker compose up -d android
-
-# 3. Wait for healthy, then run tests
-docker compose ps  # Wait for "healthy"
-pip install -e . && python scripts/test_wootzapp_tasks.py
-
-# 4. Cleanup
-docker compose down --remove-orphans
+# 2. Run everything
+./run
 ```
 
-See [Quickstart](#quickstart) for detailed instructions.
+That's it. The `./run` script handles:
+- Pre-flight checks (Docker, KVM, APK, credentials)
+- Building and starting the Android emulator
+- Waiting for healthy status
+- Validating CDP connectivity and ChromiumRL domain
+- Running all 3 codegen tasks
+- Displaying results
+
+**Other commands:**
+```bash
+./run start      # Start stack only
+./run stop       # Clean shutdown (removes orphan containers)
+./run test       # Run codegen tasks
+./run validate   # Check CDP/ChromiumRL
+./run status     # Show container status
+./run logs       # View android logs
+```
+
+See [Quickstart](#quickstart) for manual steps.
 
 ---
 
 ## Table of Contents
 
+- [TL;DR - "Run SWE-RL"](#tldr---run-swe-rl)
 - [Vision](#vision)
 - [The Problem](#the-problem)
 - [Our Solution](#our-solution)
@@ -40,12 +51,15 @@ See [Quickstart](#quickstart) for detailed instructions.
   - [Multi-Signal Rewards](#multi-signal-rewards)
 - [Architecture](#architecture)
 - [Quickstart](#quickstart)
+  - [Troubleshooting](#troubleshooting)
+  - [Common Issues and Solutions](#common-issues-and-solutions)
+  - [Dynamic Container Cleanup](#dynamic-container-cleanup)
 - [Configuration](#configuration)
 - [Browser Selection](#browser-selection)
 - [Development Guide](#development-guide)
 - [Research Context](#research-context)
 - [Future Directions](#future-directions)
-- [Custom ChromiumRL: Competitive Advantage](#custom-chromiumrl-competitive-advantage)
+- [ChromiumRL: Now Implemented](#chromiumrl-now-implemented)
 
 ---
 
@@ -591,7 +605,10 @@ Screenshots are saved to `output/wootzapp_tests/`.
 ### Step 5: Clean Shutdown
 
 ```bash
-# Stop all containers
+# Recommended: use the run script
+./run stop
+
+# Or manually:
 docker compose down --remove-orphans
 
 # Verify no orphaned containers remain
@@ -606,6 +623,100 @@ docker ps -a | grep -E 'gold|buggy|fixed' || echo "Clean!"
 | `ERROR: GCP Service Account JSON not found!` | Place JSON at `secrets/gcp-service-account.json` |
 | `CDP connection failed` | Wait for emulator to be healthy: `docker compose ps` |
 | `Container android-world unhealthy` | Check logs: `docker compose logs android` |
+
+### Common Issues and Solutions
+
+#### 1. ChromiumRL Not Detected (Shows "0 custom domains")
+
+**Problem**: `Schema.getDomains` returns 0 custom domains even though ChromiumRL is compiled in.
+
+**Root Cause**: `Schema.getDomains` returns a **hardcoded list** from Chromium's `schema_handler.cc`, NOT the actual available domains. Custom domains like ChromiumRL are not included in this list.
+
+**Solution**: Test ChromiumRL directly by calling `ChromiumRL.enable`:
+```python
+# WRONG - will not find ChromiumRL
+result = await cdp.send("Schema.getDomains")
+# Returns hardcoded list, ChromiumRL not included
+
+# CORRECT - test directly
+result = await cdp.send("ChromiumRL.enable", {})
+# Works if ChromiumRL is compiled in
+await cdp.send("ChromiumRL.disable", {})
+```
+
+The `./run` script handles this automatically.
+
+#### 2. Page.enable Timeout (CDP connects but commands timeout)
+
+**Problem**: CDP endpoint responds to `/json/version` but `Page.enable` times out after 30 seconds.
+
+**Root Cause**: Stale browser tabs from previous sessions are unresponsive. The browser has zombie tabs that accept WebSocket connections but don't process commands.
+
+**Solution**: Clean up stale tabs before connecting:
+```python
+# Connect to browser-level WebSocket (always works)
+async with websockets.connect('ws://localhost:9224/devtools/browser') as ws:
+    # Get all targets
+    await ws.send(json.dumps({'id': 1, 'method': 'Target.getTargets'}))
+    response = await ws.recv()
+    targets = json.loads(response)['result']['targetInfos']
+
+    # Close all page targets
+    for t in targets:
+        if t['type'] == 'page':
+            await ws.send(json.dumps({
+                'id': 2,
+                'method': 'Target.closeTarget',
+                'params': {'targetId': t['targetId']}
+            }))
+
+    # Create fresh tab
+    await ws.send(json.dumps({
+        'id': 3,
+        'method': 'Target.createTarget',
+        'params': {'url': 'about:blank'}
+    }))
+```
+
+The `./run` script does this automatically in the `cleanup_stale_tabs` function.
+
+#### 3. CDP Bridge Not Responding After Browser Restart
+
+**Problem**: Manually restarting WootzApp breaks CDP connectivity.
+
+**Root Cause**: The `cdp-bridge` s6 service manages the browser and ADB forward. Manual restarts race with its health monitoring (10-second intervals).
+
+**Solution**: Don't manually restart the browser. The cdp-bridge service auto-recovers. If you must restart:
+```bash
+# Let cdp-bridge handle it - just wait
+sleep 15
+
+# Or restart the whole service
+docker compose restart android
+```
+
+#### 4. APK Filename Mismatch
+
+**Problem**: APK exists but has slightly different name (e.g., `WootzAppx86_64.apk` vs `WootzApp-x86_64.apk`).
+
+**Solution**: The `./run` script auto-detects and renames APKs matching the pattern `WootzApp*x86_64*.apk`. Manual fix:
+```bash
+mv android_world/docker_setup/apks/WootzAppx86_64.apk \
+   android_world/docker_setup/apks/WootzApp-x86_64.apk
+```
+
+#### 5. Multiple CDP Connections Interfering
+
+**Problem**: Running multiple scripts simultaneously causes CDP timeouts.
+
+**Root Cause**: The browser may only support one active CDP session per tab.
+
+**Solution**: Ensure only one script connects at a time. Close connections properly:
+```python
+async with CDPClient("http://localhost:9224") as cdp:
+    # Use cdp...
+    pass  # Connection closed automatically
+```
 
 ### Network Architecture
 
@@ -629,6 +740,30 @@ The project uses a single Docker network `swe-rl-net` for all containers:
 ```
 
 **Note:** The network uses `name: swe-rl-net` to prevent Docker Compose from prefixing it with the project name. This ensures consistency between the compose file and Python scripts that create test containers dynamically.
+
+### Dynamic Container Cleanup
+
+Task containers (gold/buggy/fixed) are created dynamically by Python scripts, not defined in `docker-compose.yml`. To ensure `docker compose down` cleans them up, all dynamic containers include Docker Compose labels:
+
+```python
+# Labels added automatically by swe_rl.utils.docker_labels
+{
+    "com.docker.compose.project": "swe-rl",
+    "com.docker.compose.service": "task-gold",  # or task-buggy, task-fixed
+    "com.docker.compose.oneoff": "False",
+}
+```
+
+This means:
+- `docker compose down` stops **all** SWE-RL containers (not just those in compose file)
+- `./run stop` handles cleanup automatically
+- No orphaned containers after crashes or interrupts
+
+**Manual cleanup** (if needed):
+```bash
+# Remove any orphaned task containers
+docker ps -a --filter "name=-gold-" --filter "name=-buggy-" --filter "name=-fixed-" -q | xargs -r docker rm -f
+```
 
 ### 6. Verify Multi-Signal Rewards
 
@@ -1139,9 +1274,84 @@ Tasks are sourced from [SWE-bench Multimodal](https://www.swebench.com/multimoda
 
 ---
 
-## Custom ChromiumRL: Competitive Advantage
+## ChromiumRL: Now Implemented
 
 > **"Your Competitive Advantage: Custom ChromiumRL CDP domain provides signals competitors cannot access."**
+
+### Status: AVAILABLE ✓
+
+ChromiumRL is now compiled into WootzApp and verified working. The `./run` script automatically detects and validates ChromiumRL:
+
+```
+  ------------------------------------------------------------------
+  CHROMIUMRL CUSTOM CDP DOMAIN
+  ------------------------------------------------------------------
+
+  * ChromiumRL: AVAILABLE
+    Session ID: 13025.2
+    Commands: enable, disable, getTouchTraces, getLayoutTimings,
+              getCLSAttribution, getCompositorLayers, captureInteraction
+    Events: layoutShiftDetected, touchInteractionCompleted, layerTreeChanged
+
+  ------------------------------------------------------------------
+  ChromiumRL provides deep browser instrumentation for RL training
+  that is NOT available in standard Chrome/Chromium.
+  (Note: Custom domains don't appear in Schema.getDomains)
+  ------------------------------------------------------------------
+```
+
+### Available Commands
+
+| Command | Parameters | Returns | Purpose |
+|---------|------------|---------|---------|
+| `ChromiumRL.enable` | `captureTouchTraces`, `captureLayoutTimings`, `captureCLSAttribution`, `captureCompositorLayers` | `sessionId` | Enable tracing |
+| `ChromiumRL.disable` | - | - | Disable tracing |
+| `ChromiumRL.getTouchTraces` | `rootNodeId?`, `startTime?`, `endTime?` | Touch event traces | Interaction fidelity |
+| `ChromiumRL.getLayoutTimings` | `frameId`, `thresholdMs?`, `includeZeroTime?` | Per-element layout | Layout performance |
+| `ChromiumRL.getCLSAttribution` | `minShiftScore?` | CLS attribution | Layout shift root cause |
+| `ChromiumRL.getCompositorLayers` | `includePaintInfo?`, `includeTransforms?` | GPU layer info | Rendering efficiency |
+| `ChromiumRL.captureInteraction` | `interactionType`, `targetNodeId`, `captureDurationMs?` | Interaction signals | Touch/click capture |
+
+### Usage Example
+
+```python
+from swe_rl.rewards import (
+    verify_chromiumrl_available,
+    enable_chromiumrl_tracing,
+    disable_chromiumrl_tracing,
+    collect_all_chromiumrl_signals,
+    compute_chromiumrl_reward,
+)
+
+# Verify ChromiumRL is available (fail fast)
+await verify_chromiumrl_available(cdp)
+
+# Enable tracing
+session_id = await enable_chromiumrl_tracing(
+    cdp,
+    capture_touch_traces=True,
+    capture_layout_timings=True,
+    capture_cls_attribution=True,
+    capture_compositor_layers=True,
+)
+
+# Navigate and interact
+await cdp.navigate("http://localhost:3000/")
+
+# Collect signals
+frame_id = await get_main_frame_id(cdp)
+signals = await collect_all_chromiumrl_signals(cdp, frame_id)
+
+# Compute reward
+reward = compute_chromiumrl_reward(before_signals, after_signals)
+print(f"Layout timing: {reward.layout_timing:+.3f}")
+print(f"CLS attribution: {reward.cls_attribution:+.3f}")
+print(f"Compositor: {reward.compositor:+.3f}")
+print(f"TOTAL: {reward.total:+.3f}")
+
+# Disable tracing
+await disable_chromiumrl_tracing(cdp)
+```
 
 ### The Limitation of Standard Tools
 

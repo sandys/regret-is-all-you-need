@@ -66,6 +66,28 @@ from .composite import (
     MultiSignalReward,
 )
 
+# ChromiumRL rewards (WootzApp custom CDP domain)
+from .chromiumrl import (
+    ChromiumRLNotAvailableError,
+    ChromiumRLReward,
+    verify_chromiumrl_available,
+    enable_chromiumrl_tracing,
+    disable_chromiumrl_tracing,
+    collect_touch_traces,
+    collect_layout_timings,
+    collect_cls_attribution,
+    collect_compositor_layers,
+    collect_all_chromiumrl_signals,
+    capture_interaction,
+    get_main_frame_id,
+    compute_layout_timing_reward,
+    compute_cls_attribution_reward,
+    compute_compositor_reward,
+    compute_touch_fidelity_reward,
+    compute_chromiumrl_reward,
+    get_chromiumrl_issues,
+)
+
 __all__ = [
     # Visual
     "compute_screenshot_similarity",
@@ -108,4 +130,23 @@ __all__ = [
     "compute_multi_signal_reward",
     "multi_signal_success",
     "MultiSignalReward",
+    # ChromiumRL
+    "ChromiumRLNotAvailableError",
+    "ChromiumRLReward",
+    "verify_chromiumrl_available",
+    "enable_chromiumrl_tracing",
+    "disable_chromiumrl_tracing",
+    "collect_touch_traces",
+    "collect_layout_timings",
+    "collect_cls_attribution",
+    "collect_compositor_layers",
+    "collect_all_chromiumrl_signals",
+    "capture_interaction",
+    "get_main_frame_id",
+    "compute_layout_timing_reward",
+    "compute_cls_attribution_reward",
+    "compute_compositor_reward",
+    "compute_touch_fidelity_reward",
+    "compute_chromiumrl_reward",
+    "get_chromiumrl_issues",
 ]

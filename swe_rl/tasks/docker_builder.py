@@ -15,6 +15,7 @@ import docker
 from docker.errors import BuildError, ImageNotFound
 
 from .task import Task
+from ..utils.docker_labels import get_compose_labels, SERVICE_TASK_RUNNER
 
 logger = logging.getLogger(__name__)
 
@@ -290,6 +291,7 @@ CMD ["/bin/sh", "-c", "{task.serve_cmd}"]
             detach=detach,
             network=self.network,
             auto_remove=auto_remove,
+            labels=get_compose_labels(SERVICE_TASK_RUNNER),
         )
 
     def cleanup_image(self, task: Task):

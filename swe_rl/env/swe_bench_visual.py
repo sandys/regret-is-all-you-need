@@ -18,6 +18,7 @@ from ..rewards.composite import composite_reward
 from ..rewards.visual import compute_screenshot_similarity
 from ..tasks.docker_builder import TaskImageBuilder
 from ..tasks.task import Task
+from ..utils.docker_labels import get_task_container_labels
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,7 @@ class SWEBenchVisualEnv:
             name=container_name,
             detach=True,
             network=self.config.docker.network,
+            labels=get_task_container_labels("buggy"),
         )
 
         # Wait for container to be running
@@ -324,6 +326,7 @@ class SWEBenchVisualEnv:
             name=f"gold_{task.short_id}_{int(time.time())}",
             detach=True,
             network=self.config.docker.network,
+            labels=get_task_container_labels("gold"),
         )
 
         try:

@@ -54,7 +54,11 @@ from swe_rl.rewards import (
     get_performance_issues,
     # Composite
     compute_multi_signal_reward,
+    # ChromiumRL
+    ChromiumRLNotAvailableError,
+    verify_chromiumrl_available,
 )
+from swe_rl.utils.docker_labels import get_task_container_labels
 
 logging.basicConfig(
     level=logging.INFO,
@@ -63,6 +67,82 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 TASKS_DIR = Path(__file__).parent / "test_tasks"
+
+# Standard Chrome CDP domains (for comparison)
+STANDARD_CDP_DOMAINS = {
+    'Accessibility', 'Animation', 'ApplicationCache', 'Audits', 'BackgroundService',
+    'Browser', 'CacheStorage', 'Cast', 'CSS', 'Database', 'Debugger', 'DeviceAccess',
+    'DeviceOrientation', 'DOM', 'DOMDebugger', 'DOMSnapshot', 'DOMStorage',
+    'Emulation', 'EventBreakpoints', 'Fetch', 'FedCm', 'HeadlessExperimental',
+    'HeapProfiler', 'IndexedDB', 'Input', 'Inspector', 'IO', 'LayerTree', 'Log',
+    'Media', 'Memory', 'Network', 'Overlay', 'Page', 'Performance',
+    'PerformanceTimeline', 'Preload', 'Profiler', 'PWA', 'Runtime', 'Schema',
+    'Security', 'ServiceWorker', 'Storage', 'SystemInfo', 'Target', 'Tethering',
+    'Tracing', 'WebAudio', 'WebAuthn',
+}
+
+
+async def display_cdp_domains(cdp) -> None:
+    """Discover and display available CDP domains."""
+    print()
+    print("=" * 70)
+    print("  WootzApp CDP Domain Discovery")
+    print("=" * 70)
+
+    try:
+        result = await cdp.send("Schema.getDomains")
+        domains = result.get('domains', [])
+
+        standard = [d for d in domains if d.get('name', '') in STANDARD_CDP_DOMAINS]
+
+        print(f"\n  Browser: WootzApp (Chromium-based)")
+        print(f"  Total CDP Domains (from Schema): {len(domains)}")
+        print(f"  Standard Domains: {len(standard)}")
+
+        # Test ChromiumRL directly (not in Schema.getDomains due to Chromium's hardcoded list)
+        chromiumrl_available = False
+        chromiumrl_session = None
+        try:
+            result = await cdp.send("ChromiumRL.enable", {})
+            chromiumrl_session = result.get("sessionId", "")
+            chromiumrl_available = True
+            await cdp.send("ChromiumRL.disable", {})
+        except Exception:
+            pass
+
+        print()
+        print("  " + "-" * 66)
+        print("  CHROMIUMRL CUSTOM CDP DOMAIN")
+        print("  " + "-" * 66)
+
+        if chromiumrl_available:
+            print()
+            print("  * ChromiumRL: AVAILABLE")
+            print(f"    Session ID: {chromiumrl_session}")
+            print("    Commands: enable, disable, getTouchTraces, getLayoutTimings,")
+            print("              getCLSAttribution, getCompositorLayers, captureInteraction")
+            print("    Events: layoutShiftDetected, touchInteractionCompleted, layerTreeChanged")
+            print()
+            print("  " + "-" * 66)
+            print("  ChromiumRL provides deep browser instrumentation for RL training")
+            print("  that is NOT available in standard Chrome/Chromium.")
+            print("  (Note: Custom domains don't appear in Schema.getDomains)")
+            print("  " + "-" * 66)
+        else:
+            print()
+            print("  * ChromiumRL: NOT AVAILABLE")
+            print()
+            print("  " + "-" * 66)
+            print("  WARNING: This APK does not have ChromiumRL compiled in!")
+            print("  SWE-RL requires WootzApp with ChromiumRL domain.")
+            print("  " + "-" * 66)
+
+        print()
+        print("=" * 70)
+        print()
+
+    except Exception as e:
+        logger.warning(f"Could not discover CDP domains: {e}")
 
 
 def get_container_ip(container) -> str:
@@ -330,6 +410,7 @@ async def test_task_multi_signal(
             name=f"{task_name}-gold-{int(time.time())}",
             detach=True,
             network="swe-rl-net",
+            labels=get_task_container_labels("gold"),
         )
         await asyncio.sleep(2)
 
@@ -365,6 +446,7 @@ async def test_task_multi_signal(
             name=f"{task_name}-buggy-{int(time.time())}",
             detach=True,
             network="swe-rl-net",
+            labels=get_task_container_labels("buggy"),
         )
         await asyncio.sleep(2)
 
@@ -400,6 +482,7 @@ async def test_task_multi_signal(
             name=f"{task_name}-fixed-{int(time.time())}",
             detach=True,
             network="swe-rl-net",
+            labels=get_task_container_labels("fixed"),
         )
         await asyncio.sleep(2)
 
@@ -536,6 +619,28 @@ async def main():
         await cdp.connect()
         await cdp.set_desktop_mode(width=1280, height=720)
         logger.info("CDP connected, desktop mode set")
+
+        # Discover and display available CDP domains
+        await display_cdp_domains(cdp)
+
+        # Validate ChromiumRL domain is available (fail fast)
+        logger.info("Validating ChromiumRL domain...")
+        try:
+            await verify_chromiumrl_available(cdp)
+            logger.info("ChromiumRL domain validated - WootzApp instrumentation available")
+        except ChromiumRLNotAvailableError as e:
+            logger.error("=" * 70)
+            logger.error("FATAL: ChromiumRL domain NOT available!")
+            logger.error("=" * 70)
+            logger.error(str(e))
+            logger.error("")
+            logger.error("This test requires WootzApp with ChromiumRL domain compiled in.")
+            logger.error("Please ensure:")
+            logger.error("  1. WootzApp APK has ChromiumRL domain (not standard Chrome)")
+            logger.error("  2. APK is installed: docker exec android-world adb install /path/to/WootzApp.apk")
+            logger.error("  3. Browser is restarted after APK update")
+            logger.error("")
+            raise RuntimeError("ChromiumRL domain not available - cannot proceed")
 
         # Run all tasks
         all_results = []

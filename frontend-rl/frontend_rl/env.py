@@ -14,6 +14,14 @@ logger = logging.getLogger(__name__)
 # Docker network for task containers - set by docker-compose
 DOCKER_NETWORK = os.getenv("DOCKER_NETWORK", "swe-rl_frontend-rl-net")
 
+# Docker Compose labels for cleanup via `docker compose down`
+COMPOSE_PROJECT = "swe-rl"
+COMPOSE_LABELS = {
+    "com.docker.compose.project": COMPOSE_PROJECT,
+    "com.docker.compose.service": "task-runner",
+    "com.docker.compose.oneoff": "False",
+}
+
 # Desktop mode: set CHROME_DESKTOP_MODE=1 to use desktop viewport (1920x1080)
 CHROME_DESKTOP_MODE = os.getenv("CHROME_DESKTOP_MODE", "0") == "1"
 
@@ -67,6 +75,7 @@ class FrontendEnv:
                 detach=True,
                 network=DOCKER_NETWORK,
                 name=container_name,
+                labels=COMPOSE_LABELS,
                 # Don't override command - use image's default CMD
             )
         except docker.errors.ImageNotFound:

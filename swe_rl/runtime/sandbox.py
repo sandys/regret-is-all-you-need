@@ -20,6 +20,7 @@ from docker.errors import ImageNotFound, NotFound
 from docker.models.containers import Container
 
 from ..tasks.task import Task
+from ..utils.docker_labels import get_compose_labels, SERVICE_SANDBOX
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +144,7 @@ class SWEBenchSandbox:
                 stdin_open=True,
                 working_dir=self.workdir,
                 network=self.network,
+                labels=get_compose_labels(SERVICE_SANDBOX),
                 # Keep container running
                 command="/bin/bash",
                 # Resource limits

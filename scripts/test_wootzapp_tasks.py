@@ -20,8 +20,86 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import docker
 from swe_rl.browser.cdp_client import CDPClient
 from swe_rl.rewards import compute_screenshot_similarity
+from swe_rl.utils.docker_labels import get_task_container_labels
 
 TASKS_DIR = Path(__file__).parent / "test_tasks"
+
+# Standard Chrome CDP domains (for comparison)
+STANDARD_CDP_DOMAINS = {
+    'Accessibility', 'Animation', 'ApplicationCache', 'Audits', 'BackgroundService',
+    'Browser', 'CacheStorage', 'Cast', 'CSS', 'Database', 'Debugger', 'DeviceAccess',
+    'DeviceOrientation', 'DOM', 'DOMDebugger', 'DOMSnapshot', 'DOMStorage',
+    'Emulation', 'EventBreakpoints', 'Fetch', 'FedCm', 'HeadlessExperimental',
+    'HeapProfiler', 'IndexedDB', 'Input', 'Inspector', 'IO', 'LayerTree', 'Log',
+    'Media', 'Memory', 'Network', 'Overlay', 'Page', 'Performance',
+    'PerformanceTimeline', 'Preload', 'Profiler', 'PWA', 'Runtime', 'Schema',
+    'Security', 'ServiceWorker', 'Storage', 'SystemInfo', 'Target', 'Tethering',
+    'Tracing', 'WebAudio', 'WebAuthn',
+}
+
+
+async def display_cdp_domains(cdp) -> None:
+    """Discover and display available CDP domains."""
+    print()
+    print("=" * 70)
+    print("  WootzApp CDP Domain Discovery")
+    print("=" * 70)
+
+    try:
+        result = await cdp.send("Schema.getDomains")
+        domains = result.get('domains', [])
+
+        standard = [d for d in domains if d.get('name', '') in STANDARD_CDP_DOMAINS]
+        custom = [d for d in domains if d.get('name', '') not in STANDARD_CDP_DOMAINS]
+
+        print(f"\n  Browser: WootzApp (Chromium-based)")
+        print(f"  Total CDP Domains (from Schema): {len(domains)}")
+        print(f"  Standard Domains: {len(standard)}")
+
+        # Test ChromiumRL directly (not in Schema.getDomains due to Chromium's hardcoded list)
+        chromiumrl_available = False
+        chromiumrl_session = None
+        try:
+            result = await cdp.send("ChromiumRL.enable", {})
+            chromiumrl_session = result.get("sessionId", "")
+            chromiumrl_available = True
+            await cdp.send("ChromiumRL.disable", {})
+        except Exception:
+            pass
+
+        print()
+        print("  " + "-" * 66)
+        print("  CHROMIUMRL CUSTOM CDP DOMAIN")
+        print("  " + "-" * 66)
+
+        if chromiumrl_available:
+            print()
+            print("  * ChromiumRL: AVAILABLE")
+            print(f"    Session ID: {chromiumrl_session}")
+            print("    Commands: enable, disable, getTouchTraces, getLayoutTimings,")
+            print("              getCLSAttribution, getCompositorLayers, captureInteraction")
+            print("    Events: layoutShiftDetected, touchInteractionCompleted, layerTreeChanged")
+            print()
+            print("  " + "-" * 66)
+            print("  ChromiumRL provides deep browser instrumentation for RL training")
+            print("  that is NOT available in standard Chrome/Chromium.")
+            print("  (Note: Custom domains don't appear in Schema.getDomains)")
+            print("  " + "-" * 66)
+        else:
+            print()
+            print("  * ChromiumRL: NOT AVAILABLE")
+            print()
+            print("  " + "-" * 66)
+            print("  WARNING: This APK does not have ChromiumRL compiled in!")
+            print("  SWE-RL requires WootzApp with ChromiumRL domain.")
+            print("  " + "-" * 66)
+
+        print()
+        print("=" * 70)
+        print()
+
+    except Exception as e:
+        print(f"  Could not discover CDP domains: {e}")
 
 
 def cleanup_test_containers(client: docker.DockerClient):
@@ -110,6 +188,7 @@ async def test_task(client: docker.DockerClient, cdp: CDPClient, task_name: str,
             name=f"{task_name}-gold-{int(time.time())}",
             detach=True,
             network="swe-rl-net",
+            labels=get_task_container_labels("gold"),
         )
         await asyncio.sleep(2)
         
@@ -132,6 +211,7 @@ async def test_task(client: docker.DockerClient, cdp: CDPClient, task_name: str,
             name=f"{task_name}-buggy-{int(time.time())}",
             detach=True,
             network="swe-rl-net",
+            labels=get_task_container_labels("buggy"),
         )
         await asyncio.sleep(2)
         
@@ -154,6 +234,7 @@ async def test_task(client: docker.DockerClient, cdp: CDPClient, task_name: str,
             name=f"{task_name}-fixed-{int(time.time())}",
             detach=True,
             network="swe-rl-net",
+            labels=get_task_container_labels("fixed"),
         )
         await asyncio.sleep(2)
         
@@ -219,7 +300,10 @@ async def main():
         await cdp.connect()
         await cdp.set_desktop_mode(width=1280, height=720)
         print("CDP connected to WootzApp")
-        
+
+        # Discover and display available CDP domains
+        await display_cdp_domains(cdp)
+
         # Test tasks
         tasks = [
             {"name": "real_task1", "dir": TASKS_DIR / "real_task1"},

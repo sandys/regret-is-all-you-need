@@ -1,0 +1,575 @@
+"""
+ChromiumRL custom CDP domain rewards.
+
+WootzApp implements a custom ChromiumRL CDP domain with these commands:
+- ChromiumRL.enable - Enable tracing with optional capture flags
+- ChromiumRL.disable - Disable tracing
+- ChromiumRL.getTouchTraces - Touch event traces with element attribution
+- ChromiumRL.getLayoutTimings - Per-element layout performance metrics
+- ChromiumRL.getCLSAttribution - CLS attribution data
+- ChromiumRL.getCompositorLayers - GPU compositor layer information
+- ChromiumRL.captureInteraction - Capture signals during an interaction
+
+These provide low-level browser signals for RL reward computation.
+"""
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+
+class ChromiumRLNotAvailableError(Exception):
+    """Raised when WootzApp's ChromiumRL domain is not available."""
+    pass
+
+
+# ============================================================================
+# Signal Collection
+# ============================================================================
+
+async def verify_chromiumrl_available(cdp_client) -> None:
+    """
+    Verify ChromiumRL domain is available. Fail fast if not.
+
+    Args:
+        cdp_client: CDP client connected to WootzApp
+
+    Raises:
+        ChromiumRLNotAvailableError: If ChromiumRL is not available
+    """
+    try:
+        # Try to enable with minimal options to verify domain exists
+        await cdp_client.send("ChromiumRL.enable", {})
+        await cdp_client.send("ChromiumRL.disable", {})
+        logger.info("ChromiumRL domain verified available")
+    except Exception as e:
+        raise ChromiumRLNotAvailableError(
+            f"WootzApp with ChromiumRL domain required. Got: {e}"
+        )
+
+
+async def enable_chromiumrl_tracing(
+    cdp_client,
+    capture_touch_traces: bool = True,
+    capture_layout_timings: bool = True,
+    capture_cls_attribution: bool = True,
+    capture_compositor_layers: bool = True,
+) -> str:
+    """
+    Enable ChromiumRL tracing.
+
+    Args:
+        cdp_client: CDP client connected to WootzApp
+        capture_touch_traces: Enable touch trace capture
+        capture_layout_timings: Enable layout timing capture
+        capture_cls_attribution: Enable CLS attribution capture
+        capture_compositor_layers: Enable compositor layer capture
+
+    Returns:
+        Session ID for this tracing session
+    """
+    result = await cdp_client.send("ChromiumRL.enable", {
+        "captureTouchTraces": capture_touch_traces,
+        "captureLayoutTimings": capture_layout_timings,
+        "captureCLSAttribution": capture_cls_attribution,
+        "captureCompositorLayers": capture_compositor_layers,
+    })
+    return result.get("sessionId", "")
+
+
+async def disable_chromiumrl_tracing(cdp_client) -> None:
+    """Disable ChromiumRL tracing."""
+    await cdp_client.send("ChromiumRL.disable", {})
+
+
+async def collect_touch_traces(
+    cdp_client,
+    root_node_id: Optional[int] = None,
+    start_time: Optional[float] = None,
+    end_time: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    Collect touch event traces with element attribution.
+
+    Args:
+        cdp_client: CDP client
+        root_node_id: Optional DOM node ID to filter traces
+        start_time: Optional start timestamp filter
+        end_time: Optional end timestamp filter
+
+    Returns:
+        Dict with:
+        - traces: List of TouchTrace objects
+        - totalEvents: Total event count
+        - captureDuration: Duration of capture in ms
+    """
+    params = {}
+    if root_node_id is not None:
+        params["rootNodeId"] = root_node_id
+    if start_time is not None:
+        params["startTime"] = start_time
+    if end_time is not None:
+        params["endTime"] = end_time
+
+    result = await cdp_client.send("ChromiumRL.getTouchTraces", params)
+    return {
+        "traces": result.get("traces", []),
+        "totalEvents": result.get("totalEvents", 0),
+        "captureDuration": result.get("captureDuration", 0),
+    }
+
+
+async def collect_layout_timings(
+    cdp_client,
+    frame_id: str,
+    threshold_ms: Optional[float] = None,
+    include_zero_time: bool = False,
+) -> Dict[str, Any]:
+    """
+    Collect per-element layout performance metrics.
+
+    Args:
+        cdp_client: CDP client
+        frame_id: Frame ID to get layout timings for
+        threshold_ms: Only return elements with layout time > threshold
+        include_zero_time: Include elements with zero layout time
+
+    Returns:
+        Dict with:
+        - elements: List of ElementLayoutTiming objects
+        - frameMetrics: FrameLayoutMetrics aggregate metrics
+    """
+    params = {"frameId": frame_id}
+    if threshold_ms is not None:
+        params["thresholdMs"] = threshold_ms
+    if include_zero_time:
+        params["includeZeroTime"] = include_zero_time
+
+    result = await cdp_client.send("ChromiumRL.getLayoutTimings", params)
+    return {
+        "elements": result.get("elements", []),
+        "frameMetrics": result.get("frameMetrics", {}),
+    }
+
+
+async def collect_cls_attribution(
+    cdp_client,
+    min_shift_score: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    Collect CLS attribution data.
+
+    Args:
+        cdp_client: CDP client
+        min_shift_score: Only return entries with score > threshold
+
+    Returns:
+        Dict with:
+        - entries: List of CLSEntry objects
+        - totalCLS: Total cumulative layout shift score
+        - exceedsGoodThreshold: Whether CLS exceeds 0.1 (good threshold)
+    """
+    params = {}
+    if min_shift_score is not None:
+        params["minShiftScore"] = min_shift_score
+
+    result = await cdp_client.send("ChromiumRL.getCLSAttribution", params)
+    return {
+        "entries": result.get("entries", []),
+        "totalCLS": result.get("totalCLS", 0.0),
+        "exceedsGoodThreshold": result.get("exceedsGoodThreshold", False),
+    }
+
+
+async def collect_compositor_layers(
+    cdp_client,
+    include_paint_info: bool = True,
+    include_transforms: bool = False,
+) -> Dict[str, Any]:
+    """
+    Collect GPU compositor layer information.
+
+    Args:
+        cdp_client: CDP client
+        include_paint_info: Include paint count and rasterization info
+        include_transforms: Include layer transform matrices
+
+    Returns:
+        Dict with:
+        - layers: List of CompositorLayer objects
+        - totalGPUMemory: Total GPU memory used in bytes
+        - pendingTextureUploads: Number of pending texture uploads
+    """
+    result = await cdp_client.send("ChromiumRL.getCompositorLayers", {
+        "includePaintInfo": include_paint_info,
+        "includeTransforms": include_transforms,
+    })
+    return {
+        "layers": result.get("layers", []),
+        "totalGPUMemory": result.get("totalGPUMemory", 0),
+        "pendingTextureUploads": result.get("pendingTextureUploads", 0),
+    }
+
+
+async def capture_interaction(
+    cdp_client,
+    interaction_type: str,
+    target_node_id: int,
+    capture_duration_ms: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Capture all signals during a specific interaction.
+
+    Args:
+        cdp_client: CDP client
+        interaction_type: Type of interaction (tap, swipe_up, scroll, etc.)
+        target_node_id: DOM node ID to interact with
+        capture_duration_ms: Duration to capture signals
+
+    Returns:
+        Dict with all captured signals:
+        - touchTraces: Touch event traces
+        - layoutTimings: Layout timing data
+        - clsEntries: CLS attribution entries
+        - compositorLayers: Compositor layer info
+    """
+    params = {
+        "interactionType": interaction_type,
+        "targetNodeId": target_node_id,
+    }
+    if capture_duration_ms is not None:
+        params["captureDurationMs"] = capture_duration_ms
+
+    result = await cdp_client.send("ChromiumRL.captureInteraction", params)
+    return {
+        "touchTraces": result.get("touchTraces", []),
+        "layoutTimings": result.get("layoutTimings", []),
+        "clsEntries": result.get("clsEntries", []),
+        "compositorLayers": result.get("compositorLayers", []),
+    }
+
+
+async def get_main_frame_id(cdp_client) -> str:
+    """Get the main frame ID for layout timing collection."""
+    result = await cdp_client.send("Page.getFrameTree", {})
+    frame_tree = result.get("frameTree", {})
+    frame = frame_tree.get("frame", {})
+    return frame.get("id", "")
+
+
+async def collect_all_chromiumrl_signals(
+    cdp_client,
+    frame_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Collect all ChromiumRL signals.
+
+    Args:
+        cdp_client: CDP client
+        frame_id: Frame ID for layout timings (auto-detected if not provided)
+
+    Returns:
+        Dict containing all signal types
+    """
+    # Get frame ID if not provided
+    if frame_id is None:
+        frame_id = await get_main_frame_id(cdp_client)
+
+    touch = await collect_touch_traces(cdp_client)
+    layout = await collect_layout_timings(cdp_client, frame_id)
+    cls = await collect_cls_attribution(cdp_client)
+    compositor = await collect_compositor_layers(cdp_client)
+
+    return {
+        "touch_traces": touch["traces"],
+        "touch_total_events": touch["totalEvents"],
+        "layout_elements": layout["elements"],
+        "frame_metrics": layout["frameMetrics"],
+        "cls_entries": cls["entries"],
+        "total_cls": cls["totalCLS"],
+        "cls_exceeds_threshold": cls["exceedsGoodThreshold"],
+        "compositor_layers": compositor["layers"],
+        "total_gpu_memory": compositor["totalGPUMemory"],
+        "pending_texture_uploads": compositor["pendingTextureUploads"],
+    }
+
+
+# ============================================================================
+# Reward Computation
+# ============================================================================
+
+@dataclass
+class ChromiumRLReward:
+    """ChromiumRL reward breakdown."""
+    layout_timing: float = 0.0       # Layout performance improvement
+    cls_attribution: float = 1.0     # CLS improvement
+    compositor: float = 1.0          # GPU efficiency improvement
+    touch_fidelity: float = 1.0      # Touch event handling
+    total: float = 0.0               # Weighted combination
+
+    # Frame metrics for debugging
+    frame_metrics_before: Dict[str, Any] = field(default_factory=dict)
+    frame_metrics_after: Dict[str, Any] = field(default_factory=dict)
+
+    # Raw values
+    total_cls_before: float = 0.0
+    total_cls_after: float = 0.0
+    gpu_memory_before: int = 0
+    gpu_memory_after: int = 0
+
+
+def compute_layout_timing_reward(
+    before: Dict[str, Any],
+    after: Dict[str, Any],
+) -> float:
+    """
+    Compute reward based on layout timing improvements.
+
+    Uses frameMetrics aggregate data for comparison.
+    """
+    before_metrics = before.get("frame_metrics", {})
+    after_metrics = after.get("frame_metrics", {})
+
+    # Compare total layout time
+    before_layout = before_metrics.get("totalLayoutTimeMs", 0)
+    after_layout = after_metrics.get("totalLayoutTimeMs", 0)
+
+    # Also consider style recalc and paint time
+    before_total = (
+        before_layout +
+        before_metrics.get("totalStyleRecalcTimeMs", 0) +
+        before_metrics.get("totalPaintTimeMs", 0)
+    )
+    after_total = (
+        after_layout +
+        after_metrics.get("totalStyleRecalcTimeMs", 0) +
+        after_metrics.get("totalPaintTimeMs", 0)
+    )
+
+    if before_total == 0:
+        return 0.0
+
+    # Improvement ratio: positive if rendering is faster
+    improvement = (before_total - after_total) / before_total
+    return max(-1.0, min(1.0, improvement))
+
+
+def compute_cls_attribution_reward(
+    before: Dict[str, Any],
+    after: Dict[str, Any],
+) -> float:
+    """
+    Compute reward based on CLS reduction.
+
+    Uses totalCLS from getCLSAttribution.
+    """
+    before_cls = before.get("total_cls", 0.0)
+    after_cls = after.get("total_cls", 0.0)
+
+    if before_cls == 0:
+        # No CLS before - penalize if we introduced shifts
+        return 0.0 if after_cls == 0 else -0.5
+
+    improvement = (before_cls - after_cls) / before_cls
+    return max(-1.0, min(1.0, improvement))
+
+
+def compute_compositor_reward(
+    before: Dict[str, Any],
+    after: Dict[str, Any],
+) -> float:
+    """
+    Compute reward based on compositor efficiency.
+
+    Considers GPU memory, layer count, and paint counts.
+    """
+    def score_compositor(data: Dict[str, Any]) -> float:
+        layers = data.get("compositor_layers", [])
+        gpu_memory = data.get("total_gpu_memory", 0)
+        pending_uploads = data.get("pending_texture_uploads", 0)
+
+        if not layers:
+            return 0.0
+
+        # Count expensive compositing reasons
+        expensive_reasons = {'transform3D', 'video', 'canvas', 'filter', 'backdrop_filter'}
+        expensive_count = sum(
+            1 for layer in layers
+            for reason in layer.get("compositingReasons", [])
+            if reason in expensive_reasons
+        )
+
+        total_paint_count = sum(layer.get("paintCount", 0) for layer in layers)
+
+        # Weighted score: GPU memory is most important
+        return (
+            gpu_memory / 1000 +  # Normalize to KB
+            len(layers) * 100 +
+            expensive_count * 500 +
+            total_paint_count * 10 +
+            pending_uploads * 200
+        )
+
+    before_score = score_compositor(before)
+    after_score = score_compositor(after)
+
+    if before_score == 0:
+        return 0.0
+
+    improvement = (before_score - after_score) / before_score
+    return max(-1.0, min(1.0, improvement))
+
+
+def compute_touch_fidelity_reward(
+    before: Dict[str, Any],
+    after: Dict[str, Any],
+) -> float:
+    """
+    Compute reward based on touch event handling quality.
+
+    Events that are properly handled and don't trigger unexpected behavior = better.
+    """
+    after_traces = after.get("touch_traces", [])
+
+    if not after_traces:
+        return 1.0  # No touch events, assume fine
+
+    # Count well-handled events
+    handled_count = sum(1 for t in after_traces if t.get("wasHandled", False))
+    unexpected_scroll = sum(1 for t in after_traces if t.get("triggeredScroll", False))
+    unexpected_nav = sum(1 for t in after_traces if t.get("triggeredNavigation", False))
+
+    total = len(after_traces)
+    if total == 0:
+        return 1.0
+
+    # Reward handled events, penalize unexpected side effects
+    base_score = handled_count / total
+    penalty = (unexpected_scroll + unexpected_nav * 2) / total * 0.3
+
+    return max(0.0, min(1.0, base_score - penalty))
+
+
+def compute_chromiumrl_reward(
+    before_signals: Dict[str, Any],
+    after_signals: Dict[str, Any],
+    layout_weight: float = 0.3,
+    cls_weight: float = 0.3,
+    compositor_weight: float = 0.25,
+    touch_weight: float = 0.15,
+) -> ChromiumRLReward:
+    """
+    Compute combined ChromiumRL reward.
+
+    Args:
+        before_signals: All ChromiumRL signals before fix
+        after_signals: All ChromiumRL signals after fix
+        layout_weight: Weight for layout timing reward
+        cls_weight: Weight for CLS attribution reward
+        compositor_weight: Weight for compositor reward
+        touch_weight: Weight for touch fidelity reward
+
+    Returns:
+        ChromiumRLReward with individual and combined scores
+    """
+    layout_reward = compute_layout_timing_reward(before_signals, after_signals)
+    cls_reward = compute_cls_attribution_reward(before_signals, after_signals)
+    compositor_reward = compute_compositor_reward(before_signals, after_signals)
+    touch_reward = compute_touch_fidelity_reward(before_signals, after_signals)
+
+    # Compute weighted total
+    total = (
+        layout_weight * layout_reward +
+        cls_weight * cls_reward +
+        compositor_weight * compositor_reward +
+        touch_weight * touch_reward
+    )
+
+    return ChromiumRLReward(
+        layout_timing=layout_reward,
+        cls_attribution=cls_reward,
+        compositor=compositor_reward,
+        touch_fidelity=touch_reward,
+        total=total,
+        frame_metrics_before=before_signals.get("frame_metrics", {}),
+        frame_metrics_after=after_signals.get("frame_metrics", {}),
+        total_cls_before=before_signals.get("total_cls", 0.0),
+        total_cls_after=after_signals.get("total_cls", 0.0),
+        gpu_memory_before=before_signals.get("total_gpu_memory", 0),
+        gpu_memory_after=after_signals.get("total_gpu_memory", 0),
+    )
+
+
+def get_chromiumrl_issues(
+    signals: Dict[str, Any],
+    layout_threshold_ms: float = 100.0,
+    cls_threshold: float = 0.1,
+    memory_threshold_mb: float = 50.0,
+) -> List[str]:
+    """
+    Get human-readable list of ChromiumRL issues.
+
+    Args:
+        signals: ChromiumRL signals to analyze
+        layout_threshold_ms: Max acceptable layout time per element
+        cls_threshold: Max acceptable total CLS
+        memory_threshold_mb: Max acceptable GPU memory
+
+    Returns:
+        List of issue descriptions
+    """
+    issues = []
+
+    # Check frame metrics
+    metrics = signals.get("frame_metrics", {})
+    total_layout = metrics.get("totalLayoutTimeMs", 0)
+    if total_layout > layout_threshold_ms:
+        issues.append(f"Slow total layout: {total_layout:.1f}ms (threshold: {layout_threshold_ms}ms)")
+
+    lcp = metrics.get("largestContentfulPaint", 0)
+    if lcp > 2500:  # Google's LCP threshold
+        issues.append(f"Poor LCP: {lcp:.0f}ms (should be < 2500ms)")
+
+    tbt = metrics.get("totalBlockingTime", 0)
+    if tbt > 200:  # Google's TBT threshold
+        issues.append(f"High blocking time: {tbt:.0f}ms (should be < 200ms)")
+
+    # Check individual slow elements
+    for elem in signals.get("layout_elements", []):
+        layout_time = elem.get("layoutTimeMs", 0)
+        if layout_time > layout_threshold_ms:
+            selector = elem.get("selectorPath", elem.get("tagName", "unknown"))
+            issues.append(f"Slow element layout: {selector} took {layout_time:.1f}ms")
+
+    # Check CLS
+    total_cls = signals.get("total_cls", 0.0)
+    if total_cls > cls_threshold:
+        issues.append(f"High CLS: {total_cls:.3f} (should be < {cls_threshold})")
+
+    # Check CLS sources
+    for entry in signals.get("cls_entries", []):
+        for source in entry.get("sources", []):
+            source_type = source.get("sourceType", "unknown")
+            if source_type in ("ad_injection", "dynamic_content"):
+                desc = source.get("description", "")
+                issues.append(f"CLS caused by {source_type}: {desc}")
+
+    # Check GPU memory
+    gpu_memory = signals.get("total_gpu_memory", 0)
+    memory_mb = gpu_memory / (1024 * 1024)
+    if memory_mb > memory_threshold_mb:
+        issues.append(f"High GPU memory: {memory_mb:.1f}MB (threshold: {memory_threshold_mb}MB)")
+
+    # Check compositor layers with expensive reasons
+    expensive_reasons = {'transform3D', 'video', 'canvas', 'filter', 'backdrop_filter'}
+    for layer in signals.get("compositor_layers", []):
+        reasons = set(layer.get("compositingReasons", []))
+        expensive = reasons & expensive_reasons
+        if expensive and layer.get("gpuMemoryBytes", 0) > 5 * 1024 * 1024:  # > 5MB
+            selector = layer.get("ownerSelector", f"layer-{layer.get('layerId', '?')}")
+            mem_mb = layer.get("gpuMemoryBytes", 0) / (1024 * 1024)
+            issues.append(f"Expensive layer: {selector} uses {mem_mb:.1f}MB ({', '.join(expensive)})")
+
+    return issues

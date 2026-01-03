@@ -21,6 +21,7 @@ import docker
 
 from swe_rl.browser.cdp_client import CDPClient
 from swe_rl.rewards.visual import compute_screenshot_similarity
+from swe_rl.utils.docker_labels import get_compose_labels
 
 logging.basicConfig(
     level=logging.INFO,
@@ -89,6 +90,7 @@ async def test_task(
             name=f"task-{task_name}-{int(time.time())}",
             detach=True,
             network="swe-rl_swe-rl-net",
+            labels=get_compose_labels("swebench-task"),
         )
         await asyncio.sleep(2)
 

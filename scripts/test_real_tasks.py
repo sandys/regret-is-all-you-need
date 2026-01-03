@@ -20,6 +20,7 @@ import docker
 
 from swe_rl.browser.cdp_client import CDPClient
 from swe_rl.rewards.visual import compute_screenshot_similarity
+from swe_rl.utils.docker_labels import get_task_container_labels
 
 logging.basicConfig(
     level=logging.INFO,
@@ -132,6 +133,7 @@ async def test_task(
             name=f"{task_name}-gold-{int(time.time())}",
             detach=True,
             network="swe-rl-net",
+            labels=get_task_container_labels("gold"),
         )
         await asyncio.sleep(2)
 
@@ -161,6 +163,7 @@ async def test_task(
             name=f"{task_name}-buggy-{int(time.time())}",
             detach=True,
             network="swe-rl-net",
+            labels=get_task_container_labels("buggy"),
         )
         await asyncio.sleep(2)
 
@@ -192,6 +195,7 @@ async def test_task(
             name=f"{task_name}-fixed-{int(time.time())}",
             detach=True,
             network="swe-rl-net",
+            labels=get_task_container_labels("fixed"),
         )
         await asyncio.sleep(2)
 
