@@ -1,5 +1,19 @@
 # SWE-RL Project Preferences
 
+## CRITICAL: Git Push Restrictions
+
+**NEVER run `git push` under any circumstances.**
+
+This is a strict, non-negotiable rule:
+- Do NOT push code to any remote repository
+- Do NOT push to origin, upstream, or any other remote
+- Do NOT use `git push --force` or any variant
+- The user will handle all pushes manually from their terminal
+
+If the user asks you to push code, remind them of this restriction and let them do it themselves.
+
+---
+
 ## Browser Selection
 
 **ALWAYS use WootzApp as the preferred browser for RL tasks.**
