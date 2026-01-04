@@ -27,9 +27,10 @@ That's it. The `./run` script handles:
 
 **Other commands:**
 ```bash
+./run demo       # Run with verbose ChromiumRL output (GPU layers, layout elements, CLS)
 ./run start      # Start stack only
 ./run stop       # Clean shutdown (removes orphan containers)
-./run test       # Run codegen tasks
+./run test [N]   # Run N tasks from SWE-bench Multimodal (default: 10)
 ./run validate   # Check CDP/ChromiumRL
 ./run status     # Show container status
 ./run logs       # View android logs

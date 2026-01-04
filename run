@@ -9,6 +9,7 @@
 #
 # Commands:
 #   (no args)    Restart stack, validate, run SWE-bench tasks (default: 10 tasks)
+#   demo         Run with verbose ChromiumRL instrumentation output
 #   start        Start the docker compose stack only
 #   stop         Stop all containers (including orphans)
 #   restart      Restart stack (mandatory before each run for clean browser state)
@@ -331,6 +332,18 @@ asyncio.run(check())
     print_step "Stack validation complete"
 }
 
+# Run with verbose ChromiumRL output
+run_demo() {
+    # Install package if needed
+    if ! python3 -c "import swe_rl" &> /dev/null; then
+        echo "Installing swe_rl package..."
+        pip install -e . -q
+    fi
+
+    # Run with full ChromiumRL instrumentation output
+    python3 -m swe_rl.cli demo
+}
+
 # Run SWE-bench tasks with full ChromiumRL integration
 run_tasks() {
     print_header "Running SWE-bench Tasks"
@@ -458,6 +471,12 @@ case "${1:-}" in
         ;;
     shell)
         open_shell
+        ;;
+    demo)
+        # Run with verbose ChromiumRL output
+        preflight_checks
+        restart_stack
+        run_demo
         ;;
     help|--help|-h)
         head -30 "$0" | tail -28
