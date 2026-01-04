@@ -17,6 +17,7 @@ from ..config import Config
 from ..rewards.chromiumrl import (
     verify_chromiumrl_available,
     enable_chromiumrl_tracing,
+    navigate_and_enable_chromiumrl,
     collect_all_chromiumrl_signals,
     compute_chromiumrl_reward,
 )
@@ -139,10 +140,16 @@ class SWEBenchVisualEnv:
             # Need to capture gold from fixed version
             self.gold_screenshot = await self._capture_gold_screenshot(task)
 
-        # 6. Navigate to task URL (with cache-busting)
+        # 6. Navigate to task URL using WARMUP pattern
+        # This is a DIFFERENT origin than gold, so we need to re-enable ChromiumRL
         task_url = self._get_task_url()
         cache_bust_url = f"{task_url}?_t={int(time.time() * 1000)}"
-        await self.cdp.navigate(cache_bust_url, wait_time=self.config.environment.wait_after_action)
+        await navigate_and_enable_chromiumrl(
+            self.cdp,
+            cache_bust_url,
+            wait_time=self.config.environment.wait_after_action,
+        )
+        logger.info("ChromiumRL enabled on buggy task renderer")
 
         # 7. Capture initial observation
         observation = await self._capture_observation()
@@ -315,6 +322,13 @@ class SWEBenchVisualEnv:
 
                 # Collect current ChromiumRL signals for reward computation
                 self.current_chromiumrl_signals = await collect_all_chromiumrl_signals(self.cdp)
+
+                # Log signal capture for debugging
+                if self.current_chromiumrl_signals:
+                    layers = len(self.current_chromiumrl_signals.get('compositor_layers', []))
+                    elements = len(self.current_chromiumrl_signals.get('layout_elements', []))
+                    gpu = self.current_chromiumrl_signals.get('total_gpu_memory', 0) / 1024
+                    logger.debug(f"ChromiumRL signals: layers={layers}, elements={elements}, GPU={gpu:.1f}KB")
             except Exception as e:
                 logger.error(f"Failed to capture screenshot/signals: {e}")
                 observation["screenshot"] = ""
@@ -446,16 +460,22 @@ class SWEBenchVisualEnv:
             gold_url = f"http://{gold_ip}:{task.serve_port}/"
             await self._wait_for_url_ready(gold_url)
 
-            # Navigate and capture (with cache-busting)
+            # Use WARMUP pattern: Navigate → Enable ChromiumRL → Reload
+            # This ensures ChromiumRL hooks are installed on the correct renderer
             cache_bust_url = f"{gold_url}?_t={int(time.time() * 1000)}"
-            await self.cdp.navigate(cache_bust_url)
-            await asyncio.sleep(self.config.environment.wait_after_action)
+            await navigate_and_enable_chromiumrl(
+                self.cdp,
+                cache_bust_url,
+                wait_time=self.config.environment.wait_after_action,
+            )
             gold_screenshot = await self.cdp.capture_screenshot()
 
             # Collect gold ChromiumRL signals for reward comparison
             self.gold_chromiumrl_signals = await collect_all_chromiumrl_signals(self.cdp)
             logger.info(f"Collected gold ChromiumRL signals: CLS={self.gold_chromiumrl_signals.get('total_cls', 0):.4f}, "
-                       f"GPU={self.gold_chromiumrl_signals.get('total_gpu_memory', 0) / 1024:.1f}KB")
+                       f"GPU={self.gold_chromiumrl_signals.get('total_gpu_memory', 0) / 1024:.1f}KB, "
+                       f"Layers={len(self.gold_chromiumrl_signals.get('compositor_layers', []))}, "
+                       f"Elements={len(self.gold_chromiumrl_signals.get('layout_elements', []))}")
 
             return gold_screenshot
 
@@ -488,10 +508,10 @@ class SWEBenchVisualEnv:
                 height=self.config.cdp.viewport_height,
             )
 
-        # Verify and enable ChromiumRL (fail fast if not WootzApp)
+        # Verify ChromiumRL is available (fail fast if not WootzApp)
+        # NOTE: We don't enable here - we use warmup pattern per-origin
         await verify_chromiumrl_available(self.cdp)
-        await enable_chromiumrl_tracing(self.cdp)
-        logger.info("ChromiumRL domain enabled for reward computation")
+        logger.info("ChromiumRL domain verified available (will enable per-origin)")
 
     async def _reset_browser_state(self):
         """Reset browser to clean state between tasks.
