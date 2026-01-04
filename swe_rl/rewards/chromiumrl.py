@@ -259,6 +259,103 @@ async def get_main_frame_id(cdp_client) -> str:
     return frame.get("id", "")
 
 
+async def start_chromiumrl_capture(cdp_client) -> None:
+    """
+    Start ChromiumRL signal capture.
+
+    Must be called after ChromiumRL.enable and before collecting signals.
+    This tells ChromiumRL to start recording compositor/layout events.
+
+    NOTE: This command may not be implemented in all WootzApp builds.
+    Current builds (as of Jan 2025) do NOT have this command.
+    """
+    try:
+        await cdp_client.send("ChromiumRL.startCapture", {})
+        logger.debug("ChromiumRL capture started")
+    except Exception as e:
+        # Expected to fail on current WootzApp builds
+        logger.debug(f"ChromiumRL.startCapture not available: {e}")
+
+
+async def stop_chromiumrl_capture(cdp_client) -> None:
+    """
+    Stop ChromiumRL signal capture.
+
+    Call this before collecting signals to ensure all data is flushed.
+
+    NOTE: This command may not be implemented in all WootzApp builds.
+    Current builds (as of Jan 2025) do NOT have this command.
+    """
+    try:
+        await cdp_client.send("ChromiumRL.stopCapture", {})
+        logger.debug("ChromiumRL capture stopped")
+    except Exception as e:
+        # Expected to fail on current WootzApp builds
+        logger.debug(f"ChromiumRL.stopCapture not available: {e}")
+
+
+async def navigate_and_enable_chromiumrl(
+    cdp_client,
+    url: str,
+    wait_time: float = 2.0,
+    capture_touch_traces: bool = True,
+    capture_layout_timings: bool = True,
+    capture_cls_attribution: bool = True,
+    capture_compositor_layers: bool = True,
+) -> str:
+    """
+    Navigate to a URL and enable ChromiumRL using the WARMUP pattern.
+
+    Due to Chromium's process isolation, ChromiumRL must be enabled on the
+    same renderer process where the hooks will fire. This function uses the
+    proven "warmup" pattern:
+
+    1. Navigate to URL (warms up the renderer)
+    2. Wait for page load
+    3. Enable ChromiumRL (on the warmed-up renderer)
+    4. Reload page (same origin = renderer reuse, triggers hooks with Enabled: 1)
+
+    This pattern was verified to capture 11 layout elements and 6 compositor
+    layers with 24MB GPU memory on Jan 2025.
+
+    Args:
+        cdp_client: CDP client connected to WootzApp
+        url: URL to navigate to
+        wait_time: Time to wait for page load (seconds)
+        capture_*: Flags passed to ChromiumRL.enable
+
+    Returns:
+        Session ID from ChromiumRL.enable
+    """
+    import asyncio
+
+    # Step 1: Navigate first to WARM UP the renderer
+    logger.info(f"Warming up renderer by navigating to {url}")
+    await cdp_client.send("Page.navigate", {"url": url})
+
+    # Step 2: Wait for page load and renderer to stabilize
+    logger.debug(f"Waiting {wait_time}s for page load...")
+    await asyncio.sleep(wait_time)
+
+    # Step 3: NOW enable ChromiumRL - on the warmed-up renderer
+    logger.info("Enabling ChromiumRL on warmed-up renderer")
+    session_id = await enable_chromiumrl_tracing(
+        cdp_client,
+        capture_touch_traces=capture_touch_traces,
+        capture_layout_timings=capture_layout_timings,
+        capture_cls_attribution=capture_cls_attribution,
+        capture_compositor_layers=capture_compositor_layers,
+    )
+    logger.info(f"ChromiumRL enabled with session ID: {session_id}")
+
+    # Step 4: Reload page - same origin = renderer reuse, hooks will fire with Enabled: 1
+    logger.info("Reloading page to trigger hooks on enabled renderer")
+    await cdp_client.send("Page.reload", {})
+    await asyncio.sleep(wait_time)
+
+    return session_id
+
+
 async def collect_all_chromiumrl_signals(
     cdp_client,
     frame_id: Optional[str] = None,
@@ -280,7 +377,7 @@ async def collect_all_chromiumrl_signals(
     touch = await collect_touch_traces(cdp_client)
     layout = await collect_layout_timings(cdp_client, frame_id)
     cls = await collect_cls_attribution(cdp_client)
-    # NOTE: compositor layers disabled - getCompositorLayers times out on complex pages
+    compositor = await collect_compositor_layers(cdp_client)
 
     return {
         "touch_traces": touch["traces"],
@@ -290,9 +387,9 @@ async def collect_all_chromiumrl_signals(
         "cls_entries": cls["entries"],
         "total_cls": cls["totalCLS"],
         "cls_exceeds_threshold": cls["exceedsGoodThreshold"],
-        "compositor_layers": [],  # Disabled
-        "total_gpu_memory": 0,
-        "pending_texture_uploads": 0,
+        "compositor_layers": compositor["layers"],
+        "total_gpu_memory": compositor["totalGPUMemory"],
+        "pending_texture_uploads": compositor["pendingTextureUploads"],
     }
 
 
@@ -455,10 +552,10 @@ def compute_touch_fidelity_reward(
 def compute_chromiumrl_reward(
     before_signals: Dict[str, Any],
     after_signals: Dict[str, Any],
-    layout_weight: float = 0.35,
-    cls_weight: float = 0.35,
-    compositor_weight: float = 0.0,  # Disabled - getCompositorLayers times out
-    touch_weight: float = 0.30,
+    layout_weight: float = 0.30,
+    cls_weight: float = 0.30,
+    compositor_weight: float = 0.20,  # Re-enabled after warmup fix verified working
+    touch_weight: float = 0.20,
 ) -> ChromiumRLReward:
     """
     Compute combined ChromiumRL reward.

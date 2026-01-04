@@ -1,23 +1,37 @@
 {
-  "total_tasks": 1,
-  "completed": 1,
-  "successful": 0,
-  "failed": 0,
+  "total_tasks": 10,
+  "completed": 7,
+  "successful": 2,
+  "failed": 4,
   "results": [
     {
-      "instance_id": "alibaba-fusion__next-3947",
-      "run_id": "20260104_011833",
-      "started_at": "2026-01-03T19:48:33.895554",
+      "instance_id": "carbon-design-system__carbon-8022",
+      "run_id": "20260104_162142",
+      "started_at": "2026-01-04T10:51:42.254856",
       "success": false,
+      "error": "The command '/bin/sh -c yarn install --frozen-lockfile || yarn install || (yarn install --frozen-lockfile || yarn install --ignore-scripts)' returned a non-zero code: 1"
+    },
+    {
+      "instance_id": "grommet__grommet-6749",
+      "run_id": "20260104_162616",
+      "started_at": "2026-01-04T10:56:16.204621",
+      "success": false,
+      "error": "('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))"
+    },
+    {
+      "instance_id": "PrismJS__prism-1585",
+      "run_id": "20260104_165345",
+      "started_at": "2026-01-04T11:23:45.461204",
+      "success": true,
       "error": null,
-      "total_steps": 16,
+      "total_steps": 30,
       "final_reward": 0.56,
       "chromiumrl_reward": {
         "layout_timing": 0.0,
         "cls_attribution": 0.0,
         "compositor": 0.0,
         "touch_fidelity": 1.0,
-        "total": 0.3
+        "total": 0.2
       },
       "multi_signal_reward": {
         "visual": 1.0,
@@ -36,6 +50,86 @@
         "total": 0.56,
         "issues": []
       }
+    },
+    {
+      "instance_id": "openlayers__openlayers-10340",
+      "run_id": "20260104_170022",
+      "started_at": "2026-01-04T11:30:22.417444",
+      "success": false,
+      "error": "Cannot get the response text.\nCannot get the Candidate text.\nMultiple content parts are not supported.\nCandidate:\n{\n  \"content\": {\n    \"role\": \"model\",\n    \"parts\": [\n      {\n        \"text\": \"I apologize for the error. It seems I was trying to submit a very large file and it was truncated. I will try again, but this time I will only add the relevant test code.\\n\\n```javascript\\n  describe('with useGeographic', function() {\\n    beforeEach(function(done) {\\n      map.dispose();\\n      document.body.removeChild(target);\\n      target = document.createElement('div');\\n      const style = target.style;\\n      style.position = 'absolute';\\n      style.left = '-1000px';\\n      style.top = '-1000px';\\n      style.width = width + 'px';\\n      style.height = height + 'px';\\n      document.body.appendChild(target);\\n      source = new VectorSource();\\n      const layer = new VectorLayer({source: source});\\n      map = new Map({\\n        target: target,\\n        layers: [layer],\\n        view: new View({\\n          center: [0, 60],\\n          resolution: 1\\n        })\\n      });\\n      map.once('postrender', function() {\\n        done();\\n      });\\n    });\\n\\n    it('draws a regular polygon', function() {\\n      const draw = new Draw({\\n        source: source,\\n        type: 'Circle',\\n        geometryFunction: createRegularPolygon(4)\\n      });\\n      map.addInteraction(draw);\\n\\n      simulateEvent('pointerdown', 0, 0, true);\\n      simulateEvent('pointermove', 10, 10, true);\\n      simulateEvent('pointerup', 10, 10, true);\\n\\n      const features = source.getFeatures();\\n      const geometry = features[0].getGeometry();\\n      const coordinates = geometry.getCoordinates()[0];\\n      expect(coordinates[0][0]).to.roughlyEqual(-10, 1e-9);\\n      expect(coordinates[0][1]).to.roughlyEqual(70, 1e-9);\\n      expect(coordinates[2][0]).to.roughlyEqual(10, 1e-9);\\n      expect(coordinates[2][1]).to.roughlyEqual(50, 1e-9);\\n    });\\n  });\\n```\\n\\nI will now append this to the end of the `test/spec/ol/interaction/draw.test.js` file.\"\n      },\n      {\n        \"text\": \"<thought>\\nI apologize for the error. It seems I was trying to submit a very large file and it was truncated. I will try again, but this time I will only add the relevant test code.\\n\\n```javascript\\n  describe('with useGeographic', function() {\\n    beforeEach(function(done) {\\n      map.dispose();\\n      document.body.removeChild(target);\\n      target = document.createElement('div');\\n      const style = target.style;\\n      style.position = 'absolute';\\n      style.left = '-1000px';\\n      style.top = '-1000px';\\n      style.width = width + 'px';\\n      style.height = height + 'px';\\n      document.body.appendChild(target);\\n      source = new VectorSource();\\n      const layer = new VectorLayer({source: source});\\n      map = new Map({\\n        target: target,\\n        layers: [layer],\\n        view: new View({\\n          center: [0, 60],\\n          resolution: 1\\n        })\\n      });\\n      map.once('postrender', function() {\\n        done();\\n      });\\n    });\\n\\n    it('draws a regular polygon', function() {\\n      const draw = new Draw({\\n        source: source,\\n        type: 'Circle',\\n        geometryFunction: createRegularPolygon(4)\\n      });\\n      map.addInteraction(draw);\\n\\n      simulateEvent('pointerdown', 0, 0, true);\\n      simulateEvent('pointermove', 10, 10, true);\\n      simulateEvent('pointerup', 10, 10, true);\\n\\n      const features = source.getFeatures();\\n      const geometry = features[0].getGeometry();\\n      const coordinates = geometry.getCoordinates()[0];\\n      expect(coordinates[0][0]).to.roughlyEqual(-10, 1e-9);\\n      expect(coordinates[0][1]).to.roughlyEqual(70, 1e-9);\\n      expect(coordinates[2][0]).to.roughlyEqual(10, 1e-9);\\n      expect(coordinates[2][1]).to.roughlyEqual(50, 1e-9);\\n    });\\n  });\\n```\\n\\nI will now append this to the end of the `test/spec/ol/interaction/draw.test.js` file. I need to read the file first, then append my test and write it back.\\n</thought>\\n<action>\\n{\\\"type\\\": \\\"read\\\", \\\"path\\\": \\\"test/spec/ol/interaction/draw.test.js\\\"}\\n</action>\"\n      }\n    ]\n  },\n  \"finish_reason\": \"STOP\",\n  \"citation_metadata\": {\n    \"citations\": [\n      {\n        \"start_index\": 453,\n        \"end_index\": 789,\n        \"uri\": \"https://github.com/openlayers/openlayers\",\n        \"license\": \"BSD-2-Clause\"\n      },\n      {\n        \"start_index\": 2275,\n        \"end_index\": 2611,\n        \"uri\": \"https://github.com/openlayers/openlayers\",\n        \"license\": \"BSD-2-Clause\"\n      }\n    ]\n  },\n  \"avg_logprobs\": -0.03059341132534969\n}\nResponse:\n{\n  \"candidates\": [\n    {\n      \"content\": {\n        \"role\": \"model\",\n        \"parts\": [\n          {\n            \"text\": \"I apologize for the error. It seems I was trying to submit a very large file and it was truncated. I will try again, but this time I will only add the relevant test code.\\n\\n```javascript\\n  describe('with useGeographic', function() {\\n    beforeEach(function(done) {\\n      map.dispose();\\n      document.body.removeChild(target);\\n      target = document.createElement('div');\\n      const style = target.style;\\n      style.position = 'absolute';\\n      style.left = '-1000px';\\n      style.top = '-1000px';\\n      style.width = width + 'px';\\n      style.height = height + 'px';\\n      document.body.appendChild(target);\\n      source = new VectorSource();\\n      const layer = new VectorLayer({source: source});\\n      map = new Map({\\n        target: target,\\n        layers: [layer],\\n        view: new View({\\n          center: [0, 60],\\n          resolution: 1\\n        })\\n      });\\n      map.once('postrender', function() {\\n        done();\\n      });\\n    });\\n\\n    it('draws a regular polygon', function() {\\n      const draw = new Draw({\\n        source: source,\\n        type: 'Circle',\\n        geometryFunction: createRegularPolygon(4)\\n      });\\n      map.addInteraction(draw);\\n\\n      simulateEvent('pointerdown', 0, 0, true);\\n      simulateEvent('pointermove', 10, 10, true);\\n      simulateEvent('pointerup', 10, 10, true);\\n\\n      const features = source.getFeatures();\\n      const geometry = features[0].getGeometry();\\n      const coordinates = geometry.getCoordinates()[0];\\n      expect(coordinates[0][0]).to.roughlyEqual(-10, 1e-9);\\n      expect(coordinates[0][1]).to.roughlyEqual(70, 1e-9);\\n      expect(coordinates[2][0]).to.roughlyEqual(10, 1e-9);\\n      expect(coordinates[2][1]).to.roughlyEqual(50, 1e-9);\\n    });\\n  });\\n```\\n\\nI will now append this to the end of the `test/spec/ol/interaction/draw.test.js` file.\"\n          },\n          {\n            \"text\": \"<thought>\\nI apologize for the error. It seems I was trying to submit a very large file and it was truncated. I will try again, but this time I will only add the relevant test code.\\n\\n```javascript\\n  describe('with useGeographic', function() {\\n    beforeEach(function(done) {\\n      map.dispose();\\n      document.body.removeChild(target);\\n      target = document.createElement('div');\\n      const style = target.style;\\n      style.position = 'absolute';\\n      style.left = '-1000px';\\n      style.top = '-1000px';\\n      style.width = width + 'px';\\n      style.height = height + 'px';\\n      document.body.appendChild(target);\\n      source = new VectorSource();\\n      const layer = new VectorLayer({source: source});\\n      map = new Map({\\n        target: target,\\n        layers: [layer],\\n        view: new View({\\n          center: [0, 60],\\n          resolution: 1\\n        })\\n      });\\n      map.once('postrender', function() {\\n        done();\\n      });\\n    });\\n\\n    it('draws a regular polygon', function() {\\n      const draw = new Draw({\\n        source: source,\\n        type: 'Circle',\\n        geometryFunction: createRegularPolygon(4)\\n      });\\n      map.addInteraction(draw);\\n\\n      simulateEvent('pointerdown', 0, 0, true);\\n      simulateEvent('pointermove', 10, 10, true);\\n      simulateEvent('pointerup', 10, 10, true);\\n\\n      const features = source.getFeatures();\\n      const geometry = features[0].getGeometry();\\n      const coordinates = geometry.getCoordinates()[0];\\n      expect(coordinates[0][0]).to.roughlyEqual(-10, 1e-9);\\n      expect(coordinates[0][1]).to.roughlyEqual(70, 1e-9);\\n      expect(coordinates[2][0]).to.roughlyEqual(10, 1e-9);\\n      expect(coordinates[2][1]).to.roughlyEqual(50, 1e-9);\\n    });\\n  });\\n```\\n\\nI will now append this to the end of the `test/spec/ol/interaction/draw.test.js` file. I need to read the file first, then append my test and write it back.\\n</thought>\\n<action>\\n{\\\"type\\\": \\\"read\\\", \\\"path\\\": \\\"test/spec/ol/interaction/draw.test.js\\\"}\\n</action>\"\n          }\n        ]\n      },\n      \"finish_reason\": \"STOP\",\n      \"citation_metadata\": {\n        \"citations\": [\n          {\n            \"start_index\": 453,\n            \"end_index\": 789,\n            \"uri\": \"https://github.com/openlayers/openlayers\",\n            \"license\": \"BSD-2-Clause\"\n          },\n          {\n            \"start_index\": 2275,\n            \"end_index\": 2611,\n            \"uri\": \"https://github.com/openlayers/openlayers\",\n            \"license\": \"BSD-2-Clause\"\n          }\n        ]\n      },\n      \"avg_logprobs\": -0.03059341132534969\n    }\n  ],\n  \"usage_metadata\": {\n    \"prompt_token_count\": 12244,\n    \"candidates_token_count\": 1126,\n    \"total_token_count\": 13370,\n    \"prompt_tokens_details\": [\n      {\n        \"modality\": \"TEXT\",\n        \"token_count\": 12244\n      }\n    ],\n    \"candidates_tokens_details\": [\n      {\n        \"modality\": \"TEXT\",\n        \"token_count\": 1126\n      }\n    ]\n  },\n  \"model_version\": \"gemini-2.5-pro\",\n  \"create_time\": \"2026-01-04T11:41:33.307174Z\",\n  \"response_id\": \"7VFaaebfEvC9k7QPp7DhyQw\"\n}"
+    },
+    {
+      "instance_id": "highlightjs__highlight.js-2740",
+      "run_id": "20260104_171146",
+      "started_at": "2026-01-04T11:41:46.837399",
+      "success": true,
+      "error": null,
+      "total_steps": 30,
+      "final_reward": 0.5561352960424503,
+      "chromiumrl_reward": {
+        "layout_timing": 0.0,
+        "cls_attribution": 0.0,
+        "compositor": 0.0,
+        "touch_fidelity": 1.0,
+        "total": 0.2
+      },
+      "multi_signal_reward": {
+        "visual": 0.9845411841698007,
+        "dom_structure": 0.0,
+        "accessibility": 0.0,
+        "console_errors": 1.0,
+        "cls": 1.0,
+        "lcp": 1.0,
+        "inp": 1.0,
+        "layout_similarity": 0.0,
+        "performance": 1.0,
+        "chromiumrl_layout": 0.0,
+        "chromiumrl_cls": 0.0,
+        "chromiumrl_compositor": 0.0,
+        "chromiumrl_touch": 1.0,
+        "total": 0.5561352960424503,
+        "issues": []
+      }
+    },
+    {
+      "instance_id": "bpmn-io__bpmn-js-1200",
+      "run_id": "20260104_172043",
+      "started_at": "2026-01-04T11:50:43.714536",
+      "success": false,
+      "error": null,
+      "total_steps": 19,
+      "final_reward": 0.56,
+      "chromiumrl_reward": {
+        "layout_timing": 0.0,
+        "cls_attribution": 0.0,
+        "compositor": 0.0,
+        "touch_fidelity": 1.0,
+        "total": 0.2
+      },
+      "multi_signal_reward": {
+        "visual": 1.0,
+        "dom_structure": 0.0,
+        "accessibility": 0.0,
+        "console_errors": 1.0,
+        "cls": 1.0,
+        "lcp": 1.0,
+        "inp": 1.0,
+        "layout_similarity": 0.0,
+        "performance": 1.0,
+        "chromiumrl_layout": 0.0,
+        "chromiumrl_cls": 0.0,
+        "chromiumrl_compositor": 0.0,
+        "chromiumrl_touch": 1.0,
+        "total": 0.56,
+        "issues": []
+      }
+    },
+    {
+      "instance_id": "bpmn-io__bpmn-js-1151",
+      "run_id": "20260104_173406",
+      "started_at": "2026-01-04T12:04:06.864716",
+      "success": false,
+      "error": "('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))"
     }
   ]
 }

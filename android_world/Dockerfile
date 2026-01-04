@@ -57,7 +57,7 @@ ENV ANDROID_SDK_HOME=/root/.android
 ENV ANDROID_AVD_HOME=/root/.android/avd
 
 #=============================
-# 3. Android SDK Setup (BEFORE source code for caching)
+# 3. Android SDK (BEFORE source code - cached)
 #=============================
 # Symlink SDK for internal tools
 RUN mkdir -p /opt && \
@@ -67,11 +67,15 @@ RUN mkdir -p /opt && \
         ln -s /opt/android-sdk /opt/android; \
     fi
 
-# Install Android 13 (API 33) system image and create AVD
-# Placed BEFORE source code COPY so SDK is cached even when source/APK changes
+# Install Android 15 (API 35) system image and create AVD
+# This layer is cached - only rebuilds if base image or above layers change
+# Retry logic for flaky Google SDK servers
 RUN yes | sdkmanager --licenses && \
-    sdkmanager "system-images;android-33;google_apis;x86_64" && \
-    echo "no" | avdmanager create avd --force --name "${EMULATOR_NAME}" --device "${EMULATOR_DEVICE}" --package "system-images;android-33;google_apis;x86_64"
+    for i in 1 2 3 4 5; do \
+        sdkmanager "system-images;android-35;google_apis;x86_64" && break || \
+        echo "Retry $i/5 failed, waiting 10s..." && sleep 10; \
+    done && \
+    echo "no" | avdmanager create avd --force --name "${EMULATOR_NAME}" --device "${EMULATOR_DEVICE}" --package "system-images;android-35;google_apis;x86_64"
 
 #=============================
 # 4. Python Dependencies (Cached)
@@ -111,12 +115,12 @@ RUN chmod +x /etc/services.d/emulator/run \
 #=============================
 # 7. APKs (LAST layer - baked into image)
 #=============================
+# APK changes only rebuild this layer, not the SDK
 COPY docker_setup/apks/ /android/apks/
 
 #=============================
 # 8. Health Check
 #=============================
-# Container health check - waits for emulator boot + FastAPI ready
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
     CMD curl -sf http://localhost:5000/health || exit 1
 

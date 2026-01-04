@@ -238,6 +238,9 @@ secrets/
 screenshots/
 *.png.tmp
 
+# Generated run reports
+reports/
+
 # Task container build artifacts
 frontend-rl/tasks/*/node_modules/
 frontend-rl/tasks/*/dist/

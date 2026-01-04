@@ -179,21 +179,44 @@ class SWEBenchVisualEnv:
             "step": self.step_count,
         }
 
+        # Store action results to merge into observation later
+        action_result: Dict[str, Any] = {}
+
         try:
             # Execute the action
             if action_type == "edit":
                 await self._execute_edit(action)
+                action_result["success"] = True
+                action_result["message"] = f"Updated {action.get('path', 'file')}"
             elif action_type == "exec":
                 result = await self._execute_command(action)
                 info["exec_result"] = result
+                action_result["exec_result"] = result
+                action_result["exit_code"] = 0 if result else 1
+            elif action_type == "search":
+                # Search for files/code in the container
+                query = action.get("query", "")
+                path = action.get("path", ".")
+                result = await self._execute_search(query, path)
+                action_result["search_results"] = result
+                info["search_results"] = result
+            elif action_type == "read":
+                # Read a file from the container
+                path = action.get("path", "")
+                content = await self._execute_read(path)
+                action_result["file_content"] = content
+                action_result["path"] = path
+                info["file_content"] = content
             elif action_type == "navigate":
                 url = action.get("url", self._get_task_url())
                 await self.cdp.navigate(url)
             elif action_type == "submit":
                 # Final submission - run tests and compute final reward
                 info["tests_passed"] = await self._run_tests()
+                action_result["submitted"] = True
             else:
                 logger.warning(f"Unknown action type: {action_type}")
+                action_result["error"] = f"Unknown action type: {action_type}"
 
             # Wait for changes to take effect
             await asyncio.sleep(self.config.environment.wait_after_action)
@@ -212,6 +235,9 @@ class SWEBenchVisualEnv:
 
         # Capture observation
         observation = await self._capture_observation()
+
+        # Merge action results into observation
+        observation.update(action_result)
 
         # Compute rewards
         test_reward = 0.0
@@ -328,6 +354,43 @@ class SWEBenchVisualEnv:
         output_str = output.decode("utf-8") if isinstance(output, bytes) else str(output)
         logger.debug(f"Command '{command}' exited with {exit_code}")
 
+        return output_str
+
+    async def _execute_search(self, query: str, path: str = ".") -> list:
+        """Search for files or code patterns in the container."""
+        # Use grep for code search, find for file search
+        if "*" in query or "/" in query:
+            # File pattern search
+            cmd = f"find {path} -name '{query}' -type f 2>/dev/null | head -50"
+        else:
+            # Code search with grep
+            cmd = f"grep -rl '{query}' {path} 2>/dev/null | head -50"
+
+        exit_code, output = self.task_container.exec_run(
+            ["sh", "-c", cmd],
+            workdir="/testbed",
+        )
+
+        output_str = output.decode("utf-8") if isinstance(output, bytes) else str(output)
+        results = [f.strip() for f in output_str.strip().split("\n") if f.strip()]
+        logger.info(f"Search '{query}' found {len(results)} results")
+        return results
+
+    async def _execute_read(self, path: str) -> str:
+        """Read a file from the container."""
+        exit_code, output = self.task_container.exec_run(
+            ["cat", path],
+            workdir="/testbed",
+        )
+
+        if exit_code != 0:
+            return f"Error: Could not read file {path}"
+
+        output_str = output.decode("utf-8") if isinstance(output, bytes) else str(output)
+        # Truncate very large files
+        if len(output_str) > 50000:
+            output_str = output_str[:50000] + "\n... [truncated]"
+        logger.info(f"Read {len(output_str)} chars from {path}")
         return output_str
 
     async def _run_tests(self) -> bool:

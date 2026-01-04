@@ -104,8 +104,24 @@ async def run_single_task(
             action_type = action.get("type", "unknown")
             thought = action.get("thought", "")
 
-            logger.info(f"Thought: {thought[:150]}...")
+            # Verbose logging - show full details
+            logger.info(f"Thought: {thought}")
             logger.info(f"Action: {action_type}")
+
+            # Log action details
+            if action_type == "edit":
+                path = action.get("path", "")
+                content = action.get("content", "")
+                logger.info(f"  Edit path: {path}")
+                logger.info(f"  Content preview: {content[:500]}..." if len(content) > 500 else f"  Content: {content}")
+            elif action_type == "search":
+                logger.info(f"  Search query: {action.get('query', '')}")
+            elif action_type == "read":
+                logger.info(f"  Read path: {action.get('path', '')}")
+            elif action_type == "exec":
+                logger.info(f"  Command: {action.get('command', '')}")
+            elif action_type == "navigate":
+                logger.info(f"  URL: {action.get('url', '')}")
 
             # Record step (before execution)
             traj_step = trajectory.add_step(
@@ -116,6 +132,23 @@ async def run_single_task(
 
             # Execute action through environment (computes ChromiumRL rewards)
             observation, reward, done, info = await env.step(action)
+
+            # Log observation result
+            if "error" in observation:
+                logger.warning(f"  Result: ERROR - {observation['error']}")
+            elif "file_content" in observation:
+                content = observation["file_content"]
+                logger.info(f"  Result: Read {len(content)} chars from {observation.get('path', 'unknown')}")
+            elif "search_results" in observation:
+                results = observation["search_results"]
+                logger.info(f"  Result: Found {len(results)} matches")
+            elif "exec_result" in observation:
+                logger.info(f"  Result: Exit code {observation.get('exit_code', '?')}")
+                logger.info(f"  Output: {observation['exec_result'][:300]}..." if len(observation.get('exec_result', '')) > 300 else f"  Output: {observation.get('exec_result', '')}")
+            elif "success" in observation:
+                logger.info(f"  Result: {observation.get('message', 'Success')}")
+            elif "submitted" in observation:
+                logger.info(f"  Result: SUBMITTED")
 
             # Log reward breakdown
             if "chromiumrl_reward" in info:
@@ -230,6 +263,95 @@ async def execute_action(sandbox: SWEBenchSandbox, action: dict) -> dict:
         return {"error": f"Unknown action type: {action_type}"}
 
 
+def generate_markdown_report(results: list, output_dir: Path) -> str:
+    """Generate a markdown report summarizing the run results."""
+    now = datetime.now()
+    report_lines = [
+        f"# SWE-RL Run Report",
+        f"",
+        f"**Generated:** {now.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"",
+        f"## Summary",
+        f"",
+        f"| Metric | Value |",
+        f"|--------|-------|",
+        f"| Total Tasks | {len(results)} |",
+        f"| Successful | {sum(1 for r in results if r.get('success'))} |",
+        f"| Failed | {sum(1 for r in results if r.get('error') or not r.get('success'))} |",
+        f"",
+        f"## Task Results",
+        f"",
+        f"| # | Task | Repo | Status | Steps | Reward | ChromiumRL | Notes |",
+        f"|---|------|------|--------|-------|--------|------------|-------|",
+    ]
+
+    for i, r in enumerate(results, 1):
+        instance_id = r.get("instance_id", "unknown")
+        # Extract repo from instance_id (format: repo__issue-number)
+        parts = instance_id.split("__")
+        repo = parts[0].replace("_", "/") if parts else "unknown"
+
+        success = r.get("success", False)
+        error = r.get("error")
+        status = "✅ Success" if success else ("❌ Failed" if error else "⚠️ Incomplete")
+
+        steps = r.get("total_steps", "-")
+        reward = r.get("final_reward", 0)
+        reward_str = f"{reward:.2f}" if isinstance(reward, (int, float)) else "-"
+
+        # ChromiumRL summary
+        cr = r.get("chromiumrl_reward", {})
+        cr_total = cr.get("total", 0) if cr else 0
+        cr_layout = cr.get("layout_timing", 0) if cr else 0
+        cr_str = f"{cr_total:.2f}" if cr else "-"
+        if cr_layout > 0:
+            cr_str += " 📊"  # Has real layout data
+
+        # Notes
+        notes = ""
+        if error:
+            # Truncate long errors
+            notes = str(error)[:50] + "..." if len(str(error)) > 50 else str(error)
+        elif success:
+            notes = "Agent fixed the issue"
+
+        report_lines.append(
+            f"| {i} | `{instance_id}` | {repo} | {status} | {steps} | {reward_str} | {cr_str} | {notes} |"
+        )
+
+    report_lines.extend([
+        f"",
+        f"## ChromiumRL Signal Analysis",
+        f"",
+    ])
+
+    # Analyze ChromiumRL signals
+    has_real_data = False
+    for r in results:
+        cr = r.get("chromiumrl_reward", {})
+        if cr and (cr.get("layout_timing", 0) > 0 or cr.get("cls_attribution", 0) > 0 or cr.get("compositor", 0) > 0):
+            has_real_data = True
+            break
+
+    if has_real_data:
+        report_lines.append("✅ ChromiumRL captured real browser instrumentation data.")
+    else:
+        report_lines.append("⚠️ ChromiumRL signals are all zeros - no real layout/CLS/compositor data captured.")
+        report_lines.append("")
+        report_lines.append("This may indicate:")
+        report_lines.append("- The renderer warmup pattern is not working")
+        report_lines.append("- ChromiumRL.enable() needs to happen after navigation")
+        report_lines.append("- The WootzApp build may need recompilation with correct flags")
+
+    report_lines.extend([
+        f"",
+        f"---",
+        f"*Report generated by SWE-RL v0.1*",
+    ])
+
+    return "\n".join(report_lines)
+
+
 async def collect_trajectories(
     task_ids: list,
     config: Config,
@@ -264,6 +386,16 @@ async def collect_trajectories(
             "results": results,
         }
         (output_dir / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
+
+    # Generate markdown report
+    report_dir = Path("reports")
+    report_dir.mkdir(parents=True, exist_ok=True)
+
+    report_content = generate_markdown_report(results, output_dir)
+    report_filename = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
+    report_path = report_dir / report_filename
+    report_path.write_text(report_content)
+    logger.info(f"\n📋 Report saved to: {report_path}")
 
     return results
 
