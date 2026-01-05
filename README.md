@@ -1291,6 +1291,7 @@ Tasks are sourced from [SWE-bench Multimodal](https://www.swebench.com/multimoda
 - **Component-level rewards**: Identify which specific UI elements are broken
 - **Cross-browser testing**: Extend to Firefox, Safari viewport emulation
 - **Diff-based rewards**: Reward incremental visual improvements
+- **Advanced File Editing**: Implement `str_replace` action to handle large files efficiently without context window limits.
 
 ### Long-Term
 
