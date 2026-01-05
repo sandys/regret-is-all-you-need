@@ -1,7 +1,7 @@
 {
   "layers": [
     {
-      "layerId": "119",
+      "layerId": "10",
       "bounds": {
         "x": 0,
         "y": 0,
@@ -17,7 +17,7 @@
       "usesGpuRasterization": false
     },
     {
-      "layerId": "93",
+      "layerId": "3",
       "bounds": {
         "x": 1076,
         "y": 0,
@@ -33,7 +33,7 @@
       "usesGpuRasterization": false
     },
     {
-      "layerId": "92",
+      "layerId": "2",
       "bounds": {
         "x": 0,
         "y": 1953,
@@ -49,7 +49,7 @@
       "usesGpuRasterization": false
     },
     {
-      "layerId": "91",
+      "layerId": "1",
       "bounds": {
         "x": 0,
         "y": 0,
@@ -65,12 +65,44 @@
       "usesGpuRasterization": false
     },
     {
-      "layerId": "121",
+      "layerId": "13",
+      "bounds": {
+        "x": -18,
+        "y": -15,
+        "width": 1132,
+        "height": 330
+      },
+      "gpuMemoryBytes": 0,
+      "compositingReasons": [],
+      "layerType": "picture",
+      "isVisible": true,
+      "isOpaque": false,
+      "paintCount": 0,
+      "usesGpuRasterization": false
+    },
+    {
+      "layerId": "17",
       "bounds": {
         "x": 0,
         "y": 0,
         "width": 1080,
-        "height": 4257
+        "height": 4017
+      },
+      "gpuMemoryBytes": 0,
+      "compositingReasons": [],
+      "layerType": "picture",
+      "isVisible": true,
+      "isOpaque": false,
+      "paintCount": 0,
+      "usesGpuRasterization": false
+    },
+    {
+      "layerId": "16",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1080,
+        "height": 4017
       },
       "gpuMemoryBytes": 0,
       "compositingReasons": [],
@@ -81,7 +113,7 @@
       "usesGpuRasterization": false
     },
     {
-      "layerId": "120",
+      "layerId": "11",
       "bounds": {
         "x": 0,
         "y": 0,
@@ -97,6 +129,6 @@
       "usesGpuRasterization": false
     }
   ],
-  "totalGPUMemory": 35347184,
+  "totalGPUMemory": 53158064,
   "pendingTextureUploads": 0
 }

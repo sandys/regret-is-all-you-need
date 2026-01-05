@@ -519,7 +519,7 @@ async def run_demo(config: Config, output_dir: Path) -> list:
 
     # Tasks that reliably build and run
     demo_tasks = [
-        "PrismJS__prism-1585",
+        "grommet__grommet-5243",
     ]
 
     print("")

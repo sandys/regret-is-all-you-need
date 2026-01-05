@@ -24,6 +24,15 @@ class LLMConfig:
     gcp_location: str = "global"
     credentials_path: Optional[str] = None
 
+    def __init__(self, **kwargs):
+        """Allow extra arguments for forward compatibility."""
+        for k, v in kwargs.items():
+            if hasattr(self, k):
+                setattr(self, k, v)
+            elif k == "credentials":
+                # Backwards compatibility for 'credentials' field -> credentials_path
+                self.credentials_path = v
+
     def __post_init__(self):
         # Load credentials path from environment if not provided
         if self.credentials_path is None:
