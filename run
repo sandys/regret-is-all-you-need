@@ -8,22 +8,25 @@
 # Usage: ./run [command] [args]
 #
 # Commands:
-#   (no args)    Restart stack, validate, run SWE-bench tasks (default: 10 tasks)
+#   build [N]    Create N task directories with Dockerfiles (default: 10)
+#   [N]          Run N tasks (REQUIRES existing task directories from build)
 #   demo         Run with verbose ChromiumRL instrumentation output
 #   start        Start the docker compose stack only
 #   stop         Stop all containers (including orphans)
 #   restart      Restart stack (mandatory before each run for clean browser state)
-#   test [N]     Restart stack + run N tasks (default: 10, uses swe_rl.cli collect)
 #   validate     Run pre-flight checks only
 #   logs         Show android container logs
 #   status       Show container status
 #   shell        Open shell in agent container
 #
 # Examples:
-#   ./run              # Full pipeline: start -> validate -> run 10 tasks
-#   ./run 50           # Full pipeline with 50 tasks
-#   ./run test 20      # Run 20 tasks (stack must be running)
+#   ./run build 10     # Create 10 task directories
+#   ./run 10           # Run 10 tasks (must have directories)
 #   ./run stop         # Clean shutdown
+#
+# Two-phase workflow:
+#   1. ./run build 20  # Create directories, inspect Dockerfiles
+#   2. ./run 20        # Run the built tasks
 #
 # Individual tasks:
 #   python -m swe_rl.cli run grommet__grommet-6282
@@ -115,11 +118,14 @@ preflight_checks() {
         failed=1
     fi
 
-    # Check GCP credentials (optional but recommended)
+    # Check GCP credentials (required for Gemini API)
     if [ -f "secrets/gcp-service-account.json" ]; then
-        print_step "GCP credentials found"
+        export GOOGLE_APPLICATION_CREDENTIALS="$(pwd)/secrets/gcp-service-account.json"
+        print_step "GCP credentials found and exported"
     else
-        print_warning "GCP credentials not found (optional - needed for Gemini API)"
+        print_error "GCP credentials not found at secrets/gcp-service-account.json"
+        print_error "  Required for Gemini API. Copy your service account JSON there."
+        failed=1
     fi
 
     # Check Python package installed
@@ -334,17 +340,32 @@ asyncio.run(check())
 
 # Run with verbose ChromiumRL output
 run_demo() {
+    print_header "Demo Mode (ChromiumRL Verbose Output)"
+
+    # Run via dockerized agent (package is pre-installed in container)
+    docker compose run --rm agent python -m swe_rl.cli demo
+}
+
+# Build task directories (Dockerfiles + metadata)
+build_tasks() {
+    print_header "Building Task Directories"
+
     # Install package if needed
     if ! python3 -c "import swe_rl" &> /dev/null; then
         echo "Installing swe_rl package..."
         pip install -e . -q
     fi
 
-    # Run with full ChromiumRL instrumentation output
-    python3 -m swe_rl.cli demo
+    # Get limit from args or default
+    local limit="${1:-10}"
+
+    echo "Creating $limit task directories..."
+    echo ""
+    python3 -m swe_rl.cli build --limit "$limit"
 }
 
 # Run SWE-bench tasks with full ChromiumRL integration
+# REQUIRES existing task directories from build step
 run_tasks() {
     print_header "Running SWE-bench Tasks"
 
@@ -363,12 +384,22 @@ run_tasks() {
     # Get limit from args or default
     local limit="${1:-10}"
 
-    # Run real SWE-bench tasks using the CLI (DRY - reuses swe_rl.cli)
-    # This uses SWEBenchVisualEnv with full ChromiumRL integration
-    echo "Running SWE-bench tasks with ChromiumRL rewards..."
-    echo "Limit: $limit tasks"
+    # Check if any task directories exist
+    TASK_COUNT=$(find tasks -maxdepth 2 -name "Dockerfile" -type f 2>/dev/null | wc -l)
+    if [ "$TASK_COUNT" -eq 0 ]; then
+        print_error "No task directories found!"
+        echo ""
+        echo "Run './run build $limit' first to create task directories."
+        exit 1
+    fi
+
+    echo "Found $TASK_COUNT task directories."
+    echo "Running up to $limit tasks with ChromiumRL rewards..."
     echo ""
-    python3 -m swe_rl.cli collect --limit "$limit"
+
+    # Run tasks via dockerized agent (CRITICAL: agent must run in container)
+    # --no-deps prevents recreating the android container
+    docker compose run --rm --no-deps agent python -m swe_rl.cli collect --limit "$limit"
 }
 
 # Restart the stack (stop, rebuild, and start fresh)
@@ -446,16 +477,16 @@ open_shell() {
 
 # Main
 case "${1:-}" in
+    build)
+        # Build task directories (creates Dockerfiles + metadata)
+        build_tasks "${2:-10}"
+        ;;
     start)
         preflight_checks
         start_stack
         ;;
     stop)
         stop_stack
-        ;;
-    test)
-        restart_stack  # Mandatory restart for clean browser state
-        run_tasks "${2:-10}"
         ;;
     restart)
         restart_stack
@@ -477,20 +508,28 @@ case "${1:-}" in
         preflight_checks
         restart_stack
         run_demo
+        stop_stack  # Auto-stop after demo
         ;;
     help|--help|-h)
-        head -30 "$0" | tail -28
+        head -35 "$0" | tail -33
         ;;
     "")
-        # Full pipeline: preflight -> restart -> run SWE-bench tasks
-        print_header "SWE-RL Full Pipeline"
-        preflight_checks
-        restart_stack  # Mandatory restart for clean browser state
-        run_tasks 10
+        # No args: show help
+        echo "Usage: ./run [command] [args]"
+        echo ""
+        echo "Two-phase workflow:"
+        echo "  ./run build 10     # Step 1: Create task directories"
+        echo "  ./run 10           # Step 2: Run tasks"
+        echo ""
+        echo "Other commands:"
+        echo "  ./run start        # Start stack only"
+        echo "  ./run stop         # Stop all containers"
+        echo "  ./run status       # Show container status"
+        echo "  ./run help         # Full help"
         ;;
     [0-9]*)
         # Numeric argument: ./run 50 means run 50 tasks
-        print_header "SWE-RL Full Pipeline"
+        print_header "SWE-RL Run Pipeline"
         preflight_checks
         restart_stack  # Mandatory restart for clean browser state
         run_tasks "$1"
@@ -498,10 +537,9 @@ case "${1:-}" in
         print_header "Done!"
         echo "Trajectories saved to: output/"
         echo ""
-        echo "Next steps:"
-        echo "  ./run stop       # Clean shutdown"
-        echo "  ./run test 20    # Run 20 more tasks"
-        echo "  ./run logs       # View logs"
+        # Auto-stop after run
+        stop_stack
+        print_step "Stack stopped automatically"
         ;;
     *)
         print_error "Unknown command: $1"

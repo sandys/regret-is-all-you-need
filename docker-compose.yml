@@ -15,7 +15,7 @@ services:
       - ./secrets:/app/secrets:ro
     environment:
       # Browser selection: "chrome" or "wootzapp" (default: chrome)
-      - BROWSER=${BROWSER:-chrome}
+      - BROWSER=${BROWSER:-wootzapp}
       - CHROME_DESKTOP_MODE=${CHROME_DESKTOP_MODE:-1}
       # CDP socket name for WootzApp (Chrome ignores this, always uses chrome_devtools_remote)
       - CDP_SOCKET_NAME=${CDP_SOCKET_NAME:-chrome_devtools_remote}
@@ -35,6 +35,8 @@ services:
     volumes:
       # Docker socket to spawn SWE-bench task containers
       - /var/run/docker.sock:/var/run/docker.sock
+      # Task directories (Dockerfiles, metadata, patches)
+      - ./tasks:/app/tasks:ro
       # Persist trajectories and output to host
       - ./output:/app/output
       - ./trajectories:/app/trajectories
@@ -48,6 +50,7 @@ services:
       - CDP_URL=http://android-world:9224
       - DOCKER_NETWORK=swe-rl-net
       - OUTPUT_DIR=/app/output
+      - SWE_RL_TASKS_DIR=/app/tasks
       - TRAJECTORIES_DIR=/app/trajectories
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     networks:

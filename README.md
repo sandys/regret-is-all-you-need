@@ -14,7 +14,8 @@ cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/
 cp /path/to/gcp-service-account.json secrets/
 
 # 2. Run everything
-./run
+./run build 5   # Create 5 task directories
+./run 5         # Run them
 ```
 
 That's it. The `./run` script handles:
@@ -25,30 +26,390 @@ That's it. The `./run` script handles:
 - Running all 3 codegen tasks
 - Displaying results
 
-**Other commands:**
+**Commands:**
 ```bash
-./run demo       # Run with verbose ChromiumRL output (GPU layers, layout elements, CLS)
-./run start      # Start stack only
+# Two-phase workflow (RECOMMENDED)
+./run build 10   # Phase 1: Create 10 task directories with Dockerfiles
+./run 10         # Phase 2: Run the 10 tasks that have directories
+
+# Other commands
+./run start      # Start Android emulator stack only
 ./run stop       # Clean shutdown (removes orphan containers)
-./run test [N]   # Run N tasks from SWE-bench Multimodal (default: 10)
-./run validate   # Check CDP/ChromiumRL
+./run validate   # Check CDP/ChromiumRL connectivity
 ./run status     # Show container status
 ./run logs       # View android logs
 ```
 
-## Running a Single Task
+See [Two-Phase Workflow](#two-phase-workflow-build-then-run) for the full task execution guide.
 
-To run the agent on a specific SWE-bench task for manual inspection:
+---
 
-1. **Set Credentials:**
-   ```bash
-   export GOOGLE_APPLICATION_CREDENTIALS="$(pwd)/secrets/gcp-service-account.json"
+## Two-Phase Workflow: Build Then Run
+
+> **IMPORTANT FOR AI TOOLS**: This section explains the task execution architecture. Read this to understand how tasks are structured and executed.
+
+### Overview
+
+SWE-RL uses a **two-phase workflow** to separate infrastructure setup from task execution:
+
+| Phase | Command | What It Does |
+|-------|---------|--------------|
+| **Build** | `./run build N` | Creates N task directories with Dockerfiles and metadata |
+| **Run** | `./run N` | ONLY runs tasks that have existing directories |
+
+**Key principle**: No directory = task doesn't run. This allows manual inspection and customization of Dockerfiles before execution.
+
+### Credentials
+
+The agent uses Gemini API via Google Cloud. Credentials are handled automatically:
+
+```
+secrets/
+└── gcp-service-account.json   # Required: GCP service account with Vertex AI access
+```
+
+- **`./run`** automatically exports `GOOGLE_APPLICATION_CREDENTIALS`
+- **Manual runs** require: `export GOOGLE_APPLICATION_CREDENTIALS="$(pwd)/secrets/gcp-service-account.json"`
+
+The credentials are used by the agent on the **host machine** (not inside task containers).
+
+### Directory Structure
+
+```
+SWE-RL/
+├── secrets/
+│   └── gcp-service-account.json        # GCP credentials (required)
+│
+├── tasks/                              # Task configurations
+│   ├── PrismJS__prism-1853/           # One directory per task
+│   │   ├── Dockerfile                  # REQUIRED - container build
+│   │   ├── metadata.json               # Task metadata
+│   │   └── patches/fix.patch           # Gold patch (if available)
+│   │
+│   └── carbon-design-system__carbon-10283/
+│       ├── Dockerfile                  # Manually customized
+│       └── metadata.json
+│
+├── output/                             # Run outputs
+│   ├── summary.json                    # Results (infra/agent separated)
+│   └── {instance_id}/{run_id}/
+│       ├── trajectory.json
+│       └── stats.json
+```
+
+### Phase 1: Build Task Directories
+
+```bash
+# Build 10 random task directories from SWE-bench Multimodal
+./run build 10
+
+# Build specific tasks
+./run build --tasks PrismJS__prism-1853 grommet__grommet-2695
+
+# Build all tasks from a specific repo
+./run build --repo PrismJS/prism --limit 5
+
+# Force rebuild existing directories
+./run build 5 --force
+```
+
+**What `build` creates:**
+
+1. **`Dockerfile`** - Generated from task metadata:
+   ```dockerfile
+   FROM node:18
+
+   RUN apt-get update && apt-get install -y git curl patch ...
+
+   WORKDIR /testbed
+   RUN git clone ... && git checkout {base_commit}
+   RUN {install_cmd}
+
+   EXPOSE {serve_port}
+   CMD ["{serve_cmd}"]
    ```
 
-2. **Run Task:**
-   ```bash
-   python3 -m swe_rl.cli run grommet__grommet-5243
+2. **`metadata.json`** - Task configuration:
+   ```json
+   {
+     "instance_id": "PrismJS__prism-1853",
+     "repo": "PrismJS/prism",
+     "base_commit": "abc123...",
+     "problem_statement": "Bug description...",
+     "install_cmd": "npm install",
+     "serve_cmd": "npm run dev",
+     "serve_port": 3000,
+     "node_version": "18"
+   }
    ```
+
+3. **`patches/fix.patch`** - Gold patch for comparison (if available)
+
+### Phase 2: Run Tasks
+
+```bash
+# Run all tasks with existing directories (up to 10)
+./run 10
+
+# Run specific tasks (must have directories)
+./run --tasks PrismJS__prism-1853
+
+# Run tasks from a repo (only those with directories)
+./run --repo PrismJS/prism
+```
+
+**Run behavior:**
+- Only executes tasks with existing `tasks/{instance_id}/Dockerfile`
+- Skips tasks without directories (with warning)
+- Auto-stops stack after completion
+- Saves results to `output/summary.json`
+
+### Result Schema
+
+Results track **infrastructure** and **agent** success separately:
+
+```json
+{
+  "total_tasks": 5,
+  "infrastructure_success": 3,
+  "infrastructure_failed": 2,
+  "agent_success": 1,
+  "agent_failed": 2,
+  "results": [
+    {
+      "instance_id": "PrismJS__prism-1853",
+      "infrastructure_success": true,
+      "agent_success": false,
+      "error": "Agent couldn't solve",
+      "error_type": "agent"
+    },
+    {
+      "instance_id": "carbon-design-system__carbon-10283",
+      "infrastructure_success": false,
+      "agent_success": false,
+      "error": "yarn install failed",
+      "error_type": "infrastructure"
+    }
+  ]
+}
+```
+
+**Definitions:**
+- **`infrastructure_success`**: Docker built, container started, environment reset completed
+- **`agent_success`**: Agent solved the problem (tests passed, visual reward > threshold)
+- **`error_type`**: `"infrastructure"` (Docker/network) or `"agent"` (LLM/solving)
+
+### Customizing Dockerfiles
+
+When builds fail, manually edit the Dockerfile:
+
+```bash
+# 1. Check the error
+cat output/summary.json | grep -A5 "carbon-design-system"
+
+# 2. Edit the Dockerfile
+vim tasks/carbon-design-system__carbon-10283/Dockerfile
+
+# 3. Common fixes:
+#    - Change Node version: FROM node:16
+#    - Add OpenSSL legacy: ENV NODE_OPTIONS="--openssl-legacy-provider"
+#    - Fix yarn: RUN yarn install --ignore-engines
+#    - Add retry: RUN for i in 1 2 3; do apt-get update && break; done
+
+# 4. Re-run (no rebuild needed, uses existing directory)
+./run 1
+```
+
+### CLI Commands Reference
+
+```bash
+# Build commands (runs on host - just creates files)
+./run build 10                                  # Build 10 random tasks
+./run build --tasks TASK1 TASK2                 # Build specific tasks
+./run build --repo ORG/REPO --limit 5           # Build from repo
+
+# Run commands (runs in Docker container)
+./run 10                                        # Run up to 10 tasks
+./run --tasks TASK1                             # Run specific task
+
+# Direct container access (for debugging)
+docker compose run --rm agent python -m swe_rl.cli run INSTANCE_ID
+docker compose run --rm agent python -m swe_rl.cli collect --limit 5
+
+# Info commands
+docker compose run --rm agent python -m swe_rl.cli list
+docker compose run --rm agent python -m swe_rl.cli list-configs
+```
+
+> **Note:** The agent runs inside a Docker container, not on the host. This ensures reproducibility and isolation.
+
+---
+
+## Common Issues and Fixes
+
+> **FOR AI TOOLS**: This section documents known failure patterns and their solutions. Use this to diagnose and fix issues.
+
+> **Note:** For CDP/browser connectivity issues, see [CDP/Browser Issues](#cdpbrowser-issues) in the Quickstart section.
+
+### Infrastructure Failures
+
+#### 1. Docker Build: `apt-get` fails (exit code 100)
+
+**Symptom:**
+```
+The command 'apt-get update' returned a non-zero code: 100
+```
+
+**Cause:** Transient network issues or stale package lists.
+
+**Fix:** Add retry logic to Dockerfile:
+```dockerfile
+# Replace this:
+RUN apt-get update && apt-get install -y ...
+
+# With this:
+RUN for i in 1 2 3; do apt-get update && break || sleep 5; done && \
+    apt-get install -y ...
+```
+
+#### 2. Docker Build: `yarn install` fails (exit code 1 or 9)
+
+**Symptom:**
+```
+error An unexpected error occurred: "ENOENT: no such file or directory"
+yarn install failed with exit code 1
+```
+
+**Causes & Fixes:**
+
+| Cause | Fix |
+|-------|-----|
+| Peer dependency conflicts | `yarn install --ignore-engines` |
+| Lockfile issues | `RUN rm -rf yarn.lock` before install |
+| Node version mismatch | Change `FROM node:XX` to correct version |
+| Network timeout | Add `--network-timeout 100000` |
+
+**Example fixed Dockerfile:**
+```dockerfile
+FROM node:16  # Older projects often need Node 16
+
+ENV NODE_OPTIONS="--openssl-legacy-provider"
+ENV CI=true
+
+# Remove stale lockfile
+RUN rm -rf yarn.lock
+
+# Install with fallbacks
+RUN yarn install --ignore-engines --ignore-optional || \
+    yarn install --ignore-scripts
+```
+
+#### 3. Docker Build: OpenSSL errors
+
+**Symptom:**
+```
+Error: error:0308010C:digital envelope routines::unsupported
+ERR_OSSL_EVP_UNSUPPORTED
+```
+
+**Cause:** Node 17+ uses OpenSSL 3.0, which breaks older webpack/babel.
+
+**Fix:** Add to Dockerfile:
+```dockerfile
+ENV NODE_OPTIONS="--openssl-legacy-provider"
+```
+
+#### 4. Server never becomes ready
+
+**Symptom:**
+```
+Waiting for http://172.18.0.X:3000/ to be ready...
+[timeout after 120s]
+```
+
+**Causes & Fixes:**
+
+| Cause | Fix |
+|-------|-----|
+| Wrong serve command | Check `metadata.json` serve_cmd |
+| Port mismatch | Ensure serve_port matches CMD |
+| Build required first | Add `RUN npm run build` before CMD |
+| Dev server binds to 127.0.0.1 | Add `--host 0.0.0.0` to serve command |
+
+### Agent Failures
+
+#### 1. Gemini API rate limit (429)
+
+**Symptom:**
+```
+error": "429 POST https://aiplatform.googleapis.com/.../generateContent: Resource exhausted
+```
+
+**Cause:** Too many requests to Gemini API.
+
+**Fixes:**
+- Wait and retry (rate limits reset quickly)
+- Reduce concurrent tasks
+- Use a different GCP project
+- Request quota increase from Google
+
+#### 2. Connection aborted
+
+**Symptom:**
+```
+"error": "('Connection aborted.', RemoteDisconnected('Remote end closed connection'))"
+```
+
+**Cause:** Network instability or API timeout.
+
+**Fix:** Usually transient - retry the task.
+
+#### 3. Agent corrupts file with escaping issues
+
+**Symptom:**
+- Agent identifies correct fix
+- Edit action introduces syntax errors
+- Build fails with "Unterminated string" or "Invalid regex"
+
+**Cause:** Agent struggles with escaping special characters (regex, quotes, backslashes) when using the `edit` action.
+
+**Workarounds:**
+- Agent can use `exec` with `sed` or `git checkout` to restore
+- Agent can use `git diff` to apply patches
+- Future: Add a `patch` action type for diffs
+
+#### 4. Agent submits without testing
+
+**Symptom:**
+- Agent makes a code change
+- Agent submits without running tests
+- Tests would have failed
+
+**Cause:** Agent behavior - should be trained to always test.
+
+**No fix currently** - this is an agent training issue.
+
+### Debugging Commands
+
+```bash
+# Check Docker build logs
+docker build -t test-task tasks/INSTANCE_ID/ 2>&1 | tail -50
+
+# Test container manually
+docker run -it --rm -p 3000:3000 test-task
+
+# Check if server is running inside container
+docker exec CONTAINER_ID curl -s localhost:3000
+
+# View agent logs during run
+tail -f /tmp/claude/*/bfebbd3.output
+
+# Check summary after run
+cat output/summary.json | python3 -m json.tool
+
+# Find infrastructure vs agent failures
+cat output/summary.json | grep -E '"infrastructure_success"|"agent_success"'
+```
 
 See [Quickstart](#quickstart) for manual steps.
 
@@ -57,23 +418,19 @@ See [Quickstart](#quickstart) for manual steps.
 ## Table of Contents
 
 - [TL;DR - "Run SWE-RL"](#tldr---run-swe-rl)
+- [Two-Phase Workflow: Build Then Run](#two-phase-workflow-build-then-run)
+- [Common Issues and Fixes](#common-issues-and-fixes)
 - [Vision](#vision)
 - [The Problem](#the-problem)
 - [Our Solution](#our-solution)
 - [Strategic Advantages](#strategic-advantages)
 - [Technical Approach](#technical-approach)
-  - [CDP Infrastructure Setup](#cdp-infrastructure-setup)
-  - [Multi-Signal Rewards](#multi-signal-rewards)
 - [Architecture](#architecture)
 - [Quickstart](#quickstart)
-  - [Troubleshooting](#troubleshooting)
-  - [Common Issues and Solutions](#common-issues-and-solutions)
-  - [Dynamic Container Cleanup](#dynamic-container-cleanup)
 - [Configuration](#configuration)
 - [Browser Selection](#browser-selection)
 - [Development Guide](#development-guide)
 - [Research Context](#research-context)
-- [Future Directions](#future-directions)
 - [Known Limitations](#known-limitations)
 - [ChromiumRL: Now Implemented](#chromiumrl-now-implemented)
 
@@ -640,7 +997,9 @@ docker ps -a | grep -E 'gold|buggy|fixed' || echo "Clean!"
 | `CDP connection failed` | Wait for emulator to be healthy: `docker compose ps` |
 | `Container android-world unhealthy` | Check logs: `docker compose logs android` |
 
-### Common Issues and Solutions
+> **Note:** For Docker build failures and agent issues, see [Common Issues and Fixes](#common-issues-and-fixes).
+
+### CDP/Browser Issues
 
 #### 1. ChromiumRL Not Detected (Shows "0 custom domains")
 
@@ -1289,29 +1648,6 @@ Tasks are sourced from [SWE-bench Multimodal](https://www.swebench.com/multimoda
 - **Visual artifacts** (screenshots) for before/after comparison
 - **Ground-truth patches** from actual bug fixes
 - **HuggingFace integration** for easy loading
-
----
-
-## Future Directions
-
-### Near-Term
-
-- **Full SWE-bench Multimodal integration**: Process all 617 tasks with visual rewards
-- **Multi-agent evaluation**: Compare Gemini, GPT-4, and open-source agents
-- **Curriculum learning**: Progress from simple CSS fixes to complex rendering bugs
-
-### Medium-Term
-
-- **Component-level rewards**: Identify which specific UI elements are broken
-- **Cross-browser testing**: Extend to Firefox, Safari viewport emulation
-- **Diff-based rewards**: Reward incremental visual improvements
-- **Advanced File Editing**: Implement `str_replace` action to handle large files efficiently without context window limits.
-
-### Long-Term
-
-- **End-to-end training**: Use visual rewards for RL fine-tuning
-- **Natural language feedback**: Combine visual rewards with LLM-based code review
-- **Human-in-the-loop**: Allow human feedback on visual correctness
 
 ---
 

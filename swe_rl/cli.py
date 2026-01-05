@@ -10,8 +10,11 @@ import json
 import logging
 import os
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
+
+import docker
 
 from .agent.codeact_agent import CodeActAgent
 from .browser.cdp_client import CDPClient
@@ -20,7 +23,7 @@ from .config import Config, load_config
 from .env.swe_bench_visual import SWEBenchVisualEnv
 from .runtime.sandbox import SWEBenchSandbox
 from .tasks.swebench_loader import SWEBenchMultimodalLoader
-from .tasks.docker_builder import get_tasks_dir
+from .tasks.docker_builder import get_tasks_dir, TaskImageBuilder
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
@@ -79,14 +82,19 @@ async def run_single_task(
         "instance_id": instance_id,
         "run_id": run_id,
         "started_at": trajectory.started_at,
-        "success": False,
+        "infrastructure_success": False,  # Did system execute correctly?
+        "agent_success": False,  # Did agent solve the problem?
         "error": None,
+        "error_type": None,  # "infrastructure" or "agent"
     }
 
     try:
         # Reset environment (starts container, captures gold screenshot, enables ChromiumRL)
         observation = await env.reset(task)
         agent.reset(task.problem_statement)
+
+        # If we got here, infrastructure is working
+        stats["infrastructure_success"] = True
 
         # Store gold screenshot
         if env.gold_screenshot:
@@ -182,7 +190,7 @@ async def run_single_task(
         # Complete trajectory
         success = info.get("tests_passed", False) and trajectory.final_visual_reward > 0.85
         trajectory.complete(success=success)
-        stats["success"] = trajectory.success
+        stats["agent_success"] = trajectory.success
         stats["total_steps"] = trajectory.total_steps
         stats["final_reward"] = trajectory.final_composite_reward
 
@@ -215,6 +223,14 @@ async def run_single_task(
     except Exception as e:
         logger.error(f"Task failed: {e}")
         stats["error"] = str(e)
+        # Determine if this is infrastructure or agent error
+        error_str = str(e).lower()
+        if any(kw in error_str for kw in ["docker", "container", "build", "apt-get", "npm install", "yarn install", "timeout", "connection"]):
+            stats["error_type"] = "infrastructure"
+            stats["infrastructure_success"] = False
+        else:
+            stats["error_type"] = "agent"
+            # Infrastructure worked if we got past env.reset()
         trajectory.complete(success=False, error=str(e))
 
     finally:
@@ -226,7 +242,8 @@ async def run_single_task(
     (run_dir / "stats.json").write_text(json.dumps(stats, indent=2, default=str))
 
     logger.info(f"\nOutputs saved to: {run_dir}")
-    logger.info(f"Success: {stats['success']}")
+    logger.info(f"Infrastructure: {'✓' if stats['infrastructure_success'] else '✗'}")
+    logger.info(f"Agent Success: {'✓' if stats['agent_success'] else '✗'}")
 
     return stats
 
@@ -287,6 +304,13 @@ async def execute_action(sandbox: SWEBenchSandbox, action: dict) -> dict:
 def generate_markdown_report(results: list, output_dir: Path) -> str:
     """Generate a markdown report summarizing the run results."""
     now = datetime.now()
+
+    # Calculate separate counts
+    infra_success = sum(1 for r in results if r.get("infrastructure_success"))
+    infra_failed = sum(1 for r in results if not r.get("infrastructure_success") and r.get("error"))
+    agent_success = sum(1 for r in results if r.get("agent_success"))
+    agent_failed = infra_success - agent_success
+
     report_lines = [
         f"# SWE-RL Run Report",
         f"",
@@ -297,39 +321,38 @@ def generate_markdown_report(results: list, output_dir: Path) -> str:
         f"| Metric | Value |",
         f"|--------|-------|",
         f"| Total Tasks | {len(results)} |",
-        f"| Successful | {sum(1 for r in results if r.get('success'))} |",
-        f"| Failed | {sum(1 for r in results if r.get('error') or not r.get('success'))} |",
+        f"| Infrastructure Success | {infra_success} |",
+        f"| Infrastructure Failed | {infra_failed} |",
+        f"| Agent Success | {agent_success} |",
+        f"| Agent Failed | {agent_failed} |",
         f"",
         f"## Task Results",
         f"",
-        f"| # | Task | Repo | Status | Steps | Reward | Notes |",
-        f"|---|------|------|--------|-------|--------|-------|",
+        f"| # | Task | Infra | Agent | Steps | Reward | Notes |",
+        f"|---|------|-------|-------|-------|--------|-------|",
     ]
 
     for i, r in enumerate(results, 1):
         instance_id = r.get("instance_id", "unknown")
-        # Extract repo from instance_id (format: repo__issue-number)
-        parts = instance_id.split("__")
-        repo = parts[0].replace("_", "/") if parts else "unknown"
 
-        success = r.get("success", False)
-        error = r.get("error")
-        status = "✅ Success" if success else ("❌ Failed" if error else "⚠️ Incomplete")
+        infra = "✓" if r.get("infrastructure_success") else "✗"
+        agent = "✓" if r.get("agent_success") else ("✗" if r.get("infrastructure_success") else "-")
 
         steps = r.get("total_steps", "-")
         reward = r.get("final_reward", 0)
         reward_str = f"{reward:.2f}" if isinstance(reward, (int, float)) else "-"
 
         # Notes
+        error = r.get("error")
         notes = ""
         if error:
-            # Truncate long errors
-            notes = str(error)[:50] + "..." if len(str(error)) > 50 else str(error)
-        elif success:
-            notes = "Agent fixed the issue"
+            error_type = r.get("error_type", "unknown")
+            notes = f"[{error_type}] {str(error)[:40]}..." if len(str(error)) > 40 else f"[{error_type}] {error}"
+        elif r.get("agent_success"):
+            notes = "Agent solved"
 
         report_lines.append(
-            f"| {i} | `{instance_id}` | {repo} | {status} | {steps} | {reward_str} | {notes} |"
+            f"| {i} | `{instance_id}` | {infra} | {agent} | {steps} | {reward_str} | {notes} |"
         )
 
     # ChromiumRL Raw Signals Section
@@ -600,6 +623,49 @@ async def run_demo(config: Config, output_dir: Path) -> list:
     return results
 
 
+def restart_emulator(container_name: str = "android-world", timeout: int = 180):
+    """
+    Restart the Android emulator container and wait for it to be healthy.
+
+    CRITICAL: This MUST be called between tasks to prevent browser state accumulation.
+    See CLAUDE.md for details on why this is mandatory.
+
+    Args:
+        container_name: Name of the Android container
+        timeout: Max seconds to wait for healthy status
+
+    Raises:
+        RuntimeError: If container doesn't become healthy within timeout
+    """
+    try:
+        client = docker.from_env()
+        container = client.containers.get(container_name)
+
+        logger.info(f"Restarting {container_name} for clean browser state...")
+        container.restart()
+
+        # Wait for healthy status
+        start = time.time()
+        while (time.time() - start) < timeout:
+            container.reload()
+            health = container.attrs.get("State", {}).get("Health", {})
+            status = health.get("Status", "unknown")
+
+            if status == "healthy":
+                logger.info(f"{container_name} is healthy (took {int(time.time() - start)}s)")
+                return
+
+            time.sleep(5)
+
+        raise RuntimeError(f"{container_name} did not become healthy within {timeout}s")
+
+    except docker.errors.NotFound:
+        logger.warning(f"Container {container_name} not found, skipping restart")
+    except Exception as e:
+        logger.error(f"Failed to restart {container_name}: {e}")
+        raise
+
+
 async def collect_trajectories(
     task_ids: list,
     config: Config,
@@ -609,6 +675,10 @@ async def collect_trajectories(
     results = []
 
     for i, task_id in enumerate(task_ids):
+        # CRITICAL: Restart emulator between tasks for clean browser state
+        # Skip restart before first task (stack was just started fresh)
+        if i > 0:
+            restart_emulator()
         logger.info(f"\n{'=' * 60}")
         logger.info(f"Task {i + 1}/{len(task_ids)}: {task_id}")
         logger.info(f"{'=' * 60}")
@@ -621,16 +691,24 @@ async def collect_trajectories(
             logger.error(f"Task {task_id} crashed unexpectedly: {e}")
             results.append({
                 "instance_id": task_id,
-                "success": False,
+                "infrastructure_success": False,
+                "agent_success": False,
                 "error": f"Unexpected crash: {e}",
+                "error_type": "infrastructure",
             })
 
-        # Save aggregate results
+        # Save aggregate results with separate infrastructure/agent tracking
+        infra_success = sum(1 for r in results if r.get("infrastructure_success"))
+        agent_success = sum(1 for r in results if r.get("agent_success"))
+        infra_failed = sum(1 for r in results if not r.get("infrastructure_success") and r.get("error"))
+
         summary = {
             "total_tasks": len(task_ids),
             "completed": i + 1,
-            "successful": sum(1 for r in results if r.get("success")),
-            "failed": sum(1 for r in results if r.get("error")),
+            "infrastructure_success": infra_success,
+            "infrastructure_failed": infra_failed,
+            "agent_success": agent_success,
+            "agent_failed": infra_success - agent_success,  # Ran but agent didn't solve
             "results": results,
         }
         (output_dir / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
@@ -666,6 +744,16 @@ def main():
     collect_parser.add_argument("--repo", "-r", help="Run all tasks from a repository")
     collect_parser.add_argument("--limit", "-n", type=int, default=10, help="Max tasks to run")
     collect_parser.add_argument("--config", "-c", help="Path to config file")
+
+    # Build task directories (creates Dockerfiles and metadata)
+    build_parser = subparsers.add_parser(
+        "build", help="Build task directories (creates Dockerfiles and metadata)"
+    )
+    build_parser.add_argument("--tasks", "-t", nargs="+", help="Task instance IDs")
+    build_parser.add_argument("--repo", "-r", help="Build all tasks from a repository")
+    build_parser.add_argument("--limit", "-n", type=int, default=10, help="Max tasks to build")
+    build_parser.add_argument("--force", "-f", action="store_true", help="Overwrite existing directories")
+    build_parser.add_argument("--build-images", action="store_true", help="Also build Docker images")
 
     # List tasks
     list_parser = subparsers.add_parser("list", help="List available tasks")
@@ -703,20 +791,91 @@ def main():
 
     elif args.command == "collect":
         loader = SWEBenchMultimodalLoader()
+        builder = TaskImageBuilder()
 
+        # Get available task directories
+        available_tasks = set(builder.list_available_tasks())
+
+        if args.tasks:
+            # Filter to only tasks with existing directories
+            task_ids = [t for t in args.tasks if t in available_tasks]
+            skipped = [t for t in args.tasks if t not in available_tasks]
+            if skipped:
+                logger.warning(f"Skipping {len(skipped)} tasks without directories: {skipped[:3]}...")
+        elif args.repo:
+            tasks = loader.get_tasks_by_repo(args.repo)
+            # Filter to only those with directories
+            task_ids = [t.instance_id for t in tasks if t.instance_id in available_tasks][:args.limit]
+        else:
+            # Only run tasks that have existing directories
+            if not available_tasks:
+                print("No task directories found.")
+                print("")
+                print("Run './run build N' first to create task directories.")
+                sys.exit(1)
+
+            task_ids = sorted(available_tasks)[:args.limit]
+
+        if not task_ids:
+            print("No tasks to run (no matching directories found).")
+            print("")
+            print("Run './run build N' first to create task directories.")
+            sys.exit(1)
+
+        logger.info(f"Running {len(task_ids)} tasks with existing directories")
+        asyncio.run(collect_trajectories(task_ids, config, output_dir))
+
+    elif args.command == "build":
+        loader = SWEBenchMultimodalLoader()
+        builder = TaskImageBuilder()
+
+        # Determine which tasks to build
         if args.tasks:
             task_ids = args.tasks
         elif args.repo:
             tasks = loader.get_tasks_by_repo(args.repo)
-            task_ids = [t.instance_id for t in tasks[: args.limit]]
+            task_ids = [t.instance_id for t in tasks[:args.limit]]
         else:
-            # Random sample
+            # Random sample from all tasks
             import random
-
             all_ids = [t.instance_id for t in loader.iter_tasks()]
             task_ids = random.sample(all_ids, min(args.limit, len(all_ids)))
 
-        asyncio.run(collect_trajectories(task_ids, config, output_dir))
+        print(f"Building {len(task_ids)} task directories...")
+        print("")
+
+        created = 0
+        skipped = 0
+        errors = []
+
+        for i, task_id in enumerate(task_ids, 1):
+            try:
+                task = loader.get_task(task_id)
+                task_dir = builder.build_task_directory(task, force=args.force)
+
+                if args.build_images:
+                    print(f"[{i}/{len(task_ids)}] Building image for {task_id}...")
+                    builder.build_image(task, force_rebuild=args.force)
+                else:
+                    print(f"[{i}/{len(task_ids)}] Created: {task_dir.name}")
+
+                created += 1
+            except FileExistsError:
+                print(f"[{i}/{len(task_ids)}] Exists: {task_id} (use --force to overwrite)")
+                skipped += 1
+            except Exception as e:
+                print(f"[{i}/{len(task_ids)}] Error: {task_id} - {e}")
+                errors.append((task_id, str(e)))
+
+        print("")
+        print(f"Summary: {created} created, {skipped} skipped, {len(errors)} errors")
+
+        if created > 0:
+            tasks_dir = get_tasks_dir()
+            print(f"Task directories: {tasks_dir}")
+            print("")
+            print("Next steps:")
+            print(f"  ./run {min(created, 10)}    # Run {min(created, 10)} tasks")
 
     elif args.command == "list":
         loader = SWEBenchMultimodalLoader()

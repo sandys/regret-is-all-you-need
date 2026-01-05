@@ -107,6 +107,90 @@ class CDPClient:
         logger.error(f"CDP not ready after {timeout}s")
         return False
 
+    async def cleanup_stale_tabs(self, timeout: float = 10.0) -> bool:
+        """
+        Clean up stale browser tabs using browser-level WebSocket.
+
+        This connects directly to the browser endpoint (not a page) and
+        closes all existing page targets, then creates a fresh about:blank tab.
+
+        This is essential between tasks to prevent Page.enable timeouts
+        caused by accumulated browser state.
+
+        Returns True if cleanup succeeded, False otherwise.
+        """
+        # Get browser WebSocket URL
+        http_url = self._get_http_url().replace("/json", "/json/version")
+        headers = {"Host": "localhost"}
+
+        try:
+            async with aiohttp.ClientSession(headers=headers) as session:
+                # Get browser debugger URL
+                async with session.get(http_url) as resp:
+                    if resp.status != 200:
+                        logger.warning(f"Cannot get browser info: {resp.status}")
+                        return False
+                    data = await resp.json()
+                    browser_ws_url = data.get("webSocketDebuggerUrl", "")
+
+                if not browser_ws_url:
+                    logger.warning("No browser WebSocket URL available")
+                    return False
+
+                # Rewrite URL to use our target host
+                browser_ws_url = self._rewrite_ws_url(browser_ws_url)
+                logger.info(f"Cleaning up stale tabs via {browser_ws_url}")
+
+                # Connect to browser-level WebSocket
+                async with session.ws_connect(
+                    browser_ws_url,
+                    timeout=timeout,
+                    headers={"Host": "localhost"}
+                ) as ws:
+                    msg_id = 1
+
+                    # Get all targets
+                    await ws.send_json({
+                        "id": msg_id,
+                        "method": "Target.getTargets",
+                        "params": {}
+                    })
+
+                    response = await asyncio.wait_for(ws.receive_json(), timeout=5.0)
+                    targets = response.get("result", {}).get("targetInfos", [])
+
+                    # Close all page targets
+                    closed_count = 0
+                    for target in targets:
+                        if target.get("type") == "page":
+                            msg_id += 1
+                            await ws.send_json({
+                                "id": msg_id,
+                                "method": "Target.closeTarget",
+                                "params": {"targetId": target.get("targetId")}
+                            })
+                            try:
+                                await asyncio.wait_for(ws.receive_json(), timeout=2.0)
+                                closed_count += 1
+                            except asyncio.TimeoutError:
+                                pass
+
+                    # Create a fresh about:blank tab
+                    msg_id += 1
+                    await ws.send_json({
+                        "id": msg_id,
+                        "method": "Target.createTarget",
+                        "params": {"url": "about:blank"}
+                    })
+                    await asyncio.wait_for(ws.receive_json(), timeout=5.0)
+
+                    logger.info(f"Cleaned up {closed_count} stale tabs, created fresh tab")
+                    return True
+
+        except Exception as e:
+            logger.warning(f"Tab cleanup failed: {e}")
+            return False
+
     async def connect(self):
         """Connect to CDP WebSocket with robust retry and exponential backoff."""
         http_url = self._get_http_url()

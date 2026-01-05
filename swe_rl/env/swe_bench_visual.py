@@ -510,6 +510,10 @@ class SWEBenchVisualEnv:
         if not await self.cdp.wait_for_ready(timeout=120.0):
             raise CDPConnectionError("CDP endpoint did not become ready")
 
+        # Clean up stale tabs to prevent Page.enable timeouts
+        # This uses browser-level WebSocket to close accumulated state
+        await self.cdp.cleanup_stale_tabs()
+
         await self.cdp.connect()
 
         # Set desktop mode if configured

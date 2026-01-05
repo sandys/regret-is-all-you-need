@@ -1,5 +1,77 @@
 # SWE-RL Project Preferences
 
+## CRITICAL: Everything Must Be Dockerized
+
+**No infrastructure should run on the host machine except the `./run` script.**
+
+This is a strict, non-negotiable rule:
+- The agent MUST run inside a Docker container (`docker compose run agent ...`)
+- Task containers MUST run in Docker
+- The Android emulator MUST run in Docker
+- NEVER run `python -m swe_rl.cli` directly on host
+
+### Correct Usage
+
+```bash
+# CORRECT - agent runs in container
+docker compose run agent python -m swe_rl.cli run grommet__grommet-2695
+docker compose run agent python -m swe_rl.cli collect --limit 10
+
+# WRONG - agent runs on host (violates containerization)
+python -m swe_rl.cli run grommet__grommet-2695
+python3 -m swe_rl.cli collect --limit 10
+```
+
+### Why This Matters
+
+1. **Reproducibility**: Same environment everywhere
+2. **Isolation**: No host dependency pollution
+3. **Portability**: Works on any machine with Docker
+4. **CI/CD Ready**: Can run in GitHub Actions, etc.
+
+### Architecture
+
+```
+Host Machine
+└── ./run script (ONLY this runs on host)
+    └── docker compose
+        ├── agent container      # Runs swe_rl.cli, calls Gemini API
+        ├── android-world        # Emulator + WootzApp + CDP
+        └── task containers      # Per-task web servers (spawned by agent)
+```
+
+### Credentials in Docker
+
+The agent container mounts secrets:
+```yaml
+volumes:
+  - ./secrets:/app/secrets:ro
+environment:
+  - GOOGLE_APPLICATION_CREDENTIALS=/app/secrets/gcp-service-account.json
+```
+
+### CRITICAL: Rebuild Container After Code Changes
+
+**After modifying any code in `swe_rl/`, you MUST rebuild the agent container before testing.**
+
+```bash
+# ALWAYS run this after code changes:
+docker compose build agent
+
+# Then run tests:
+./run 5
+```
+
+**Past Mistake (2026-01-05):** Code changes were made to add emulator restart between tasks, but tests were run without rebuilding the container. This meant the old code was still running inside the container, making the test results meaningless. This is unethical because it wastes time and gives false impressions about what was tested.
+
+**Why this happens:**
+- The agent container uses `pip install -e .` during build
+- The source code is copied INTO the container at build time
+- Host code changes are NOT automatically reflected in running containers
+- You must explicitly rebuild to pick up changes
+
+---
+
 ## CRITICAL: Git Push Restrictions
 
 **NEVER run `git push` under any circumstances.**
@@ -34,37 +106,48 @@ This is a strict, non-negotiable rule:
 ### Entry Points
 
 ```bash
-./run              # Full pipeline: restart stack + run 10 tasks with ChromiumRL
-./run 50           # Full pipeline with 50 tasks
-./run test 20      # Restart stack + run 20 tasks
-./run restart      # Just restart the stack (stop + start + validate)
+# Two-phase workflow (RECOMMENDED)
+./run build 10     # Create 10 task directories with Dockerfiles
+./run 10           # Run 10 tasks (requires existing directories)
 
-python -m swe_rl.cli run grommet__grommet-6282   # Individual task
-python -m swe_rl.cli collect --limit 10          # Collect trajectories
+# Other commands
+./run start        # Start stack only
+./run stop         # Stop all containers
+./run validate     # Check CDP/ChromiumRL
+
+# Individual tasks (via dockerized agent)
+docker compose run agent python -m swe_rl.cli run grommet__grommet-6282
+docker compose run agent python -m swe_rl.cli collect --limit 10
 ```
 
-### CRITICAL: Mandatory Stack Restart
+### CRITICAL: Restart Emulator Between Tasks
 
-**The stack MUST be restarted before each run.**
+**The Android emulator MUST be restarted between every task.**
 
-This is automatically enforced by `./run` and `./run test` commands.
+This is a strict, non-negotiable rule:
+- Do NOT try to optimize by keeping the emulator running between tasks
+- Do NOT try to clean up browser state programmatically
+- ALWAYS restart the entire android-world container between tasks
 
 **Why this is mandatory:**
-- WootzApp accumulates browser state between tasks (tabs, memory, cached resources)
-- Heavy pages (like Storybook) leave the browser sluggish for subsequent tasks
-- CDP connections can become stale, causing `Page.enable` timeouts
+- WootzApp accumulates browser state (tabs, memory, cached resources)
+- Heavy pages (like Storybook) leave the browser sluggish
+- CDP connections become stale, causing `Page.enable` timeouts
 - A fresh emulator ensures clean, reproducible CDP connections
+- Debugging state accumulation issues costs more time than restarting
 
-**What happens on restart:**
-1. All containers stopped (`docker compose down --remove-orphans`)
-2. Orphaned task containers cleaned up
-3. Android emulator started fresh
-4. Stack validated (CDP + ChromiumRL domain check)
+**Implementation:**
+The `collect` command must restart the android container between each task:
+```python
+# Between tasks:
+docker_client.containers.get("android-world").restart()
+# Wait for healthy
+```
 
 **Never:**
-- Run multiple task batches without restarting between them
-- Assume the browser is in a good state from a previous run
-- Skip the restart to "save time" - it will cost more time debugging hangs
+- Try to optimize emulator startup time at the cost of reliability
+- Skip restarts to "save time" - it will cost more time debugging
+- Assume the browser is in a good state from a previous task
 
 ---
 

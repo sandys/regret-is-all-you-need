@@ -1,23 +1,20 @@
 {
   "total_tasks": 5,
   "completed": 5,
-  "successful": 0,
-  "failed": 1,
+  "infrastructure_success": 4,
+  "infrastructure_failed": 1,
+  "agent_success": 1,
+  "agent_failed": 3,
   "results": [
     {
-      "instance_id": "carbon-design-system__carbon-4999",
-      "run_id": "20260105_115023",
-      "started_at": "2026-01-05T06:20:23.701195",
-      "success": false,
-      "error": "The command '/bin/sh -c yarn install --frozen-lockfile || yarn install || (yarn install --frozen-lockfile || yarn install --ignore-scripts)' returned a non-zero code: 1"
-    },
-    {
-      "instance_id": "openlayers__openlayers-13013",
-      "run_id": "20260105_115050",
-      "started_at": "2026-01-05T06:20:50.028541",
-      "success": false,
+      "instance_id": "PrismJS__prism-1853",
+      "run_id": "20260105_145043",
+      "started_at": "2026-01-05T14:50:43.185625",
+      "infrastructure_success": true,
+      "agent_success": true,
       "error": null,
-      "total_steps": 30,
+      "error_type": null,
+      "total_steps": 14,
       "final_reward": 0.6200000000000001,
       "chromiumrl_reward": {
         "layout_timing": 0.0,
@@ -44,13 +41,13 @@
         "issues": []
       },
       "gold_chromiumrl_signals": {
-        "gpu_memory_kb": 67850.75390625,
-        "compositor_layers": 11,
-        "layout_elements": 1583,
-        "total_cls": 8.153915405273438e-05,
+        "gpu_memory_kb": 670431.50390625,
+        "compositor_layers": 32,
+        "layout_elements": 8378,
+        "total_cls": 0.0859537370469835,
         "touch_events": 0,
         "frame_metrics": {
-          "frameId": "429593CD75A04F09584E36EBB816F67E",
+          "frameId": "CA67C5FB0C9DDAF4F94EBB3FA6FBCA7A",
           "totalLayoutTimeMs": 0,
           "totalStyleRecalcTimeMs": 0,
           "totalPaintTimeMs": 0,
@@ -69,7 +66,7 @@
         "total_cls": 0,
         "touch_events": 0,
         "frame_metrics": {
-          "frameId": "429593CD75A04F09584E36EBB816F67E",
+          "frameId": "CA67C5FB0C9DDAF4F94EBB3FA6FBCA7A",
           "totalLayoutTimeMs": 0,
           "totalStyleRecalcTimeMs": 0,
           "totalPaintTimeMs": 0,
@@ -83,155 +80,33 @@
       }
     },
     {
-      "instance_id": "carbon-design-system__carbon-12420",
-      "run_id": "20260105_120802",
-      "started_at": "2026-01-05T06:38:02.240620",
-      "success": false,
-      "error": null,
-      "total_steps": 21,
-      "final_reward": 0.545013535704153,
-      "chromiumrl_reward": {
-        "layout_timing": 0.0,
-        "cls_attribution": 0.0,
-        "compositor": 1.0,
-        "touch_fidelity": 1.0,
-        "total": 0.4
-      },
-      "multi_signal_reward": {
-        "visual": 0.9400541428166118,
-        "dom_structure": 0.0,
-        "accessibility": 0.0,
-        "console_errors": 1.0,
-        "cls": 1.0,
-        "lcp": 1.0,
-        "inp": 1.0,
-        "layout_similarity": 0.0,
-        "performance": 1.0,
-        "chromiumrl_layout": 0.0,
-        "chromiumrl_cls": 0.0,
-        "chromiumrl_compositor": 1.0,
-        "chromiumrl_touch": 1.0,
-        "total": 0.545013535704153,
-        "issues": []
-      },
-      "gold_chromiumrl_signals": {
-        "gpu_memory_kb": 10831.125,
-        "compositor_layers": 6,
-        "layout_elements": 116,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "429593CD75A04F09584E36EBB816F67E",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
-        }
-      },
-      "current_chromiumrl_signals": {
-        "gpu_memory_kb": 0.0,
-        "compositor_layers": 0,
-        "layout_elements": 0,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "429593CD75A04F09584E36EBB816F67E",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
-        }
-      }
+      "instance_id": "PrismJS__prism-2348",
+      "run_id": "20260105_145444",
+      "started_at": "2026-01-05T14:54:44.674220",
+      "infrastructure_success": true,
+      "agent_success": false,
+      "error": "429 POST https://aiplatform.googleapis.com/v1/projects/lifeandhalf-24122025/locations/global/publishers/google/models/gemini-2.5-pro:generateContent?%24alt=json%3Benum-encoding%3Dint: Resource exhausted. Please try again later. Please refer to https://cloud.google.com/vertex-ai/generative-ai/docs/error-code-429 for more details.",
+      "error_type": "agent"
     },
     {
-      "instance_id": "grommet__grommet-5243",
-      "run_id": "20260105_122235",
-      "started_at": "2026-01-05T06:52:35.412908",
-      "success": false,
-      "error": null,
-      "total_steps": 7,
-      "final_reward": 0.5124891166563462,
-      "chromiumrl_reward": {
-        "layout_timing": 0.0,
-        "cls_attribution": 0.0,
-        "compositor": 1.0,
-        "touch_fidelity": 1.0,
-        "total": 0.4
-      },
-      "multi_signal_reward": {
-        "visual": 0.8099564666253848,
-        "dom_structure": 0.0,
-        "accessibility": 0.0,
-        "console_errors": 1.0,
-        "cls": 1.0,
-        "lcp": 1.0,
-        "inp": 1.0,
-        "layout_similarity": 0.0,
-        "performance": 1.0,
-        "chromiumrl_layout": 0.0,
-        "chromiumrl_cls": 0.0,
-        "chromiumrl_compositor": 1.0,
-        "chromiumrl_touch": 1.0,
-        "total": 0.5124891166563462,
-        "issues": []
-      },
-      "gold_chromiumrl_signals": {
-        "gpu_memory_kb": 10831.125,
-        "compositor_layers": 6,
-        "layout_elements": 3,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "429593CD75A04F09584E36EBB816F67E",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
-        }
-      },
-      "current_chromiumrl_signals": {
-        "gpu_memory_kb": 0.0,
-        "compositor_layers": 0,
-        "layout_elements": 0,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "429593CD75A04F09584E36EBB816F67E",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
-        }
-      }
+      "instance_id": "carbon-design-system__carbon-10283",
+      "run_id": "20260105_145958",
+      "started_at": "2026-01-05T14:59:58.861180",
+      "infrastructure_success": false,
+      "agent_success": false,
+      "error": "The command '/bin/sh -c yarn install --ignore-engines --ignore-optional || yarn install --ignore-scripts' returned a non-zero code: 9",
+      "error_type": "infrastructure"
     },
     {
-      "instance_id": "quarto-dev__quarto-cli-2689",
-      "run_id": "20260105_123734",
-      "started_at": "2026-01-05T07:07:34.559353",
-      "success": false,
+      "instance_id": "grommet__grommet-2695",
+      "run_id": "20260105_150108",
+      "started_at": "2026-01-05T15:01:08.057065",
+      "infrastructure_success": true,
+      "agent_success": false,
       "error": null,
-      "total_steps": 30,
-      "final_reward": 0.5569844793273183,
+      "error_type": null,
+      "total_steps": 23,
+      "final_reward": 0.5552113660778993,
       "chromiumrl_reward": {
         "layout_timing": 0.0,
         "cls_attribution": 0.0,
@@ -240,7 +115,7 @@
         "total": 0.4
       },
       "multi_signal_reward": {
-        "visual": 0.9879379173092732,
+        "visual": 0.9808454643115971,
         "dom_structure": 0.0,
         "accessibility": 0.0,
         "console_errors": 1.0,
@@ -253,7 +128,7 @@
         "chromiumrl_cls": 0.0,
         "chromiumrl_compositor": 1.0,
         "chromiumrl_touch": 1.0,
-        "total": 0.5569844793273183,
+        "total": 0.5552113660778993,
         "issues": []
       },
       "gold_chromiumrl_signals": {
@@ -263,7 +138,7 @@
         "total_cls": 0,
         "touch_events": 0,
         "frame_metrics": {
-          "frameId": "429593CD75A04F09584E36EBB816F67E",
+          "frameId": "47F9E43B848B164E17BE43A43F66C7E5",
           "totalLayoutTimeMs": 0,
           "totalStyleRecalcTimeMs": 0,
           "totalPaintTimeMs": 0,
@@ -282,7 +157,7 @@
         "total_cls": 0,
         "touch_events": 0,
         "frame_metrics": {
-          "frameId": "429593CD75A04F09584E36EBB816F67E",
+          "frameId": "47F9E43B848B164E17BE43A43F66C7E5",
           "totalLayoutTimeMs": 0,
           "totalStyleRecalcTimeMs": 0,
           "totalPaintTimeMs": 0,
@@ -294,6 +169,15 @@
           "longTaskCount": 0
         }
       }
+    },
+    {
+      "instance_id": "highlightjs__highlight.js-2958",
+      "run_id": "20260105_151324",
+      "started_at": "2026-01-05T15:13:24.103005",
+      "infrastructure_success": true,
+      "agent_success": false,
+      "error": "429 POST https://aiplatform.googleapis.com/v1/projects/lifeandhalf-24122025/locations/global/publishers/google/models/gemini-2.5-pro:generateContent?%24alt=json%3Benum-encoding%3Dint: Resource exhausted. Please try again later. Please refer to https://cloud.google.com/vertex-ai/generative-ai/docs/error-code-429 for more details.",
+      "error_type": "agent"
     }
   ]
 }

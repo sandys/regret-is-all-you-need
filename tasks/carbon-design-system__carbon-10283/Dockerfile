@@ -3,8 +3,11 @@
 
 FROM node:16
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Install system dependencies (with retry for transient network issues)
+RUN for i in 1 2 3; do \
+      apt-get update && break || sleep 5; \
+    done && \
+    apt-get install -y --no-install-recommends \
     git \
     curl \
     ca-certificates \
