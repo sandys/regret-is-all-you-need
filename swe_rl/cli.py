@@ -20,6 +20,7 @@ from .config import Config, load_config
 from .env.swe_bench_visual import SWEBenchVisualEnv
 from .runtime.sandbox import SWEBenchSandbox
 from .tasks.swebench_loader import SWEBenchMultimodalLoader
+from .tasks.docker_builder import get_tasks_dir
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
@@ -676,6 +677,17 @@ def main():
     # Demo for investors
     demo_parser = subparsers.add_parser("demo", help="Run investor demo with proven ChromiumRL data")
 
+    # Init task Dockerfile
+    init_parser = subparsers.add_parser(
+        "init-task", help="Create a per-task Dockerfile from SWE-bench metadata"
+    )
+    init_parser.add_argument("instance_id", help="SWE-bench instance ID")
+
+    # List tasks with custom Dockerfiles
+    configs_parser = subparsers.add_parser(
+        "list-configs", help="List all tasks with custom Dockerfiles"
+    )
+
     args = parser.parse_args()
 
     # Load config
@@ -756,6 +768,107 @@ def main():
 
     elif args.command == "demo":
         asyncio.run(run_demo(config, output_dir))
+
+    elif args.command == "init-task":
+        # Load task from SWE-bench to get metadata
+        loader = SWEBenchMultimodalLoader()
+        try:
+            task = loader.get_task(args.instance_id)
+        except KeyError:
+            print(f"Task not found: {args.instance_id}")
+            sys.exit(1)
+
+        # Create task directory
+        tasks_dir = get_tasks_dir()
+        task_dir = tasks_dir / args.instance_id
+        task_dir.mkdir(parents=True, exist_ok=True)
+
+        # Generate Dockerfile from task metadata
+        dockerfile_content = f'''# Dockerfile for {task.instance_id}
+# Generated from SWE-bench Multimodal metadata
+# Edit this file to customize the build
+
+FROM node:{task.node_version}
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+    git \\
+    curl \\
+    ca-certificates \\
+    patch \\
+    && rm -rf /var/lib/apt/lists/* \\
+    && corepack enable
+
+# Uncomment to set environment variables
+# ENV NODE_OPTIONS="--openssl-legacy-provider"
+# ENV CI=true
+
+WORKDIR /testbed
+
+# Clone repository at specific commit
+RUN git init && \\
+    git remote add origin {task.github_url} && \\
+    (git fetch --depth 1 origin {task.base_commit} && git checkout FETCH_HEAD) || \\
+    (echo "Shallow clone failed, doing full clone..." && \\
+     git fetch origin && git checkout {task.base_commit})
+
+# Uncomment to remove stale lockfiles before install
+# RUN rm -rf yarn.lock package-lock.json
+
+# Install dependencies
+RUN {task.install_cmd} || ({task.install_cmd} --ignore-scripts)
+
+# Install serve as fallback
+RUN npm install -g serve
+
+EXPOSE {task.serve_port}
+
+# Start dev server
+CMD ["/bin/sh", "-c", "{task.serve_cmd} || npm start -- --port {task.serve_port} 2>/dev/null || serve -l {task.serve_port} ."]
+'''
+
+        dockerfile_path = task_dir / "Dockerfile"
+        dockerfile_path.write_text(dockerfile_content)
+
+        print(f"Created Dockerfile at: {dockerfile_path}")
+        print("")
+        print("Edit the Dockerfile to fix build issues:")
+        print("  - Change FROM node:XX for different Node version")
+        print("  - Add ENV lines for environment variables")
+        print("  - Modify install command for dependency issues")
+        print("  - Add RUN commands for pre/post install hooks")
+        print("")
+        print("Test the build:")
+        print(f"  docker build -t test-{args.instance_id.lower().replace('__', '-')} {task_dir}")
+
+    elif args.command == "list-configs":
+        tasks_dir = get_tasks_dir()
+
+        if not tasks_dir.exists():
+            print(f"No tasks directory found at: {tasks_dir}")
+            print("")
+            print("To create a task Dockerfile:")
+            print("  python -m swe_rl.cli init-task <instance_id>")
+        else:
+            # Find all directories with Dockerfiles
+            tasks_with_dockerfiles = []
+            for item in tasks_dir.iterdir():
+                if item.is_dir() and (item / "Dockerfile").exists():
+                    tasks_with_dockerfiles.append(item.name)
+
+            if not tasks_with_dockerfiles:
+                print(f"No task Dockerfiles found in: {tasks_dir}")
+                print("")
+                print("To create a task Dockerfile:")
+                print("  python -m swe_rl.cli init-task <instance_id>")
+            else:
+                print(f"Tasks with custom Dockerfiles in: {tasks_dir}")
+                print("")
+                for task_id in sorted(tasks_with_dockerfiles):
+                    dockerfile_path = tasks_dir / task_id / "Dockerfile"
+                    # Check file size as indicator of customization
+                    size = dockerfile_path.stat().st_size
+                    print(f"  {task_id} ({size} bytes)")
 
     else:
         parser.print_help()

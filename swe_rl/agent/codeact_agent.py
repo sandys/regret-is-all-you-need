@@ -150,8 +150,13 @@ class CodeActAgent:
             generation_config=generation_config,
         )
 
-        # Extract the response text
-        response_text = response.text
+        # Extract the response text (handle multiple content parts)
+        try:
+            response_text = response.text
+        except ValueError:
+            # Gemini sometimes returns multiple content parts - concatenate them
+            parts = response.candidates[0].content.parts
+            response_text = "\n".join(part.text for part in parts if hasattr(part, 'text'))
 
         # Add to conversation history
         self.conversation_history.append(
@@ -311,7 +316,14 @@ class CodeActAgent:
                     except json.JSONDecodeError:
                         pass
 
-            # Strategy 4: Parse line by line for simple actions
+            # Strategy 4: Special handling for edit actions with multi-line content
+            # LLMs often produce JSON with literal newlines in content instead of \n
+            if not parsed:
+                action = self._parse_edit_action_with_raw_content(action_text)
+                if action.get("type") != "unknown":
+                    parsed = True
+
+            # Strategy 5: Parse line by line for simple actions
             if not parsed:
                 type_match = re.search(r'"type"\s*:\s*"(\w+)"', action_text)
                 if type_match:
@@ -321,19 +333,67 @@ class CodeActAgent:
                         field_match = re.search(rf'"{field}"\s*:\s*"([^"]*)"', action_text)
                         if field_match:
                             action[field] = field_match.group(1)
-                    # For content field, try to get everything between quotes
-                    content_match = re.search(r'"content"\s*:\s*"(.*)"(?=\s*[,}])', action_text, re.DOTALL)
-                    if content_match:
-                        # Unescape the content
-                        content = content_match.group(1)
-                        content = content.replace('\\n', '\n').replace('\\"', '"').replace('\\\\', '\\')
-                        action["content"] = content
                     parsed = True
 
             if not parsed:
                 logger.warning(f"Failed to parse action from response")
 
         return thought, action
+
+    def _parse_edit_action_with_raw_content(self, action_text: str) -> Dict[str, Any]:
+        """
+        Parse edit actions where the LLM produced raw multi-line content.
+
+        LLMs often produce:
+        {"type": "edit", "path": "file.js", "content": "line1
+        line2
+        line3"}
+
+        Instead of properly escaped JSON. This method handles that case.
+        """
+        action = {"type": "unknown"}
+
+        # Check if this looks like an edit action
+        if '"type"' not in action_text or '"edit"' not in action_text:
+            return action
+
+        # Extract type
+        type_match = re.search(r'"type"\s*:\s*"(\w+)"', action_text)
+        if not type_match or type_match.group(1) != "edit":
+            return action
+
+        action["type"] = "edit"
+
+        # Extract path
+        path_match = re.search(r'"path"\s*:\s*"([^"]+)"', action_text)
+        if path_match:
+            action["path"] = path_match.group(1)
+
+        # Extract content - find the content field and capture everything until the final }
+        # Pattern: "content": "...content..." followed by optional whitespace and }
+        content_pattern = r'"content"\s*:\s*"(.*)"(\s*})'
+        content_match = re.search(content_pattern, action_text, re.DOTALL)
+        if content_match:
+            content = content_match.group(1)
+            # Unescape common escape sequences
+            content = content.replace('\\n', '\n')
+            content = content.replace('\\t', '\t')
+            content = content.replace('\\"', '"')
+            content = content.replace('\\\\', '\\')
+            action["content"] = content
+        else:
+            # Try alternative: content might end with ", } or similar
+            content_pattern2 = r'"content"\s*:\s*"([\s\S]*?)"(?:\s*,?\s*}|$)'
+            content_match2 = re.search(content_pattern2, action_text, re.DOTALL)
+            if content_match2:
+                content = content_match2.group(1)
+                content = content.replace('\\n', '\n')
+                content = content.replace('\\t', '\t')
+                content = content.replace('\\"', '"')
+                content = content.replace('\\\\', '\\')
+                action["content"] = content
+
+        return action
 
     def get_conversation_history(self) -> List[Content]:
         """Get the full conversation history."""

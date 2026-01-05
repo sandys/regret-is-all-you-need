@@ -83,6 +83,7 @@ class EnvironmentConfig:
 
     max_steps: int = 30
     timeout_seconds: int = 600
+    exec_timeout_seconds: int = 300  # 5 min timeout for exec commands
     wait_after_action: float = 2.0
     capture_screenshots: bool = True
 

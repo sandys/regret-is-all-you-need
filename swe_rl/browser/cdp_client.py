@@ -26,6 +26,7 @@ class CDPClient:
     Connects to a running browser instance via WebSocket.
 
     Includes robust retry logic with exponential backoff for production use.
+    Features auto-reconnection when connection drops during operation.
     """
 
     def __init__(
@@ -35,6 +36,8 @@ class CDPClient:
         initial_delay: float = 1.0,
         max_delay: float = 10.0,
         backoff_factor: float = 1.5,
+        auto_reconnect: bool = True,
+        reconnect_attempts: int = 3,
     ):
         self.ws_url = ws_url
         self.ws: Optional[aiohttp.ClientWebSocketResponse] = None
@@ -42,12 +45,18 @@ class CDPClient:
         self._message_id = 0
         self._pending: Dict[int, asyncio.Future] = {}
         self._listening = False
+        self._reconnecting = False  # Prevent concurrent reconnection attempts
+        self._receiver_task: Optional[asyncio.Task] = None
 
         # Retry configuration
         self.max_retries = max_retries
         self.initial_delay = initial_delay
         self.max_delay = max_delay
         self.backoff_factor = backoff_factor
+
+        # Auto-reconnection configuration
+        self.auto_reconnect = auto_reconnect
+        self.reconnect_attempts = reconnect_attempts
 
     def _get_http_url(self) -> str:
         """Convert WebSocket URL to HTTP URL for discovery."""
@@ -205,12 +214,50 @@ class CDPClient:
         )
 
     async def send(self, method: str, params: Optional[Dict] = None, timeout: float = 10.0) -> Any:
-        """Send CDP command and wait for response with timeout."""
+        """Send CDP command and wait for response with timeout.
+
+        Automatically attempts reconnection if the connection is dead.
+        """
+        # Check connection and attempt reconnect if needed
+        if not self.ws or self.ws.closed or not self._listening:
+            if self.auto_reconnect and not self._reconnecting:
+                logger.warning(f"CDP not connected for '{method}', attempting reconnect...")
+                if not await self.ensure_connected():
+                    raise RuntimeError("CDP WebSocket not connected and reconnection failed")
+            else:
+                raise RuntimeError("CDP WebSocket not connected")
+
+        self._message_id += 1
+        msg_id = self._message_id
+
+        message = {"id": msg_id, "method": method}
+        if params:
+            message["params"] = params
+
+        loop = asyncio.get_running_loop()
+        future = loop.create_future()
+        self._pending[msg_id] = future
+
+        try:
+            await self.ws.send_json(message)
+            return await asyncio.wait_for(future, timeout=timeout)
+        except asyncio.TimeoutError:
+            self._pending.pop(msg_id, None)
+            raise TimeoutError(f"CDP command '{method}' timed out after {timeout}s")
+        except Exception as e:
+            self._pending.pop(msg_id, None)
+            # If send failed due to connection issue, try reconnect and retry once
+            if self.auto_reconnect and ("closed" in str(e).lower() or "connection" in str(e).lower()):
+                logger.warning(f"CDP send failed ({e}), attempting reconnect and retry...")
+                if await self.ensure_connected():
+                    # Retry the send once after reconnection
+                    return await self._send_internal(method, params, timeout)
+            raise
+
+    async def _send_internal(self, method: str, params: Optional[Dict] = None, timeout: float = 10.0) -> Any:
+        """Internal send without auto-reconnect (used for retry after reconnection)."""
         if not self.ws or self.ws.closed:
             raise RuntimeError("CDP WebSocket not connected")
-
-        if not self._listening:
-            raise RuntimeError("CDP message listener not running")
 
         self._message_id += 1
         msg_id = self._message_id
@@ -300,6 +347,12 @@ class CDPClient:
     async def close(self):
         """Close CDP connection gracefully."""
         self._listening = False
+        if self._receiver_task and not self._receiver_task.done():
+            self._receiver_task.cancel()
+            try:
+                await self._receiver_task
+            except asyncio.CancelledError:
+                pass
         if self.ws and not self.ws.closed:
             try:
                 await self.ws.close()
@@ -312,6 +365,60 @@ class CDPClient:
                 logger.debug(f"Error closing session: {e}")
         self.ws = None
         self.session = None
+        self._receiver_task = None
+
+    async def reconnect(self) -> bool:
+        """
+        Attempt to reconnect to CDP after connection loss.
+
+        Returns:
+            True if reconnection succeeded, False otherwise.
+        """
+        if self._reconnecting:
+            logger.debug("Reconnection already in progress")
+            return False
+
+        self._reconnecting = True
+        logger.warning("CDP connection lost, attempting reconnection...")
+
+        try:
+            # Close existing connection cleanly
+            await self.close()
+
+            # Small delay before reconnecting
+            await asyncio.sleep(1.0)
+
+            # Attempt reconnection with reduced retries
+            original_max_retries = self.max_retries
+            self.max_retries = self.reconnect_attempts
+
+            try:
+                await self.connect()
+                logger.info("CDP reconnection successful")
+                return True
+            except CDPConnectionError as e:
+                logger.error(f"CDP reconnection failed: {e}")
+                return False
+            finally:
+                self.max_retries = original_max_retries
+
+        finally:
+            self._reconnecting = False
+
+    async def ensure_connected(self) -> bool:
+        """
+        Ensure CDP connection is alive, reconnecting if necessary.
+
+        Returns:
+            True if connected (or reconnected successfully), False otherwise.
+        """
+        if self.ws and not self.ws.closed and self._listening:
+            return True
+
+        if not self.auto_reconnect:
+            return False
+
+        return await self.reconnect()
 
     async def capture_screenshot(self, format: str = "png") -> str:
         """Capture screenshot and return as base64 string."""

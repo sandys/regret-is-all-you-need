@@ -3,6 +3,9 @@ Docker image builder for SWE-bench Multimodal tasks.
 
 Builds custom Docker images for each task with the necessary
 dependencies and visual testing harness.
+
+Supports per-task Dockerfiles in tasks/{instance_id}/Dockerfile
+for complete customization of the build process.
 """
 
 import logging
@@ -19,16 +22,26 @@ from ..utils.docker_labels import get_compose_labels, SERVICE_TASK_RUNNER
 
 logger = logging.getLogger(__name__)
 
+# Default tasks directory (can be overridden via SWE_RL_TASKS_DIR env var)
+def get_tasks_dir() -> Path:
+    """Get the tasks directory path."""
+    env_dir = os.environ.get("SWE_RL_TASKS_DIR")
+    if env_dir:
+        return Path(env_dir)
+    return Path(__file__).parent.parent.parent / "tasks"
+
 # Default Dockerfile template for Node.js frontend tasks
 # Uses shallow clone with specific commit fetch for speed
+# This is used as fallback when no per-task Dockerfile exists
 DOCKERFILE_TEMPLATE = """
 FROM node:{node_version}
 
-# Install git and enable yarn via corepack
+# Install git, patch, and enable yarn via corepack
 RUN apt-get update && apt-get install -y --no-install-recommends \\
     git \\
     curl \\
     ca-certificates \\
+    patch \\
     && rm -rf /var/lib/apt/lists/* \\
     && corepack enable
 
@@ -63,6 +76,10 @@ class TaskImageBuilder:
     - The repository at the buggy commit
     - All dependencies installed
     - A dev server ready to serve for visual testing
+
+    Priority:
+    1. If tasks/{instance_id}/Dockerfile exists → use it directly
+    2. Otherwise → generate from template
     """
 
     def __init__(
@@ -70,6 +87,7 @@ class TaskImageBuilder:
         docker_client: Optional[docker.DockerClient] = None,
         image_prefix: str = "swe-rl-task",
         network: str = "swe-rl-net",
+        tasks_dir: Optional[Path] = None,
     ):
         """
         Initialize the builder.
@@ -78,10 +96,12 @@ class TaskImageBuilder:
             docker_client: Docker client (creates one if not provided)
             image_prefix: Prefix for image names
             network: Docker network to connect containers to
+            tasks_dir: Directory containing per-task Dockerfiles
         """
         self.docker_client = docker_client or docker.from_env()
         self.image_prefix = image_prefix
         self.network = network
+        self.tasks_dir = tasks_dir or get_tasks_dir()
 
     def get_image_name(self, task: Task) -> str:
         """
@@ -114,6 +134,21 @@ class TaskImageBuilder:
         except ImageNotFound:
             return False
 
+    def get_task_dockerfile(self, task: Task) -> Optional[Path]:
+        """
+        Check if a per-task Dockerfile exists.
+
+        Args:
+            task: Task to check
+
+        Returns:
+            Path to Dockerfile if exists, None otherwise
+        """
+        dockerfile_path = self.tasks_dir / task.instance_id / "Dockerfile"
+        if dockerfile_path.exists():
+            return dockerfile_path
+        return None
+
     def build_image(
         self,
         task: Task,
@@ -123,10 +158,14 @@ class TaskImageBuilder:
         """
         Build a Docker image for a task.
 
+        Priority:
+        1. If tasks/{instance_id}/Dockerfile exists → use it directly
+        2. Otherwise → generate from template
+
         Args:
             task: Task to build image for
             force_rebuild: Force rebuild even if image exists
-            dockerfile_template: Custom Dockerfile template
+            dockerfile_template: Custom Dockerfile template (fallback only)
 
         Returns:
             Image name that was built
@@ -143,34 +182,55 @@ class TaskImageBuilder:
 
         logger.info(f"Building image {image_name} for task {task.instance_id}")
 
-        # Use provided template or default
+        # Check for per-task Dockerfile first
+        task_dockerfile = self.get_task_dockerfile(task)
+        if task_dockerfile:
+            logger.info(f"Using per-task Dockerfile: {task_dockerfile}")
+            try:
+                image, build_logs = self.docker_client.images.build(
+                    path=str(task_dockerfile.parent),
+                    tag=image_name,
+                    rm=True,
+                    forcerm=True,
+                )
+                for log in build_logs:
+                    if "stream" in log:
+                        logger.debug(log["stream"].strip())
+                    elif "error" in log:
+                        logger.error(log["error"])
+                logger.info(f"Successfully built image {image_name}")
+                return image_name
+            except BuildError as e:
+                logger.error(f"Failed to build image for {task.instance_id}: {e}")
+                raise
+
+        # Fallback: generate Dockerfile from template
+        logger.info(f"No per-task Dockerfile, using template")
         template = dockerfile_template or DOCKERFILE_TEMPLATE
 
-        # Fill in the template
-        dockerfile_content = template.format(
-            node_version=task.node_version,
-            github_url=task.github_url,
-            base_commit=task.base_commit,
-            install_cmd=task.install_cmd,
-            serve_cmd=task.serve_cmd,
-            serve_port=task.serve_port,
-        )
-
-        # Create a temporary directory with the Dockerfile
         with tempfile.TemporaryDirectory() as tmpdir:
-            dockerfile_path = Path(tmpdir) / "Dockerfile"
+            tmpdir = Path(tmpdir)
+
+            dockerfile_content = template.format(
+                node_version=task.node_version,
+                github_url=task.github_url,
+                base_commit=task.base_commit,
+                install_cmd=task.install_cmd,
+                serve_cmd=task.serve_cmd,
+                serve_port=task.serve_port,
+            )
+
+            dockerfile_path = tmpdir / "Dockerfile"
             dockerfile_path.write_text(dockerfile_content)
 
             try:
-                # Build the image
                 image, build_logs = self.docker_client.images.build(
-                    path=tmpdir,
+                    path=str(tmpdir),
                     tag=image_name,
-                    rm=True,  # Remove intermediate containers
-                    forcerm=True,  # Force remove on failure
+                    rm=True,
+                    forcerm=True,
                 )
 
-                # Log build output
                 for log in build_logs:
                     if "stream" in log:
                         logger.debug(log["stream"].strip())
@@ -193,6 +253,7 @@ class TaskImageBuilder:
         Build a "gold" image with the fix applied.
 
         This is used to capture the gold screenshot.
+        For gold images, we always apply the fix patch on top of the base.
 
         Args:
             task: Task to build gold image for
@@ -215,8 +276,43 @@ class TaskImageBuilder:
 
         logger.info(f"Building gold image {image_name} for task {task.instance_id}")
 
-        # Gold Dockerfile: shallow clone, apply patch (optimized for speed)
-        gold_dockerfile = f'''
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpdir = Path(tmpdir)
+
+            # Check for per-task Dockerfile.gold or Dockerfile
+            task_dir = self.tasks_dir / task.instance_id
+            gold_dockerfile_path = task_dir / "Dockerfile.gold"
+            base_dockerfile_path = task_dir / "Dockerfile"
+
+            if gold_dockerfile_path.exists():
+                # Use per-task gold Dockerfile directly
+                logger.info(f"Using per-task Dockerfile.gold: {gold_dockerfile_path}")
+                import shutil
+                # Copy the entire task directory as build context
+                build_context = tmpdir / "context"
+                shutil.copytree(task_dir, build_context)
+                # Write the patch file
+                (build_context / "fix.patch").write_text(task.patch)
+
+                try:
+                    image, build_logs = self.docker_client.images.build(
+                        path=str(build_context),
+                        dockerfile="Dockerfile.gold",
+                        tag=image_name,
+                        rm=True,
+                        forcerm=True,
+                    )
+                    for log in build_logs:
+                        if "stream" in log:
+                            logger.debug(log["stream"].strip())
+                    logger.info(f"Successfully built gold image {image_name}")
+                    return image_name
+                except BuildError as e:
+                    logger.error(f"Failed to build gold image for {task.instance_id}: {e}")
+                    raise
+
+            # Fallback: generate gold Dockerfile from template
+            gold_dockerfile = f'''
 FROM node:{task.node_version}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \\
@@ -252,17 +348,16 @@ EXPOSE {task.serve_port}
 CMD ["/bin/sh", "-c", "{task.serve_cmd} || npm start -- --port {task.serve_port} 2>/dev/null || npm start 2>/dev/null || serve -l {task.serve_port} ."]
 '''
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            dockerfile_path = Path(tmpdir) / "Dockerfile"
+            dockerfile_path = tmpdir / "Dockerfile"
             dockerfile_path.write_text(gold_dockerfile)
 
             # Write the patch file
-            patch_path = Path(tmpdir) / "fix.patch"
+            patch_path = tmpdir / "fix.patch"
             patch_path.write_text(task.patch)
 
             try:
                 image, build_logs = self.docker_client.images.build(
-                    path=tmpdir,
+                    path=str(tmpdir),
                     tag=image_name,
                     rm=True,
                     forcerm=True,

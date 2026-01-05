@@ -1,0 +1,10 @@
+# Ignore node_modules that might be copied
+**/node_modules/
+
+# Ignore temporary files
+*.tmp
+*.log
+
+# Keep config.json and patch files
+!config.json
+!*.patch

@@ -344,9 +344,10 @@ class SWEBenchVisualEnv:
         if not path or content is None:
             raise ValueError("Edit action requires 'path' and 'content'")
 
-        # Escape content for shell
-        escaped = content.replace("\\", "\\\\").replace("'", "'\\''")
-        cmd = f"cat > {path} << 'EOFMARKER'\n{content}\nEOFMARKER"
+        # Use base64 encoding to safely transfer content without shell escaping issues
+        import base64
+        encoded = base64.b64encode(content.encode()).decode()
+        cmd = f"echo '{encoded}' | base64 -d > {path}"
 
         exit_code, output = self.task_container.exec_run(
             ["sh", "-c", cmd],
@@ -357,16 +358,26 @@ class SWEBenchVisualEnv:
             logger.warning(f"Edit failed (exit {exit_code}): {output}")
 
     async def _execute_command(self, action: Dict[str, Any]) -> str:
-        """Execute a shell command in the container."""
+        """Execute a shell command in the container with timeout."""
         command = action.get("command", "")
+        timeout_secs = self.config.environment.exec_timeout_seconds
+
+        # Wrap command with timeout to prevent hanging
+        timed_command = f"timeout {timeout_secs}s sh -c {repr(command)}"
 
         exit_code, output = self.task_container.exec_run(
-            ["sh", "-c", command],
+            ["sh", "-c", timed_command],
             workdir="/testbed",
         )
 
         output_str = output.decode("utf-8") if isinstance(output, bytes) else str(output)
-        logger.debug(f"Command '{command}' exited with {exit_code}")
+
+        # Exit code 124 means timeout was reached
+        if exit_code == 124:
+            logger.warning(f"Command timed out after {timeout_secs}s: {command[:100]}")
+            output_str = f"[TIMEOUT after {timeout_secs}s]\n{output_str}"
+        else:
+            logger.debug(f"Command '{command}' exited with {exit_code}")
 
         return output_str
 

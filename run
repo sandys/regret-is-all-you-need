@@ -486,7 +486,14 @@ case "${1:-}" in
         print_header "SWE-RL Full Pipeline"
         preflight_checks
         restart_stack  # Mandatory restart for clean browser state
-        run_tasks "${2:-10}"
+        run_tasks 10
+        ;;
+    [0-9]*)
+        # Numeric argument: ./run 50 means run 50 tasks
+        print_header "SWE-RL Full Pipeline"
+        preflight_checks
+        restart_stack  # Mandatory restart for clean browser state
+        run_tasks "$1"
         echo ""
         print_header "Done!"
         echo "Trajectories saved to: output/"
