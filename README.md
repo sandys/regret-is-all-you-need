@@ -36,6 +36,20 @@ That's it. The `./run` script handles:
 ./run logs       # View android logs
 ```
 
+## Running a Single Task
+
+To run the agent on a specific SWE-bench task for manual inspection:
+
+1. **Set Credentials:**
+   ```bash
+   export GOOGLE_APPLICATION_CREDENTIALS="$(pwd)/secrets/gcp-service-account.json"
+   ```
+
+2. **Run Task:**
+   ```bash
+   python3 -m swe_rl.cli run grommet__grommet-5243
+   ```
+
 See [Quickstart](#quickstart) for manual steps.
 
 ---
