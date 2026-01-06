@@ -389,6 +389,105 @@ error": "429 POST https://aiplatform.googleapis.com/.../generateContent: Resourc
 
 **No fix currently** - this is an agent training issue.
 
+### Infrastructure Issues (Fixed in January 2025)
+
+#### 1. WootzApp APK Installation Timing
+
+**Symptom:**
+```
+FATAL ERROR: WootzApp is NOT installed!
+BROWSER=wootzapp is configured but package 'com.wootzapp.web' was not found.
+```
+
+**Cause:** The WootzApp APK (214MB) takes ~60-90 seconds to install. The `cdp-bridge` service starts before installation completes.
+
+**Fix:** The `./run` script now waits for the container to be fully healthy (includes APK installation) before proceeding. If running manually, wait 2+ minutes after `docker compose up`.
+
+#### 2. WebSocket Message Size Limit (Accessibility Trees)
+
+**Symptom:**
+```
+aiohttp.http_exceptions.PayloadEncodingError: Message size 4543733 exceeds limit 4194304
+```
+
+**Cause:** Default aiohttp WebSocket limit is 4MB. Large pages (like Storybook) produce accessibility trees >4MB.
+
+**Fix:** Updated `cdp_client.py` to use `max_msg_size=50*1024*1024` (50MB):
+```python
+self.ws = await self.session.ws_connect(
+    ws_url,
+    max_msg_size=50 * 1024 * 1024,  # 50MB for large accessibility trees
+)
+```
+
+#### 3. Chrome Renderer Crashes (shm_size)
+
+**Symptom:**
+```
+[logcat] ActivityManager: Killing...sandboxed_process0...
+[logcat] Child process died (type=6)
+[logcat] lowmemorykiller: kill
+```
+
+CDP connection works initially but Chrome/WootzApp crashes during heavy pages.
+
+**Cause:** Docker's default `/dev/shm` size is 64MB. Chrome needs much more for renderer processes.
+
+**Fix:** Added `shm_size: 2gb` to `docker-compose.yml`:
+```yaml
+android:
+  # Critical for Chrome/Chromium stability - default 64MB causes renderer crashes
+  shm_size: 2gb
+```
+
+#### 4. Semantic Rewards Not Saved to Trajectory
+
+**Symptom:** Logs show semantic rewards computed but `trajectory.json` has all zeros for semantic fields.
+
+**Cause:**
+1. `TrajectoryStep` dataclass was missing semantic reward fields
+2. `cli.py` wasn't extracting semantic values from `info` dict
+3. `trajectory.add_reward()` wasn't accepting semantic parameters
+
+**Fix:** Three-part fix:
+1. Added fields to `TrajectoryStep`:
+```python
+semantic_role_distribution: float = 0.0
+semantic_text_content: float = 0.0
+semantic_interactive: float = 0.0
+semantic_landmarks: float = 0.0
+semantic_hierarchical: float = 0.0
+semantic_form_state: float = 0.0
+semantic_total: float = 0.0
+```
+
+2. Updated `cli.py` to extract and pass semantic values:
+```python
+sr = info.get("semantic_reward", {})
+trajectory.add_reward(
+    step_index=step,
+    semantic_role_distribution=sr.get("role_distribution", 0.0),
+    semantic_text_content=sr.get("text_content", 0.0),
+    # ... etc
+)
+```
+
+3. Updated `add_reward()` method signature to accept all semantic parameters.
+
+#### 5. Chrome vs WootzApp Command Line Flags
+
+**Symptom:** Chrome (standard Android Chrome) doesn't create DevTools socket even with correct command line file.
+
+**Cause:** Standard Chrome APK (version 124+) ignores command line flags. Only debug builds or WootzApp read `/data/local/tmp/chrome-command-line`.
+
+**Fix:** Use WootzApp as the default browser (already set in `docker-compose.yml`):
+```yaml
+environment:
+  - BROWSER=${BROWSER:-wootzapp}
+```
+
+Chrome will **not** work for ChromiumRL features. WootzApp is required.
+
 ### Debugging Commands
 
 ```bash
