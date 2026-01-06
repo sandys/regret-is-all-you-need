@@ -103,17 +103,36 @@ class CodeActAgent:
         )
         self.conversation_history: List[Content] = []
 
-    def reset(self, problem_statement: str):
+    def reset(self, problem_statement: str, golden_reasoning_trace: Optional[str] = None):
         """
         Reset the agent for a new task.
 
         Args:
             problem_statement: The bug report/problem to solve
+            golden_reasoning_trace: Optional human-curated reasoning (Chain of Thought)
         """
+        initial_message = f"Please fix the following issue:\n\n{problem_statement}"
+
+        # Inject golden reasoning if available (from Problem Design Engineer)
+        if golden_reasoning_trace:
+            initial_message += f"""
+
+## Expert Analysis (Reference)
+
+The following analysis is provided by a human expert. Use this reasoning
+as guidance for your approach:
+
+{golden_reasoning_trace}
+
+---
+
+Now analyze the codebase and implement the fix based on this guidance.
+"""
+
         self.conversation_history = [
             Content(
                 role="user",
-                parts=[Part.from_text(f"Please fix the following issue:\n\n{problem_statement}")],
+                parts=[Part.from_text(initial_message)],
             )
         ]
 

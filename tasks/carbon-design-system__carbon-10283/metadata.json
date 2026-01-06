@@ -11,5 +11,11 @@
   "build_cmd": "npm run build",
   "serve_cmd": "yarn storybook --port 3000 --ci",
   "serve_port": 3000,
-  "node_version": "18"
+  "node_version": "18",
+  "golden_reasoning_trace": "This is an accessibility (a11y) bug in Carbon's DatePicker component where keyboard navigation fails after opening the calendar by clicking the calendar icon.\n\n**Bug Analysis:**\n1. Opening calendar by clicking INPUT field -> keyboard navigation WORKS\n2. Opening calendar by clicking CALENDAR ICON -> keyboard navigation FAILS\n3. The difference is in how focus is managed after opening\n\n**Key Insight:**\nThe issue is focus management. When the calendar opens:\n- Clicking input: Focus stays on input, then transfers to calendar properly\n- Clicking icon: Focus goes to the icon button, but doesn't transfer to calendar\n\nThe calendar's keyboard navigation (arrow keys for date selection) requires the calendar element to have focus. When opened via icon click, focus isn't being moved to the calendar.\n\n**Fix Approach:**\n1. Find the DatePicker component (likely in packages/react/src/components/DatePicker/)\n2. Locate the icon click handler\n3. After opening the calendar, programmatically move focus to the calendar or first focusable date cell\n4. Use element.focus() or a ref to focus the appropriate element\n\n**Implementation hints:**\n- Look for onClick handler on calendar icon button\n- After calendar opens (setState or similar), call focus()\n- May need useEffect with dependency on 'open' state\n- Focus target could be: calendar container, today's date cell, or selected date cell\n\n**Verification:**\n1. Click calendar icon\n2. Press arrow keys\n3. Should be able to navigate between dates with keyboard\n4. Tab should move between month/year controls",
+  "bug_type": "accessibility",
+  "fix_complexity": "moderate",
+  "curated": true,
+  "curator": "claude@swe-rl.com",
+  "curated_at": "2026-01-06T07:49:39.707083"
 }

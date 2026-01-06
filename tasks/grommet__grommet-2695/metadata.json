@@ -11,5 +11,11 @@
   "build_cmd": "npm run build",
   "serve_cmd": "npm run storybook -- --port 3000 --ci",
   "serve_port": 3000,
-  "node_version": "18"
+  "node_version": "18",
+  "golden_reasoning_trace": "The bug occurs because the Circle Meter SVG path has 'transition: all 0.3s' applied. When the value prop changes:\n\n1. The stroke-dashoffset animates (desired behavior)\n2. The 'd' path attribute also tries to animate (undesired)\n3. This causes the weird/jittery animation in Chrome\n\nThe fix should target only the intended property (stroke-dashoffset) instead of using 'transition: all'. The key insight is that SVG path animations need explicit property targeting - using 'transition: all' captures unintended attributes like the path definition itself.\n\nThe solution is to change from:\n  transition: all 0.3s linear\nTo:\n  transition: stroke-dashoffset 0.3s ease-in-out\n\nThis targets only the intended property and also uses better easing (ease-in-out provides smoother acceleration/deceleration than linear).",
+  "bug_type": "visual",
+  "fix_complexity": "trivial",
+  "curated": true,
+  "curator": "demo@swe-rl.com",
+  "curated_at": "2026-01-06T07:35:40.294800"
 }

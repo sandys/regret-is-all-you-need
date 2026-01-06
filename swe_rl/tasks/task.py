@@ -50,6 +50,15 @@ class Task:
     difficulty: Optional[str] = None  # easy, medium, hard
     category: Optional[str] = None  # e.g., "chart", "form", "layout"
 
+    # Curation fields (for Problem Design Engineer workflow)
+    golden_reasoning_trace: Optional[str] = None  # Human-written Chain of Thought
+    curated: bool = False  # Whether task has been curated
+    curator: Optional[str] = None  # Who curated (email)
+    curated_at: Optional[str] = None  # When curated (ISO timestamp)
+    curator_notes: Optional[str] = None  # Notes from curator
+    bug_type: Optional[str] = None  # visual, logic, performance, etc.
+    fix_complexity: Optional[str] = None  # trivial, moderate, complex
+
     @property
     def short_id(self) -> str:
         """Get a shortened instance ID for display."""
@@ -86,6 +95,14 @@ class Task:
             "serve_cmd": self.serve_cmd,
             "serve_port": self.serve_port,
             "node_version": self.node_version,
+            # Curation fields
+            "golden_reasoning_trace": self.golden_reasoning_trace,
+            "curated": self.curated,
+            "curator": self.curator,
+            "curated_at": self.curated_at,
+            "curator_notes": self.curator_notes,
+            "bug_type": self.bug_type,
+            "fix_complexity": self.fix_complexity,
         }
 
     @classmethod
@@ -110,4 +127,12 @@ class Task:
             created_at=data.get("created_at"),
             difficulty=data.get("difficulty"),
             category=data.get("category"),
+            # Curation fields
+            golden_reasoning_trace=data.get("golden_reasoning_trace"),
+            curated=data.get("curated", False),
+            curator=data.get("curator"),
+            curated_at=data.get("curated_at"),
+            curator_notes=data.get("curator_notes"),
+            bug_type=data.get("bug_type"),
+            fix_complexity=data.get("fix_complexity"),
         )

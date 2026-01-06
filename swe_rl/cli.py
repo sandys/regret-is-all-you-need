@@ -91,7 +91,7 @@ async def run_single_task(
     try:
         # Reset environment (starts container, captures gold screenshot, enables ChromiumRL)
         observation = await env.reset(task)
-        agent.reset(task.problem_statement)
+        agent.reset(task.problem_statement, golden_reasoning_trace=task.golden_reasoning_trace)
 
         # If we got here, infrastructure is working
         stats["infrastructure_success"] = True
@@ -795,6 +795,21 @@ def main():
         "list-configs", help="List all tasks with custom Dockerfiles"
     )
 
+    # Curate task (Problem Design Engineer workflow)
+    curate_parser = subparsers.add_parser(
+        "curate", help="Curate a task for training (write Golden Reasoning Trace)"
+    )
+    curate_parser.add_argument("task_id", help="Task instance ID to curate")
+    curate_parser.add_argument("--view", "-v", action="store_true", help="View task details")
+    curate_parser.add_argument("--reasoning", "-r", help="Set golden reasoning trace")
+    curate_parser.add_argument("--edit", "-e", action="store_true", help="Edit reasoning in $EDITOR")
+    curate_parser.add_argument("--problem", help="Set refined problem statement")
+    curate_parser.add_argument("--bug-type", choices=["visual", "logic", "performance", "accessibility", "other"], help="Bug type classification")
+    curate_parser.add_argument("--complexity", choices=["trivial", "moderate", "complex"], help="Fix complexity")
+    curate_parser.add_argument("--approve", action="store_true", help="Approve task for training")
+    curate_parser.add_argument("--curator", help="Curator email/name")
+    curate_parser.add_argument("--notes", help="Curator notes")
+
     args = parser.parse_args()
 
     # Load config
@@ -1047,6 +1062,176 @@ CMD ["/bin/sh", "-c", "{task.serve_cmd} || npm start -- --port {task.serve_port}
                     # Check file size as indicator of customization
                     size = dockerfile_path.stat().st_size
                     print(f"  {task_id} ({size} bytes)")
+
+    elif args.command == "curate":
+        # Curate a task for training (Problem Design Engineer workflow)
+        tasks_dir = get_tasks_dir()
+        task_dir = tasks_dir / args.task_id
+
+        if not task_dir.exists():
+            print(f"Task directory not found: {task_dir}")
+            print("")
+            print("First create the task directory:")
+            print(f"  python -m swe_rl.cli init-task {args.task_id}")
+            sys.exit(1)
+
+        metadata_path = task_dir / "metadata.json"
+        reason_path = task_dir / "REASON.md"
+
+        # Load or create metadata
+        if metadata_path.exists():
+            with open(metadata_path) as f:
+                metadata = json.load(f)
+        else:
+            # Load from SWE-bench
+            loader = SWEBenchMultimodalLoader()
+            try:
+                task = loader.get_task(args.task_id)
+                metadata = task.to_dict()
+            except KeyError:
+                print(f"Task not found in SWE-bench: {args.task_id}")
+                sys.exit(1)
+
+        if args.view:
+            # View task details
+            print("=" * 70)
+            print(f"Task: {args.task_id}")
+            print(f"Repo: {metadata.get('repo', 'N/A')}")
+            print(f"Curated: {'Yes' if metadata.get('curated') else 'No'}")
+            if metadata.get('curator'):
+                print(f"Curator: {metadata.get('curator')}")
+            print("=" * 70)
+            print("")
+            print("PROBLEM STATEMENT:")
+            print("-" * 70)
+            print(metadata.get("problem_statement", "N/A")[:1500])
+            if len(metadata.get("problem_statement", "")) > 1500:
+                print("... [truncated]")
+            print("-" * 70)
+            print("")
+
+            # Show patch summary
+            patch = metadata.get("patch", "")
+            if patch:
+                print("GOLD PATCH (What Changed):")
+                print("-" * 70)
+                # Show first 50 lines of patch
+                patch_lines = patch.split("\n")[:50]
+                print("\n".join(patch_lines))
+                if len(patch.split("\n")) > 50:
+                    print("... [truncated]")
+                print("-" * 70)
+                print("")
+
+            # Show existing reasoning if any
+            if metadata.get("golden_reasoning_trace"):
+                print("GOLDEN REASONING TRACE:")
+                print("-" * 70)
+                print(metadata["golden_reasoning_trace"])
+                print("-" * 70)
+            else:
+                print("GOLDEN REASONING TRACE: Not set")
+                print("")
+                print("Write reasoning with:")
+                print(f'  python -m swe_rl.cli curate {args.task_id} --reasoning "..."')
+                print(f'  python -m swe_rl.cli curate {args.task_id} --edit')
+
+        else:
+            # Make modifications
+            modified = False
+
+            if args.reasoning:
+                metadata["golden_reasoning_trace"] = args.reasoning
+                # Also save to REASON.md
+                with open(reason_path, "w") as f:
+                    f.write(f"# Golden Reasoning Trace\n\n{args.reasoning}\n\n---\n")
+                    f.write(f"Curator: {args.curator or os.environ.get('USER', 'unknown')}\n")
+                    f.write(f"Date: {datetime.now().strftime('%Y-%m-%d')}\n")
+                print(f"Saved reasoning trace ({len(args.reasoning)} chars)")
+                modified = True
+
+            if args.edit:
+                import tempfile
+                import subprocess
+
+                editor = os.environ.get("EDITOR", "nano")
+                existing = metadata.get("golden_reasoning_trace", "")
+
+                # Create temp file with existing content
+                with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as f:
+                    f.write(existing if existing else "# Golden Reasoning Trace\n\n")
+                    f.write("\n\n# Instructions:\n")
+                    f.write("# Explain: What was the bug? What was the logic? Why does the fix work?\n")
+                    f.write("# Delete these instructions and write your reasoning above.\n")
+                    temp_path = f.name
+
+                # Open editor
+                subprocess.call([editor, temp_path])
+
+                # Read back
+                with open(temp_path) as f:
+                    edited = f.read()
+
+                # Clean up instructions
+                if "# Instructions:" in edited:
+                    edited = edited.split("# Instructions:")[0].strip()
+
+                if edited and edited != existing:
+                    metadata["golden_reasoning_trace"] = edited
+                    # Also save to REASON.md
+                    with open(reason_path, "w") as f:
+                        f.write(f"# Golden Reasoning Trace\n\n{edited}\n\n---\n")
+                        f.write(f"Curator: {args.curator or os.environ.get('USER', 'unknown')}\n")
+                        f.write(f"Date: {datetime.now().strftime('%Y-%m-%d')}\n")
+                    print(f"Saved reasoning trace ({len(edited)} chars)")
+                    modified = True
+                else:
+                    print("No changes made")
+
+                os.unlink(temp_path)
+
+            if args.problem:
+                # Save original if not already saved
+                if not metadata.get("original_problem_statement"):
+                    metadata["original_problem_statement"] = metadata.get("problem_statement")
+                metadata["problem_statement"] = args.problem
+                print("Updated problem statement")
+                modified = True
+
+            if args.bug_type:
+                metadata["bug_type"] = args.bug_type
+                print(f"Set bug type: {args.bug_type}")
+                modified = True
+
+            if args.complexity:
+                metadata["fix_complexity"] = args.complexity
+                print(f"Set complexity: {args.complexity}")
+                modified = True
+
+            if args.notes:
+                metadata["curator_notes"] = args.notes
+                print("Added curator notes")
+                modified = True
+
+            if args.approve:
+                metadata["curated"] = True
+                metadata["curator"] = args.curator or os.environ.get("USER", "unknown")
+                metadata["curated_at"] = datetime.now().isoformat()
+                print(f"Task approved by {metadata['curator']}")
+                modified = True
+
+            if modified:
+                # Save metadata
+                with open(metadata_path, "w") as f:
+                    json.dump(metadata, f, indent=2)
+                print(f"\nSaved: {metadata_path}")
+            else:
+                print("No changes specified. Use --view to see task details.")
+                print("")
+                print("Examples:")
+                print(f'  python -m swe_rl.cli curate {args.task_id} --view')
+                print(f'  python -m swe_rl.cli curate {args.task_id} --edit')
+                print(f'  python -m swe_rl.cli curate {args.task_id} --approve --curator "alice@co.com"')
 
     else:
         parser.print_help()

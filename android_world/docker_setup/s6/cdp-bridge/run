@@ -218,11 +218,33 @@ setup_cdp() {
     return 0
 }
 
+# --- Wait for APK installation to complete ---
+wait_for_apk_install() {
+    local marker="/tmp/install-apks-done"
+    local max_wait=300
+    local waited=0
+
+    log "Waiting for APK installation to complete..."
+    while [ ! -f "$marker" ] && [ $waited -lt $max_wait ]; do
+        sleep 2
+        waited=$((waited + 2))
+    done
+
+    if [ -f "$marker" ]; then
+        log "APK installation complete"
+        return 0
+    else
+        log "WARNING: APK installation did not complete within ${max_wait}s, continuing anyway..."
+        return 0
+    fi
+}
+
 # --- Main Execution ---
 log "CDP Bridge Service starting..."
 log "Browser selection: $BROWSER_NAME"
 
 wait_for_emulator || exit 1
+wait_for_apk_install
 verify_browser_installed || exit 1
 
 # Try to setup CDP with retries

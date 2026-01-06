@@ -11,5 +11,11 @@
   "build_cmd": "npm run build",
   "serve_cmd": "npm run serve-demo -- --port 3000",
   "serve_port": 3000,
-  "node_version": "18"
+  "node_version": "18",
+  "golden_reasoning_trace": "The bug is that highlight.js fails to highlight XML tags with single-letter namespace prefixes since version 10.4.0.\n\n**Bug Analysis:**\nWorking cases:\n- `<abc:tag>` - 3 letter prefix, highlighted correctly\n- `<ab:tag>` - 2 letter prefix, highlighted correctly\n- `<tag>` - no prefix, highlighted correctly\n\nFailing case:\n- `<a:tag>` - 1 letter prefix, NOT highlighted\n\n**Key Insight:**\nThis is a regex quantifier issue. The namespace prefix pattern likely uses `{2,}` or `+` after a character class in a way that requires at least 2 characters, or there's a lookbehind/lookahead that doesn't account for single characters.\n\nThe bug was introduced in version 10.4.0, so we need to find what changed in that version that affected XML namespace handling.\n\n**Fix Approach:**\n1. Find the XML language definition (src/languages/xml.js or similar)\n2. Look for the pattern matching namespace prefixes (something like `[a-zA-Z]+:`)\n3. The bug is likely in a regex that matches tag names with optional namespace prefix\n4. The fix should ensure single-character prefixes are matched\n\n**Likely regex issue:**\nBefore (buggy): /([a-zA-Z][a-zA-Z0-9]*):([a-zA-Z][a-zA-Z0-9]*)/ \nThis might be changed to something that accidentally requires 2+ chars for prefix\n\nFix pattern should allow: /([a-zA-Z][a-zA-Z0-9]*):/ or /[a-zA-Z]+:/\nMust match: 'a:', 'ab:', 'abc:' (all valid prefixes)\n\n**Verification:**\nTest with:\n`<a:tag xmlns:a=\"...\"/>` should highlight:\n- `<a:tag` as tag\n- `xmlns:a` as attribute name\n- `\"...\"` as attribute value",
+  "bug_type": "visual",
+  "fix_complexity": "trivial",
+  "curated": true,
+  "curator": "claude@swe-rl.com",
+  "curated_at": "2026-01-06T07:50:25.547395"
 }

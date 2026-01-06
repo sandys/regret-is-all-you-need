@@ -11,5 +11,11 @@
   "build_cmd": "npm run build",
   "serve_cmd": "npm run serve -- --port 3000",
   "serve_port": 3000,
-  "node_version": "18"
+  "node_version": "18",
+  "golden_reasoning_trace": "The bug is that PrismJS fails to highlight class names in two C++ contexts:\n1. After inheritance colon: `class MainWindow : public QMainWindow` - QMainWindow not highlighted\n2. After scope resolution: `void MainWindow::changeWindowTitle()` - MainWindow not highlighted\n\n**Bug Analysis:**\n1. Prism highlights the class name in `class MainWindow` correctly\n2. But it misses class names that appear after `: public` in inheritance\n3. It also misses class names before `::` in method definitions\n4. GitHub's highlighter handles both cases correctly\n\n**Key Insight:**\nThe C++ language definition needs additional patterns to recognize:\n- Class names following `: public`, `: private`, `: protected` (base class in inheritance)\n- Class names preceding `::` (scope resolution for method definitions)\n\n**Fix Approach:**\n1. Find the C++ language definition (components/prism-cpp.js or similar)\n2. Add a pattern for base class names: match identifiers following `: (public|private|protected)`\n3. Add a pattern for class scope: match identifiers followed by `::`\n4. Use appropriate token class like 'class-name' to maintain consistency\n\n**Regex patterns to add:**\n- Base class: /\\b(public|private|protected)\\s+(\\w+)/  - capture group 2 is class name\n- Scope resolution: /(\\w+)::/ - capture group 1 is class name\n\n**Verification:**\n`class MainWindow : public QMainWindow` should highlight both MainWindow and QMainWindow as class names\n`void MainWindow::changeWindowTitle()` should highlight MainWindow as class name",
+  "bug_type": "visual",
+  "fix_complexity": "moderate",
+  "curated": true,
+  "curator": "claude@swe-rl.com",
+  "curated_at": "2026-01-06T07:48:52.705175"
 }

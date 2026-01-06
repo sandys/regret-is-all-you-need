@@ -47,10 +47,11 @@ RUN set -eux; \
     PY311="$(uv python find 3.11)"; \
     uv venv -p "$PY311" --seed /opt/py311
 
-# Define emulator environment variables - Using Android 15 (API 35)
-ENV EMULATOR_NAME="Pixel_6_API_35"
+# Define emulator environment variables - Using Android 14 (API 34)
+# Note: Android 15 (API 35) has issues with Chrome command-line flags for remote debugging
+ENV EMULATOR_NAME="Pixel_6_API_34"
 ENV EMULATOR_DEVICE="pixel_6"
-ENV ANDROID_API_LEVEL=35
+ENV ANDROID_API_LEVEL=34
 # Ensure AVD is created in root's home and visible
 ENV HOME=/root
 ENV ANDROID_SDK_HOME=/root/.android
@@ -67,15 +68,15 @@ RUN mkdir -p /opt && \
         ln -s /opt/android-sdk /opt/android; \
     fi
 
-# Install Android 15 (API 35) system image and create AVD
+# Install Android 14 (API 34) system image and create AVD
 # This layer is cached - only rebuilds if base image or above layers change
 # Retry logic for flaky Google SDK servers
 RUN yes | sdkmanager --licenses && \
     for i in 1 2 3 4 5; do \
-        sdkmanager "system-images;android-35;google_apis;x86_64" && break || \
+        sdkmanager "system-images;android-34;google_apis;x86_64" && break || \
         echo "Retry $i/5 failed, waiting 10s..." && sleep 10; \
     done && \
-    echo "no" | avdmanager create avd --force --name "${EMULATOR_NAME}" --device "${EMULATOR_DEVICE}" --package "system-images;android-35;google_apis;x86_64"
+    echo "no" | avdmanager create avd --force --name "${EMULATOR_NAME}" --device "${EMULATOR_DEVICE}" --package "system-images;android-34;google_apis;x86_64"
 
 #=============================
 # 4. Python Dependencies (Cached)

@@ -2,14 +2,18 @@
 SWE-bench Multimodal dataset loader.
 
 Loads tasks from the HuggingFace datasets library.
+Supports local curation overrides from tasks/{instance_id}/metadata.json.
 """
 
+import json
 import logging
+from pathlib import Path
 from typing import Iterator, List, Optional
 
 from datasets import load_dataset
 
 from .task import Task
+from .docker_builder import get_tasks_dir
 
 logger = logging.getLogger(__name__)
 
@@ -97,11 +101,14 @@ class SWEBenchMultimodalLoader:
         """
         Get a task by instance ID.
 
+        Loads base task from SWE-bench and merges any local curation data
+        from tasks/{instance_id}/metadata.json.
+
         Args:
             instance_id: Task identifier (e.g., "chartjs__Chart.js-8650")
 
         Returns:
-            Task object with all task information
+            Task object with all task information (including curation if present)
 
         Raises:
             KeyError: If task not found
@@ -114,7 +121,55 @@ class SWEBenchMultimodalLoader:
         idx = self._task_index[instance_id]
         item = self._dataset[idx]
 
-        return self._item_to_task(item)
+        task = self._item_to_task(item)
+
+        # Check for local curation overrides
+        task = self._apply_local_curation(task)
+
+        return task
+
+    def _apply_local_curation(self, task: Task) -> Task:
+        """
+        Apply local curation data to a task if available.
+
+        Loads from tasks/{instance_id}/metadata.json and merges curation fields.
+        """
+        tasks_dir = get_tasks_dir()
+        metadata_path = tasks_dir / task.instance_id / "metadata.json"
+
+        if not metadata_path.exists():
+            return task
+
+        try:
+            with open(metadata_path) as f:
+                local_data = json.load(f)
+
+            # Apply curation fields if present
+            if local_data.get("golden_reasoning_trace"):
+                task.golden_reasoning_trace = local_data["golden_reasoning_trace"]
+            if local_data.get("curated"):
+                task.curated = local_data["curated"]
+            if local_data.get("curator"):
+                task.curator = local_data["curator"]
+            if local_data.get("curated_at"):
+                task.curated_at = local_data["curated_at"]
+            if local_data.get("curator_notes"):
+                task.curator_notes = local_data["curator_notes"]
+            if local_data.get("bug_type"):
+                task.bug_type = local_data["bug_type"]
+            if local_data.get("fix_complexity"):
+                task.fix_complexity = local_data["fix_complexity"]
+
+            # Also allow overriding problem_statement if curated
+            if local_data.get("curated") and local_data.get("problem_statement"):
+                task.problem_statement = local_data["problem_statement"]
+
+            logger.debug(f"Applied local curation for {task.instance_id}")
+
+        except (json.JSONDecodeError, IOError) as e:
+            logger.warning(f"Failed to load local curation for {task.instance_id}: {e}")
+
+        return task
 
     def _item_to_task(self, item: dict) -> Task:
         """Convert a dataset item to a Task object."""
@@ -204,16 +259,25 @@ class SWEBenchMultimodalLoader:
                 tasks.append(self._item_to_task(item))
         return tasks
 
-    def iter_tasks(self) -> Iterator[Task]:
+    def iter_tasks(self, curated_only: bool = False) -> Iterator[Task]:
         """
         Iterate over all tasks.
 
+        Args:
+            curated_only: If True, only yield tasks that have been curated
+
         Yields:
-            Task objects
+            Task objects (with local curation applied)
         """
         self._load_dataset()
         for item in self._dataset:
-            yield self._item_to_task(item)
+            task = self._item_to_task(item)
+            task = self._apply_local_curation(task)
+
+            if curated_only and not task.curated:
+                continue
+
+            yield task
 
     def __len__(self) -> int:
         """Get total number of tasks."""

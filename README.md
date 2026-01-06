@@ -44,6 +44,26 @@ See [Two-Phase Workflow](#two-phase-workflow-build-then-run) for the full task e
 
 ---
 
+## Latest Run Results (January 2026)
+
+Running the 5 curated SWE-bench Multimodal tasks with ChromiumRL rewards:
+
+| Task | Infra | Agent | Steps | Reward | ChromiumRL Signals |
+|------|-------|-------|-------|--------|-------------------|
+| `PrismJS__prism-1853` | ✓ | ✓ | 19 | 0.71 | GPU: 670 MB, Layers: 32, Elements: 8,378 |
+| `PrismJS__prism-2348` | ✓ | ✗ | 23 | 0.71 | GPU: 828 MB, Layers: 32, Elements: 9,499 |
+| `carbon-design-system__carbon-10283` | ✗ | - | - | - | (yarn install failed) |
+| `grommet__grommet-2695` | ✓ | ✓ | 7 | 0.70 | GPU: 10.8 MB, Layers: 6, Elements: 68 |
+| `highlightjs__highlight.js-2958` | ✓ | ✗ | 21 | 0.71 | GPU: 10.8 MB, Layers: 6, Elements: 104 |
+
+**Summary:**
+- **Infrastructure Success Rate:** 80% (4/5)
+- **Agent Success Rate:** 40% (2/5 of successful infrastructure)
+- **ChromiumRL:** Capturing real GPU compositor, layout timing, and element metrics
+- **Emulator:** Android 14 (API 34) with WootzApp browser
+
+---
+
 ## Two-Phase Workflow: Build Then Run
 
 > **IMPORTANT FOR AI TOOLS**: This section explains the task execution architecture. Read this to understand how tasks are structured and executed.
@@ -389,9 +409,41 @@ error": "429 POST https://aiplatform.googleapis.com/.../generateContent: Resourc
 
 **No fix currently** - this is an agent training issue.
 
-### Infrastructure Issues (Fixed in January 2025)
+### Infrastructure Issues (Fixed in January 2026)
 
-#### 1. WootzApp APK Installation Timing
+#### 1. Android 15 → Android 14 Migration (Chrome Remote Debugging)
+
+**Symptom:**
+```
+CDP setup failed after 5 attempts
+DevTools socket not found
+```
+
+**Cause:** Chrome/WootzApp on Android 15 (API 35) doesn't create the DevTools remote debugging socket, even with correct command-line flags. This is a known regression in Android 15.
+
+**Fix:** Downgraded to Android 14 (API 34) in the Dockerfile:
+```dockerfile
+# android_world/Dockerfile
+ENV EMULATOR_NAME="Pixel_6_API_34"
+ENV EMULATOR_DEVICE="pixel_6"
+ENV ANDROID_API_LEVEL=34
+
+# Install Android 14 system image
+RUN sdkmanager "system-images;android-34;google_apis;x86_64"
+```
+
+**Verification:**
+```bash
+# Check emulator is running API 34
+docker exec android-world adb shell getprop ro.build.version.sdk
+# Expected: 34
+
+# Verify Chrome creates DevTools socket
+docker exec android-world adb shell "cat /proc/net/unix | grep chrome_devtools"
+# Expected: @chrome_devtools_remote (or wootzapp_world_devtools for WootzApp)
+```
+
+#### 3. WootzApp APK Installation Timing
 
 **Symptom:**
 ```
@@ -401,9 +453,25 @@ BROWSER=wootzapp is configured but package 'com.wootzapp.web' was not found.
 
 **Cause:** The WootzApp APK (214MB) takes ~60-90 seconds to install. The `cdp-bridge` service starts before installation completes.
 
-**Fix:** The `./run` script now waits for the container to be fully healthy (includes APK installation) before proceeding. If running manually, wait 2+ minutes after `docker compose up`.
+**Fix:** Added marker file synchronization between `install-apks` and `cdp-bridge` services:
 
-#### 2. WebSocket Message Size Limit (Accessibility Trees)
+```bash
+# install-apks service creates marker when done:
+touch /tmp/install-apks-done
+
+# cdp-bridge waits for marker before verifying browser:
+wait_for_apk_install() {
+    local marker="/tmp/install-apks-done"
+    while [ ! -f "$marker" ] && [ $waited -lt 300 ]; do
+        sleep 2
+        waited=$((waited + 2))
+    done
+}
+```
+
+The `./run` script also waits for the container to be fully healthy before proceeding.
+
+#### 4. WebSocket Message Size Limit (Accessibility Trees)
 
 **Symptom:**
 ```
@@ -420,7 +488,7 @@ self.ws = await self.session.ws_connect(
 )
 ```
 
-#### 3. Chrome Renderer Crashes (shm_size)
+#### 5. Chrome Renderer Crashes (shm_size)
 
 **Symptom:**
 ```
@@ -440,7 +508,7 @@ android:
   shm_size: 2gb
 ```
 
-#### 4. Semantic Rewards Not Saved to Trajectory
+#### 6. Semantic Rewards Not Saved to Trajectory
 
 **Symptom:** Logs show semantic rewards computed but `trajectory.json` has all zeros for semantic fields.
 
@@ -474,7 +542,7 @@ trajectory.add_reward(
 
 3. Updated `add_reward()` method signature to accept all semantic parameters.
 
-#### 5. Chrome vs WootzApp Command Line Flags
+#### 7. Chrome vs WootzApp Command Line Flags
 
 **Symptom:** Chrome (standard Android Chrome) doesn't create DevTools socket even with correct command line file.
 
@@ -517,6 +585,7 @@ See [Quickstart](#quickstart) for manual steps.
 ## Table of Contents
 
 - [TL;DR - "Run SWE-RL"](#tldr---run-swe-rl)
+- [Latest Run Results](#latest-run-results-january-2026)
 - [Two-Phase Workflow: Build Then Run](#two-phase-workflow-build-then-run)
 - [Common Issues and Fixes](#common-issues-and-fixes)
 - [Vision](#vision)
