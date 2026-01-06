@@ -1,5 +1,9 @@
 """
-SWE-bench Multimodal dataset loader.
+SWE-bench dataset loaders.
+
+Supports both:
+- SWE-bench Multimodal (JavaScript frontend tasks)
+- SWE-bench Verified (Python tasks with UI potential)
 
 Loads tasks from the HuggingFace datasets library.
 Supports local curation overrides from tasks/{instance_id}/metadata.json.
@@ -17,10 +21,23 @@ from .docker_builder import get_tasks_dir
 
 logger = logging.getLogger(__name__)
 
-# HuggingFace dataset identifier (canonical source)
+# HuggingFace dataset identifiers
 SWEBENCH_MULTIMODAL_DATASET = "SWE-bench/SWE-bench_Multimodal"
+SWEBENCH_VERIFIED_DATASET = "princeton-nlp/SWE-bench_Verified"
 
-# Repository-specific dev server commands (from spec)
+# Repositories with UI/visual components (browser-testable)
+UI_CAPABLE_REPOS = {
+    # Web frameworks - render HTML, forms, admin UI
+    "django/django",
+    "pallets/flask",
+    # Visualization libraries - render charts, plots
+    "matplotlib/matplotlib",
+    "mwaskom/seaborn",
+    # Documentation generators - produce HTML output
+    "sphinx-doc/sphinx",
+}
+
+# Repository-specific dev server commands for JavaScript (Multimodal)
 DEV_SERVER_COMMANDS = {
     "carbon-design-system/carbon": "yarn storybook --port 3000 --ci",
     "openlayers/openlayers": "npm run serve-examples -- --port 3000",
@@ -41,13 +58,364 @@ DEV_SERVER_COMMANDS = {
     "eslint/eslint": "npm run serve -- --port 3000",
 }
 
-# Repository-specific install commands
+# Repository-specific install commands for JavaScript (Multimodal)
 INSTALL_COMMANDS = {
     "carbon-design-system/carbon": "yarn install --frozen-lockfile || yarn install",
     "grommet/grommet": "yarn install",
     "alibaba-fusion/next": "npm install --legacy-peer-deps",
     "scratchfoundation/scratch-gui": "npm install --legacy-peer-deps",
 }
+
+# Python repository configurations for Verified dataset
+PYTHON_REPO_CONFIGS = {
+    "django/django": {
+        "python_version": "3.11",
+        "install_cmd": "pip install -e '.[argon2]' && pip install tblib",
+        "test_cmd": "python -m pytest",
+        "serve_cmd": "python manage.py runserver 0.0.0.0:8000",
+        "serve_port": 8000,
+        "ui_type": "web_framework",
+        "setup_notes": "Requires creating a test Django project to serve",
+    },
+    "matplotlib/matplotlib": {
+        "python_version": "3.11",
+        "install_cmd": "pip install -e '.[dev]'",
+        "test_cmd": "python -m pytest",
+        "serve_cmd": "python -m http.server 8000 --directory /tmp/matplotlib_output",
+        "serve_port": 8000,
+        "ui_type": "visualization",
+        "setup_notes": "Renders plots to PNG/SVG, served via HTTP",
+    },
+    "sphinx-doc/sphinx": {
+        "python_version": "3.11",
+        "install_cmd": "pip install -e '.[test]'",
+        "test_cmd": "python -m pytest",
+        "serve_cmd": "python -m http.server 8000 --directory /tmp/sphinx_output",
+        "serve_port": 8000,
+        "ui_type": "documentation",
+        "setup_notes": "Builds HTML docs, served via HTTP",
+    },
+    "mwaskom/seaborn": {
+        "python_version": "3.11",
+        "install_cmd": "pip install -e '.[dev]'",
+        "test_cmd": "python -m pytest",
+        "serve_cmd": "python -m http.server 8000 --directory /tmp/seaborn_output",
+        "serve_port": 8000,
+        "ui_type": "visualization",
+        "setup_notes": "Renders plots to PNG/SVG, served via HTTP",
+    },
+    "pallets/flask": {
+        "python_version": "3.11",
+        "install_cmd": "pip install -e '.[dev]'",
+        "test_cmd": "python -m pytest",
+        "serve_cmd": "flask run --host=0.0.0.0 --port=8000",
+        "serve_port": 8000,
+        "ui_type": "web_framework",
+        "setup_notes": "Requires creating a test Flask app to serve",
+    },
+    # Non-UI repos (for completeness, but filtered out by default)
+    "sympy/sympy": {
+        "python_version": "3.11",
+        "install_cmd": "pip install -e .",
+        "test_cmd": "python -m pytest",
+        "serve_cmd": None,
+        "serve_port": None,
+        "ui_type": None,
+    },
+    "scikit-learn/scikit-learn": {
+        "python_version": "3.11",
+        "install_cmd": "pip install -e .",
+        "test_cmd": "python -m pytest",
+        "serve_cmd": None,
+        "serve_port": None,
+        "ui_type": None,
+    },
+    "pytest-dev/pytest": {
+        "python_version": "3.11",
+        "install_cmd": "pip install -e .",
+        "test_cmd": "python -m pytest",
+        "serve_cmd": None,
+        "serve_port": None,
+        "ui_type": None,
+    },
+    "astropy/astropy": {
+        "python_version": "3.11",
+        "install_cmd": "pip install -e '.[test]'",
+        "test_cmd": "python -m pytest",
+        "serve_cmd": None,
+        "serve_port": None,
+        "ui_type": None,
+    },
+    "pydata/xarray": {
+        "python_version": "3.11",
+        "install_cmd": "pip install -e '.[dev]'",
+        "test_cmd": "python -m pytest",
+        "serve_cmd": None,
+        "serve_port": None,
+        "ui_type": None,
+    },
+    "pylint-dev/pylint": {
+        "python_version": "3.11",
+        "install_cmd": "pip install -e '.[dev]'",
+        "test_cmd": "python -m pytest",
+        "serve_cmd": None,
+        "serve_port": None,
+        "ui_type": None,
+    },
+    "psf/requests": {
+        "python_version": "3.11",
+        "install_cmd": "pip install -e '.[dev]'",
+        "test_cmd": "python -m pytest",
+        "serve_cmd": None,
+        "serve_port": None,
+        "ui_type": None,
+    },
+}
+
+
+class SWEBenchVerifiedLoader:
+    """
+    Load tasks from SWE-bench Verified dataset.
+
+    The dataset contains Python bug-fixing tasks, filtered for UI-capable repos.
+    """
+
+    def __init__(
+        self,
+        dataset_name: str = SWEBENCH_VERIFIED_DATASET,
+        split: str = "test",
+        cache_dir: Optional[str] = None,
+        ui_only: bool = True,
+    ):
+        """
+        Initialize the loader.
+
+        Args:
+            dataset_name: HuggingFace dataset identifier
+            split: Dataset split to load ("test", "dev", etc.)
+            cache_dir: Optional cache directory for dataset
+            ui_only: If True, only load tasks from UI-capable repos
+        """
+        self.dataset_name = dataset_name
+        self.split = split
+        self.cache_dir = cache_dir
+        self.ui_only = ui_only
+        self._dataset = None
+        self._task_index = {}
+
+    def _load_dataset(self):
+        """Lazy load the dataset."""
+        if self._dataset is None:
+            logger.info(f"Loading dataset {self.dataset_name} ({self.split} split)")
+            self._dataset = load_dataset(
+                self.dataset_name,
+                split=self.split,
+                cache_dir=self.cache_dir,
+            )
+            # Build index for fast lookup, optionally filtering for UI repos
+            for i, item in enumerate(self._dataset):
+                if self.ui_only and item["repo"] not in UI_CAPABLE_REPOS:
+                    continue
+                self._task_index[item["instance_id"]] = i
+
+            if self.ui_only:
+                logger.info(
+                    f"Loaded {len(self._task_index)} UI-capable tasks "
+                    f"(filtered from {len(self._dataset)} total)"
+                )
+            else:
+                logger.info(f"Loaded {len(self._dataset)} tasks")
+
+    @property
+    def dataset(self):
+        """Get the loaded dataset."""
+        self._load_dataset()
+        return self._dataset
+
+    def get_task(self, instance_id: str) -> Task:
+        """
+        Get a task by instance ID.
+
+        Args:
+            instance_id: Task identifier (e.g., "django__django-12345")
+
+        Returns:
+            Task object with all task information
+
+        Raises:
+            KeyError: If task not found
+        """
+        self._load_dataset()
+
+        if instance_id not in self._task_index:
+            raise KeyError(f"Task not found: {instance_id}")
+
+        idx = self._task_index[instance_id]
+        item = self._dataset[idx]
+
+        task = self._item_to_task(item)
+
+        # Check for local curation overrides
+        task = self._apply_local_curation(task)
+
+        return task
+
+    def _apply_local_curation(self, task: Task) -> Task:
+        """
+        Apply local curation data to a task if available.
+
+        Loads from tasks/{instance_id}/metadata.json and merges curation fields.
+        """
+        tasks_dir = get_tasks_dir()
+        metadata_path = tasks_dir / task.instance_id / "metadata.json"
+
+        if not metadata_path.exists():
+            return task
+
+        try:
+            with open(metadata_path) as f:
+                local_data = json.load(f)
+
+            # Apply curation fields if present
+            if local_data.get("golden_reasoning_trace"):
+                task.golden_reasoning_trace = local_data["golden_reasoning_trace"]
+            if local_data.get("curated"):
+                task.curated = local_data["curated"]
+            if local_data.get("curator"):
+                task.curator = local_data["curator"]
+            if local_data.get("curated_at"):
+                task.curated_at = local_data["curated_at"]
+            if local_data.get("curator_notes"):
+                task.curator_notes = local_data["curator_notes"]
+            if local_data.get("bug_type"):
+                task.bug_type = local_data["bug_type"]
+            if local_data.get("fix_complexity"):
+                task.fix_complexity = local_data["fix_complexity"]
+
+            # Also allow overriding problem_statement if curated
+            if local_data.get("curated") and local_data.get("problem_statement"):
+                task.problem_statement = local_data["problem_statement"]
+
+            logger.debug(f"Applied local curation for {task.instance_id}")
+
+        except (json.JSONDecodeError, IOError) as e:
+            logger.warning(f"Failed to load local curation for {task.instance_id}: {e}")
+
+        return task
+
+    def _item_to_task(self, item: dict) -> Task:
+        """Convert a dataset item to a Task object."""
+        repo = item["repo"]
+        config = PYTHON_REPO_CONFIGS.get(repo, {})
+
+        return Task(
+            instance_id=item["instance_id"],
+            repo=repo,
+            base_commit=item["base_commit"],
+            patch=item["patch"],
+            problem_statement=item.get("problem_statement", ""),
+            test_patch=item.get("test_patch"),
+            test_cmd=config.get("test_cmd", "python -m pytest"),
+            install_cmd=config.get("install_cmd", "pip install -e ."),
+            build_cmd=None,  # Python doesn't need build
+            serve_cmd=config.get("serve_cmd"),
+            serve_port=config.get("serve_port"),
+            python_version=config.get("python_version", "3.11"),
+            # Verified-specific fields
+            difficulty=item.get("difficulty"),
+            environment_setup_commit=item.get("environment_setup_commit"),
+            fail_to_pass=item.get("FAIL_TO_PASS"),
+            pass_to_pass=item.get("PASS_TO_PASS"),
+            ui_type=config.get("ui_type"),
+        )
+
+    def list_tasks(self) -> List[str]:
+        """
+        List all available task instance IDs.
+
+        Returns:
+            List of instance IDs
+        """
+        self._load_dataset()
+        return list(self._task_index.keys())
+
+    def list_repos(self) -> List[str]:
+        """
+        List all unique repositories in the dataset.
+
+        Returns:
+            List of repository names
+        """
+        self._load_dataset()
+        repos = set()
+        for instance_id in self._task_index:
+            idx = self._task_index[instance_id]
+            repos.add(self._dataset[idx]["repo"])
+        return sorted(repos)
+
+    def get_tasks_by_repo(self, repo: str) -> List[Task]:
+        """
+        Get all tasks for a specific repository.
+
+        Args:
+            repo: Repository name (e.g., "django/django")
+
+        Returns:
+            List of Task objects
+        """
+        self._load_dataset()
+        tasks = []
+        for instance_id, idx in self._task_index.items():
+            item = self._dataset[idx]
+            if item["repo"] == repo:
+                tasks.append(self._item_to_task(item))
+        return tasks
+
+    def iter_tasks(self, curated_only: bool = False) -> Iterator[Task]:
+        """
+        Iterate over all tasks.
+
+        Args:
+            curated_only: If True, only yield tasks that have been curated
+
+        Yields:
+            Task objects (with local curation applied)
+        """
+        self._load_dataset()
+        for instance_id in self._task_index:
+            idx = self._task_index[instance_id]
+            item = self._dataset[idx]
+            task = self._item_to_task(item)
+            task = self._apply_local_curation(task)
+
+            if curated_only and not task.curated:
+                continue
+
+            yield task
+
+    def get_stats(self) -> dict:
+        """Get statistics about the loaded dataset."""
+        self._load_dataset()
+        repos = {}
+        for instance_id in self._task_index:
+            idx = self._task_index[instance_id]
+            repo = self._dataset[idx]["repo"]
+            repos[repo] = repos.get(repo, 0) + 1
+
+        return {
+            "total_tasks": len(self._task_index),
+            "repos": repos,
+            "ui_only": self.ui_only,
+        }
+
+    def __len__(self) -> int:
+        """Get total number of tasks."""
+        self._load_dataset()
+        return len(self._task_index)
+
+    def __getitem__(self, instance_id: str) -> Task:
+        """Get task by instance ID."""
+        return self.get_task(instance_id)
 
 
 class SWEBenchMultimodalLoader:
@@ -290,24 +658,55 @@ class SWEBenchMultimodalLoader:
 
 
 def main():
-    """CLI for exploring the dataset."""
+    """CLI for exploring the datasets."""
     import argparse
 
-    parser = argparse.ArgumentParser(description="Explore SWE-bench Multimodal dataset")
+    parser = argparse.ArgumentParser(description="Explore SWE-bench datasets")
+    parser.add_argument(
+        "--dataset",
+        type=str,
+        choices=["multimodal", "verified"],
+        default="verified",
+        help="Which dataset to use",
+    )
     parser.add_argument("--list-repos", action="store_true", help="List all repositories")
     parser.add_argument("--list-tasks", action="store_true", help="List all task IDs")
     parser.add_argument("--task", type=str, help="Show details for a specific task")
     parser.add_argument("--repo", type=str, help="List tasks for a specific repo")
+    parser.add_argument(
+        "--all-repos",
+        action="store_true",
+        help="Include non-UI repos (Verified only)",
+    )
+    parser.add_argument("--stats", action="store_true", help="Show dataset statistics")
 
     args = parser.parse_args()
 
-    loader = SWEBenchMultimodalLoader()
+    if args.dataset == "verified":
+        loader = SWEBenchVerifiedLoader(ui_only=not args.all_repos)
+    else:
+        loader = SWEBenchMultimodalLoader()
 
-    if args.list_repos:
-        print("Repositories in SWE-bench Multimodal:")
+    if args.stats:
+        if hasattr(loader, "get_stats"):
+            stats = loader.get_stats()
+            print(f"Dataset: {loader.dataset_name}")
+            print(f"Total tasks: {stats['total_tasks']}")
+            print(f"UI-only filter: {stats.get('ui_only', 'N/A')}")
+            print("\nTasks per repository:")
+            for repo, count in sorted(stats["repos"].items(), key=lambda x: -x[1]):
+                ui_marker = "✓" if repo in UI_CAPABLE_REPOS else " "
+                print(f"  [{ui_marker}] {repo}: {count}")
+        else:
+            print(f"Dataset: {loader.dataset_name}")
+            print(f"Total tasks: {len(loader)}")
+
+    elif args.list_repos:
+        print(f"Repositories in {loader.dataset_name}:")
         for repo in loader.list_repos():
             tasks = loader.get_tasks_by_repo(repo)
-            print(f"  {repo}: {len(tasks)} tasks")
+            ui_marker = "✓" if repo in UI_CAPABLE_REPOS else " "
+            print(f"  [{ui_marker}] {repo}: {len(tasks)} tasks")
 
     elif args.list_tasks:
         print("Task IDs:")
@@ -319,6 +718,10 @@ def main():
         print(f"Task: {task.instance_id}")
         print(f"  Repo: {task.repo}")
         print(f"  Base commit: {task.base_commit}")
+        if hasattr(task, "difficulty") and task.difficulty:
+            print(f"  Difficulty: {task.difficulty}")
+        if hasattr(task, "ui_type") and task.ui_type:
+            print(f"  UI Type: {task.ui_type}")
         print(f"  Problem: {task.problem_statement[:200]}...")
 
     elif args.repo:

@@ -1,23 +1,29 @@
 """
-Task dataclass for SWE-bench Multimodal tasks.
+Task dataclass for SWE-bench tasks.
+
+Supports both:
+- SWE-bench Multimodal (JavaScript frontend tasks)
+- SWE-bench Verified (Python tasks)
 """
 
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, Union
 
 
 @dataclass
 class Task:
     """
-    Represents a single SWE-bench Multimodal task.
+    Represents a single SWE-bench task.
 
     A task contains all information needed to set up and evaluate
     a code-fixing challenge with visual verification.
+
+    Supports both JavaScript (Multimodal) and Python (Verified) tasks.
     """
 
     # Core identifiers
-    instance_id: str  # e.g., "chartjs__Chart.js-8650"
-    repo: str  # e.g., "chartjs/Chart.js"
+    instance_id: str  # e.g., "chartjs__Chart.js-8650" or "django__django-12345"
+    repo: str  # e.g., "chartjs/Chart.js" or "django/django"
 
     # Git information
     base_commit: str  # Buggy commit (start state)
@@ -35,19 +41,28 @@ class Task:
     visual_test_url: Optional[str] = None  # URL to navigate for visual test
     gold_screenshot: Optional[str] = None  # Base64-encoded gold screenshot
 
-    # Build configuration
+    # Build configuration (JavaScript)
     install_cmd: str = "npm install"  # Install dependencies
-    build_cmd: str = "npm run build"  # Build command
-    serve_cmd: str = "npm run dev"  # Serve command for visual testing
-    serve_port: int = 3000  # Port the dev server runs on
+    build_cmd: Optional[str] = "npm run build"  # Build command
+    serve_cmd: Optional[str] = "npm run dev"  # Serve command for visual testing
+    serve_port: Optional[int] = 3000  # Port the dev server runs on
 
-    # Environment hints
+    # JavaScript-specific
     node_version: str = "18"  # Required Node.js version
+
+    # Python-specific (SWE-bench Verified)
+    python_version: Optional[str] = None  # e.g., "3.11"
+    environment_setup_commit: Optional[str] = None  # Commit for env setup
+    fail_to_pass: Optional[str] = None  # Tests that should pass after fix
+    pass_to_pass: Optional[str] = None  # Tests that should still pass
+    ui_type: Optional[str] = None  # "web_framework", "visualization", "documentation"
+
+    # Environment
     environment_vars: dict = field(default_factory=dict)
 
     # Metadata
     created_at: Optional[str] = None
-    difficulty: Optional[str] = None  # easy, medium, hard
+    difficulty: Optional[str] = None  # easy, medium, hard, or "15 min - 1 hour"
     category: Optional[str] = None  # e.g., "chart", "form", "layout"
 
     # Curation fields (for Problem Design Engineer workflow)
@@ -58,6 +73,16 @@ class Task:
     curator_notes: Optional[str] = None  # Notes from curator
     bug_type: Optional[str] = None  # visual, logic, performance, etc.
     fix_complexity: Optional[str] = None  # trivial, moderate, complex
+
+    @property
+    def is_python_task(self) -> bool:
+        """Check if this is a Python task (Verified) vs JavaScript (Multimodal)."""
+        return self.python_version is not None
+
+    @property
+    def language(self) -> str:
+        """Get the primary language for this task."""
+        return "python" if self.is_python_task else "javascript"
 
     @property
     def short_id(self) -> str:
@@ -79,6 +104,11 @@ class Task:
         """Get the GitHub URL for the repository."""
         return f"https://github.com/{self.repo}"
 
+    @property
+    def has_ui_component(self) -> bool:
+        """Check if task has a UI component for browser testing."""
+        return self.ui_type is not None or self.serve_cmd is not None
+
     def to_dict(self) -> dict:
         """Convert task to dictionary for serialization."""
         return {
@@ -94,7 +124,16 @@ class Task:
             "build_cmd": self.build_cmd,
             "serve_cmd": self.serve_cmd,
             "serve_port": self.serve_port,
+            # JavaScript
             "node_version": self.node_version,
+            # Python
+            "python_version": self.python_version,
+            "environment_setup_commit": self.environment_setup_commit,
+            "fail_to_pass": self.fail_to_pass,
+            "pass_to_pass": self.pass_to_pass,
+            "ui_type": self.ui_type,
+            # Metadata
+            "difficulty": self.difficulty,
             # Curation fields
             "golden_reasoning_trace": self.golden_reasoning_trace,
             "curated": self.curated,
@@ -122,7 +161,15 @@ class Task:
             build_cmd=data.get("build_cmd", "npm run build"),
             serve_cmd=data.get("serve_cmd", "npm run dev"),
             serve_port=data.get("serve_port", 3000),
+            # JavaScript
             node_version=data.get("node_version", "18"),
+            # Python
+            python_version=data.get("python_version"),
+            environment_setup_commit=data.get("environment_setup_commit"),
+            fail_to_pass=data.get("fail_to_pass"),
+            pass_to_pass=data.get("pass_to_pass"),
+            ui_type=data.get("ui_type"),
+            # Environment
             environment_vars=data.get("environment_vars", {}),
             created_at=data.get("created_at"),
             difficulty=data.get("difficulty"),

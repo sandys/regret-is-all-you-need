@@ -1,8 +1,12 @@
 """
-Docker image builder for SWE-bench Multimodal tasks.
+Docker image builder for SWE-bench tasks.
 
 Builds custom Docker images for each task with the necessary
 dependencies and visual testing harness.
+
+Supports:
+- SWE-bench Multimodal (JavaScript frontend tasks)
+- SWE-bench Verified (Python tasks with UI components)
 
 Architecture:
 - Build phase: `build_task_directory()` creates tasks/{instance_id}/ with Dockerfile + metadata
@@ -36,9 +40,7 @@ def get_tasks_dir() -> Path:
     return Path(__file__).parent.parent.parent / "tasks"
 
 # Default Dockerfile template for Node.js frontend tasks
-# Uses shallow clone with specific commit fetch for speed
-# This is used as fallback when no per-task Dockerfile exists
-DOCKERFILE_TEMPLATE = """
+DOCKERFILE_TEMPLATE_JS = """
 FROM node:{node_version}
 
 # Install git, patch, and enable yarn via corepack
@@ -72,19 +74,207 @@ EXPOSE {serve_port}
 CMD ["/bin/sh", "-c", "{serve_cmd} || npm start -- --port {serve_port} 2>/dev/null || npm start 2>/dev/null || serve -l {serve_port} ."]
 """
 
+# Dockerfile template for Python tasks (Django, matplotlib, sphinx)
+DOCKERFILE_TEMPLATE_PYTHON = """
+FROM python:{python_version}-slim
+
+# Install git, patch, and system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+    git \\
+    curl \\
+    ca-certificates \\
+    patch \\
+    build-essential \\
+    libpq-dev \\
+    libffi-dev \\
+    libssl-dev \\
+    pkg-config \\
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /testbed
+
+# Try shallow clone first, fall back to full clone if commit is orphaned
+RUN git init && \\
+    git remote add origin {github_url} && \\
+    (git fetch --depth 1 origin {base_commit} && git checkout FETCH_HEAD) || \\
+    (echo "Shallow clone failed, doing full clone..." && \\
+     git fetch origin && git checkout {base_commit})
+
+# Upgrade pip
+RUN pip install --upgrade pip setuptools wheel
+
+# Install dependencies
+RUN {install_cmd}
+
+# Expose the server port
+EXPOSE {serve_port}
+
+# Default command
+CMD ["/bin/sh", "-c", "{serve_cmd}"]
+"""
+
+# Django-specific Dockerfile template (with admin setup)
+DOCKERFILE_TEMPLATE_DJANGO = """
+FROM python:{python_version}-slim
+
+# Install git, patch, and system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+    git \\
+    curl \\
+    ca-certificates \\
+    patch \\
+    build-essential \\
+    libpq-dev \\
+    libffi-dev \\
+    libssl-dev \\
+    pkg-config \\
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /testbed
+
+# Try shallow clone first, fall back to full clone if commit is orphaned
+RUN git init && \\
+    git remote add origin {github_url} && \\
+    (git fetch --depth 1 origin {base_commit} && git checkout FETCH_HEAD) || \\
+    (echo "Shallow clone failed, doing full clone..." && \\
+     git fetch origin && git checkout {base_commit})
+
+# Upgrade pip
+RUN pip install --upgrade pip setuptools wheel
+
+# Install Django and dependencies
+RUN {install_cmd}
+
+# Create a minimal test project for visual testing
+RUN mkdir -p /testproject
+WORKDIR /testproject
+
+# Create Django test project
+RUN django-admin startproject testsite . || true
+
+# Configure Django settings for testing
+RUN echo "ALLOWED_HOSTS = ['*']" >> testsite/settings.py || true
+RUN echo "DEBUG = True" >> testsite/settings.py || true
+
+# Create initial database
+RUN python manage.py migrate --run-syncdb 2>/dev/null || true
+
+# Create superuser for admin access
+RUN echo "from django.contrib.auth import get_user_model; User = get_user_model(); User.objects.create_superuser('admin', 'admin@test.com', 'admin')" | python manage.py shell 2>/dev/null || true
+
+# Expose the server port
+EXPOSE {serve_port}
+
+# Run Django development server
+CMD ["python", "manage.py", "runserver", "0.0.0.0:{serve_port}"]
+"""
+
+# Matplotlib-specific Dockerfile template (with plot server)
+DOCKERFILE_TEMPLATE_MATPLOTLIB = """
+FROM python:{python_version}-slim
+
+# Install git, patch, and system dependencies for matplotlib
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+    git \\
+    curl \\
+    ca-certificates \\
+    patch \\
+    build-essential \\
+    libfreetype6-dev \\
+    libpng-dev \\
+    pkg-config \\
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /testbed
+
+# Try shallow clone first, fall back to full clone if commit is orphaned
+RUN git init && \\
+    git remote add origin {github_url} && \\
+    (git fetch --depth 1 origin {base_commit} && git checkout FETCH_HEAD) || \\
+    (echo "Shallow clone failed, doing full clone..." && \\
+     git fetch origin && git checkout {base_commit})
+
+# Upgrade pip
+RUN pip install --upgrade pip setuptools wheel numpy
+
+# Install matplotlib and dependencies
+RUN {install_cmd}
+
+# Create output directory for plots
+RUN mkdir -p /tmp/matplotlib_output
+
+# Create a simple plot server script
+RUN echo 'import matplotlib\\nmatplotlib.use("Agg")\\nimport matplotlib.pyplot as plt\\nimport numpy as np\\n\\n# Generate test plot\\nfig, ax = plt.subplots()\\nax.plot([1,2,3,4], [1,4,2,3])\\nax.set_title("Test Plot")\\nfig.savefig("/tmp/matplotlib_output/test.png")\\nprint("Plot saved to /tmp/matplotlib_output/test.png")' > /tmp/generate_plot.py
+
+# Generate initial plot
+RUN python /tmp/generate_plot.py || true
+
+# Expose the server port
+EXPOSE {serve_port}
+
+# Serve the output directory
+CMD ["python", "-m", "http.server", "{serve_port}", "--directory", "/tmp/matplotlib_output"]
+"""
+
+# Sphinx-specific Dockerfile template (with docs server)
+DOCKERFILE_TEMPLATE_SPHINX = """
+FROM python:{python_version}-slim
+
+# Install git, patch, and system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+    git \\
+    curl \\
+    ca-certificates \\
+    patch \\
+    build-essential \\
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /testbed
+
+# Try shallow clone first, fall back to full clone if commit is orphaned
+RUN git init && \\
+    git remote add origin {github_url} && \\
+    (git fetch --depth 1 origin {base_commit} && git checkout FETCH_HEAD) || \\
+    (echo "Shallow clone failed, doing full clone..." && \\
+     git fetch origin && git checkout {base_commit})
+
+# Upgrade pip
+RUN pip install --upgrade pip setuptools wheel
+
+# Install sphinx and dependencies
+RUN {install_cmd}
+
+# Create output directory for docs
+RUN mkdir -p /tmp/sphinx_output
+
+# Build sample docs (if doc/ exists)
+RUN cd doc && make html BUILDDIR=/tmp/sphinx_output 2>/dev/null || \\
+    cd docs && make html BUILDDIR=/tmp/sphinx_output 2>/dev/null || \\
+    sphinx-build -b html . /tmp/sphinx_output 2>/dev/null || \\
+    echo "No docs to build"
+
+# Expose the server port
+EXPOSE {serve_port}
+
+# Serve the docs
+CMD ["python", "-m", "http.server", "{serve_port}", "--directory", "/tmp/sphinx_output/html"]
+"""
+
 
 class TaskImageBuilder:
     """
-    Build Docker images for SWE-bench Multimodal tasks.
+    Build Docker images for SWE-bench tasks.
 
     Creates isolated containers with:
     - The repository at the buggy commit
     - All dependencies installed
     - A dev server ready to serve for visual testing
 
+    Supports both JavaScript (Multimodal) and Python (Verified) tasks.
+
     Priority:
     1. If tasks/{instance_id}/Dockerfile exists → use it directly
-    2. Otherwise → generate from template
+    2. Otherwise → generate from template based on task type
     """
 
     def __init__(
@@ -182,6 +372,31 @@ class TaskImageBuilder:
                 available.append(task_dir.name)
         return sorted(available)
 
+    def _get_dockerfile_template(self, task: Task) -> str:
+        """
+        Get the appropriate Dockerfile template for a task.
+
+        Args:
+            task: Task to get template for
+
+        Returns:
+            Dockerfile template string
+        """
+        if task.is_python_task:
+            # Python task - choose template based on UI type
+            ui_type = getattr(task, 'ui_type', None)
+            if ui_type == "web_framework" and "django" in task.repo.lower():
+                return DOCKERFILE_TEMPLATE_DJANGO
+            elif ui_type == "visualization":
+                return DOCKERFILE_TEMPLATE_MATPLOTLIB
+            elif ui_type == "documentation":
+                return DOCKERFILE_TEMPLATE_SPHINX
+            else:
+                return DOCKERFILE_TEMPLATE_PYTHON
+        else:
+            # JavaScript task
+            return DOCKERFILE_TEMPLATE_JS
+
     def build_task_directory(
         self,
         task: Task,
@@ -215,15 +430,28 @@ class TaskImageBuilder:
         # Create directory
         task_dir.mkdir(parents=True, exist_ok=True)
 
-        # Generate Dockerfile content
-        dockerfile_content = DOCKERFILE_TEMPLATE.format(
-            node_version=task.node_version,
-            github_url=task.github_url,
-            base_commit=task.base_commit,
-            install_cmd=task.install_cmd,
-            serve_cmd=task.serve_cmd,
-            serve_port=task.serve_port,
-        )
+        # Get appropriate template
+        template = self._get_dockerfile_template(task)
+
+        # Generate Dockerfile content based on task type
+        if task.is_python_task:
+            dockerfile_content = template.format(
+                python_version=task.python_version or "3.11",
+                github_url=task.github_url,
+                base_commit=task.base_commit,
+                install_cmd=task.install_cmd,
+                serve_port=task.serve_port or 8000,
+                serve_cmd=task.serve_cmd or f"python -m http.server {task.serve_port or 8000}",
+            )
+        else:
+            dockerfile_content = template.format(
+                node_version=task.node_version,
+                github_url=task.github_url,
+                base_commit=task.base_commit,
+                install_cmd=task.install_cmd,
+                serve_cmd=task.serve_cmd,
+                serve_port=task.serve_port,
+            )
 
         # Write Dockerfile
         dockerfile_path.write_text(dockerfile_content)
@@ -403,8 +631,42 @@ class TaskImageBuilder:
                     logger.error(f"Failed to build gold image for {task.instance_id}: {e}")
                     raise
 
-            # Generate gold Dockerfile from template (uses patches/fix.patch)
-            gold_dockerfile = f'''
+            # Generate gold Dockerfile from template
+            if task.is_python_task:
+                gold_dockerfile = f'''
+FROM python:{task.python_version or "3.11"}-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+    git \\
+    curl \\
+    ca-certificates \\
+    patch \\
+    build-essential \\
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /testbed
+
+# Try shallow clone first, fall back to full clone if commit is orphaned
+RUN git init && \\
+    git remote add origin {task.github_url} && \\
+    (git fetch --depth 1 origin {task.base_commit} && git checkout FETCH_HEAD) || \\
+    (echo "Shallow clone failed, doing full clone..." && \\
+     git fetch origin && git checkout {task.base_commit})
+
+# Apply the fix patch
+COPY patches/fix.patch /tmp/fix.patch
+RUN git apply /tmp/fix.patch || patch -p1 < /tmp/fix.patch
+
+# Upgrade pip and install dependencies
+RUN pip install --upgrade pip setuptools wheel
+RUN {task.install_cmd}
+
+EXPOSE {task.serve_port or 8000}
+
+CMD ["/bin/sh", "-c", "{task.serve_cmd or 'python -m http.server 8000'}"]
+'''
+            else:
+                gold_dockerfile = f'''
 FROM node:{task.node_version}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \\
@@ -516,36 +778,49 @@ def main():
     """CLI for building task images."""
     import argparse
 
-    from .swebench_loader import SWEBenchMultimodalLoader
+    from .swebench_loader import SWEBenchMultimodalLoader, SWEBenchVerifiedLoader
 
     parser = argparse.ArgumentParser(description="Build Docker images for SWE-bench tasks")
+    parser.add_argument(
+        "--dataset",
+        type=str,
+        choices=["multimodal", "verified"],
+        default="verified",
+        help="Which dataset to use",
+    )
     parser.add_argument("--task", type=str, help="Build image for specific task")
     parser.add_argument("--repo", type=str, help="Build images for all tasks in a repo")
     parser.add_argument("--all", action="store_true", help="Build images for all tasks")
     parser.add_argument("--force", action="store_true", help="Force rebuild")
     parser.add_argument("--gold", action="store_true", help="Also build gold images")
+    parser.add_argument("--limit", type=int, default=10, help="Limit number of tasks")
 
     args = parser.parse_args()
 
-    loader = SWEBenchMultimodalLoader()
+    if args.dataset == "verified":
+        loader = SWEBenchVerifiedLoader()
+    else:
+        loader = SWEBenchMultimodalLoader()
+
     builder = TaskImageBuilder()
 
     tasks = []
     if args.task:
         tasks = [loader.get_task(args.task)]
     elif args.repo:
-        tasks = loader.get_tasks_by_repo(args.repo)
+        tasks = loader.get_tasks_by_repo(args.repo)[:args.limit]
     elif args.all:
-        tasks = list(loader.iter_tasks())
+        tasks = list(loader.iter_tasks())[:args.limit]
     else:
         parser.print_help()
         return
 
     for task in tasks:
-        print(f"Building image for {task.instance_id}...")
+        print(f"Building directory for {task.instance_id} ({task.language})...")
         try:
-            builder.build_image(task, force_rebuild=args.force)
+            builder.build_task_directory(task, force=args.force)
             if args.gold:
+                print(f"  Building gold image...")
                 builder.build_gold_image(task, force_rebuild=args.force)
         except Exception as e:
             print(f"  Failed: {e}")
