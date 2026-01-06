@@ -3,11 +3,18 @@ Composite reward computation combining multiple signal types.
 
 Integrates visual, structural, accessibility, performance, and
 error signals into a unified reward for RL training.
+
+Signal Categories:
+1. Visual - Screenshot SSIM similarity
+2. Structural - DOM tree and accessibility tree similarity
+3. Semantic - Enhanced multi-dimensional accessibility analysis
+4. Performance - Core Web Vitals (CLS, LCP, INP)
+5. ChromiumRL - Custom WootzApp instrumentation signals
 """
 
 import logging
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -18,13 +25,28 @@ class MultiSignalReward:
     Multi-signal reward combining all available signals.
 
     All scores are normalized to 0.0-1.0 range where 1.0 is best.
+
+    Signal groups:
+    - Visual: Screenshot-based similarity
+    - Structural: DOM/accessibility tree basic comparison
+    - Semantic: Enhanced multi-dimensional accessibility analysis
+    - Performance: Core Web Vitals and load metrics
+    - ChromiumRL: Custom WootzApp instrumentation signals
     """
     # Visual signals
     visual: float = 0.0             # SSIM screenshot similarity
 
-    # Structural signals
+    # Structural signals (basic)
     dom_structure: float = 0.0      # DOM tree Jaccard similarity
-    accessibility: float = 0.0     # A11y tree similarity
+    accessibility: float = 0.0     # A11y tree basic similarity
+
+    # Enhanced Semantic signals (from semantic_reward.py)
+    semantic_role_distribution: float = 0.0   # Role type similarity
+    semantic_text_content: float = 0.0        # Text content similarity
+    semantic_interactive: float = 0.0         # Interactive element matching
+    semantic_landmarks: float = 0.0           # Landmark coverage
+    semantic_hierarchical: float = 0.0        # Hierarchical structure
+    semantic_form_state: float = 0.0          # Form element states
 
     # Error signals
     console_errors: float = 1.0     # 1.0 = no errors, 0.0 = many errors
@@ -50,20 +72,34 @@ class MultiSignalReward:
     issues: List[str] = field(default_factory=list)
 
     # Weights (can be customized)
+    # Total: 1.0, with semantic signals replacing basic accessibility (0.08)
     _weights: dict = field(default_factory=lambda: {
-        "visual": 0.25,
-        "dom_structure": 0.12,
-        "accessibility": 0.08,
+        # Visual - primary signal
+        "visual": 0.20,
+        # Basic structural (kept for backward compatibility, low weight)
+        "dom_structure": 0.05,
+        "accessibility": 0.0,  # Replaced by semantic signals
+        # Enhanced semantic signals (total: 0.20)
+        "semantic_role_distribution": 0.04,
+        "semantic_text_content": 0.04,
+        "semantic_interactive": 0.05,  # Most important semantic signal
+        "semantic_landmarks": 0.02,
+        "semantic_hierarchical": 0.03,
+        "semantic_form_state": 0.02,
+        # Error detection
         "console_errors": 0.05,
+        # Web Vitals
         "cls": 0.08,
         "lcp": 0.08,
         "inp": 0.04,
+        # Layout
         "layout_similarity": 0.08,
+        # Performance
         "performance": 0.04,
-        # ChromiumRL signals (compositor disabled - getCompositorLayers times out)
+        # ChromiumRL signals
         "chromiumrl_layout": 0.06,
         "chromiumrl_cls": 0.06,
-        "chromiumrl_compositor": 0.0,  # Disabled
+        "chromiumrl_compositor": 0.0,  # Disabled - times out
         "chromiumrl_touch": 0.02,
     })
 
@@ -71,14 +107,27 @@ class MultiSignalReward:
     def total(self) -> float:
         """Compute weighted total reward."""
         return (
+            # Visual
             self._weights["visual"] * self.visual +
+            # Basic structural
             self._weights["dom_structure"] * self.dom_structure +
             self._weights["accessibility"] * self.accessibility +
+            # Enhanced semantic signals
+            self._weights["semantic_role_distribution"] * self.semantic_role_distribution +
+            self._weights["semantic_text_content"] * self.semantic_text_content +
+            self._weights["semantic_interactive"] * self.semantic_interactive +
+            self._weights["semantic_landmarks"] * self.semantic_landmarks +
+            self._weights["semantic_hierarchical"] * self.semantic_hierarchical +
+            self._weights["semantic_form_state"] * self.semantic_form_state +
+            # Error detection
             self._weights["console_errors"] * self.console_errors +
+            # Web Vitals
             self._weights["cls"] * self.cls +
             self._weights["lcp"] * self.lcp +
             self._weights["inp"] * self.inp +
+            # Layout
             self._weights["layout_similarity"] * self.layout_similarity +
+            # Performance
             self._weights["performance"] * self.performance +
             # ChromiumRL signals
             self._weights["chromiumrl_layout"] * self.chromiumrl_layout +
@@ -87,23 +136,50 @@ class MultiSignalReward:
             self._weights["chromiumrl_touch"] * self.chromiumrl_touch
         )
 
-    def to_dict(self) -> dict:
+    @property
+    def semantic_total(self) -> float:
+        """Compute total from semantic signals only (for debugging)."""
+        return (
+            self.semantic_role_distribution +
+            self.semantic_text_content +
+            self.semantic_interactive +
+            self.semantic_landmarks +
+            self.semantic_hierarchical +
+            self.semantic_form_state
+        ) / 6.0  # Average of 6 semantic signals
+
+    def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for logging/serialization."""
         return {
+            # Visual
             "visual": self.visual,
+            # Basic structural
             "dom_structure": self.dom_structure,
             "accessibility": self.accessibility,
+            # Enhanced semantic signals
+            "semantic_role_distribution": self.semantic_role_distribution,
+            "semantic_text_content": self.semantic_text_content,
+            "semantic_interactive": self.semantic_interactive,
+            "semantic_landmarks": self.semantic_landmarks,
+            "semantic_hierarchical": self.semantic_hierarchical,
+            "semantic_form_state": self.semantic_form_state,
+            "semantic_total": self.semantic_total,
+            # Error detection
             "console_errors": self.console_errors,
+            # Web Vitals
             "cls": self.cls,
             "lcp": self.lcp,
             "inp": self.inp,
+            # Layout
             "layout_similarity": self.layout_similarity,
+            # Performance
             "performance": self.performance,
             # ChromiumRL signals
             "chromiumrl_layout": self.chromiumrl_layout,
             "chromiumrl_cls": self.chromiumrl_cls,
             "chromiumrl_compositor": self.chromiumrl_compositor,
             "chromiumrl_touch": self.chromiumrl_touch,
+            # Totals
             "total": self.total,
             "issues": self.issues,
         }
@@ -154,19 +230,31 @@ def compute_multi_signal_reward(
     visual: float = 0.0,
     dom_structure: float = 0.0,
     accessibility: float = 0.0,
+    # Enhanced semantic signals
+    semantic_role_distribution: float = 0.0,
+    semantic_text_content: float = 0.0,
+    semantic_interactive: float = 0.0,
+    semantic_landmarks: float = 0.0,
+    semantic_hierarchical: float = 0.0,
+    semantic_form_state: float = 0.0,
+    # Error signals
     console_errors: float = 1.0,
+    # Web Vitals
     cls: float = 1.0,
     lcp: float = 1.0,
     inp: float = 1.0,
+    # Layout
     layout_similarity: float = 0.0,
+    # Performance
     performance: float = 1.0,
     # ChromiumRL signals
     chromiumrl_layout: float = 0.0,
     chromiumrl_cls: float = 1.0,
     chromiumrl_compositor: float = 1.0,
     chromiumrl_touch: float = 1.0,
+    # Metadata
     issues: List[str] = None,
-    weights: dict = None,
+    weights: Dict[str, float] = None,
 ) -> MultiSignalReward:
     """
     Compute multi-signal reward with custom weights.
@@ -174,7 +262,13 @@ def compute_multi_signal_reward(
     Args:
         visual: SSIM visual similarity (0.0-1.0)
         dom_structure: DOM tree similarity (0.0-1.0)
-        accessibility: Accessibility tree similarity (0.0-1.0)
+        accessibility: Accessibility tree basic similarity (0.0-1.0)
+        semantic_role_distribution: Role type distribution similarity (0.0-1.0)
+        semantic_text_content: Text content similarity (0.0-1.0)
+        semantic_interactive: Interactive element matching (0.0-1.0)
+        semantic_landmarks: Landmark coverage (0.0-1.0)
+        semantic_hierarchical: Hierarchical structure similarity (0.0-1.0)
+        semantic_form_state: Form element state similarity (0.0-1.0)
         console_errors: Console error score (1.0 = no errors)
         cls: CLS reward (1.0 = no layout shift)
         lcp: LCP reward (1.0 = fast load)
@@ -192,19 +286,34 @@ def compute_multi_signal_reward(
         MultiSignalReward with all scores and total
     """
     reward = MultiSignalReward(
+        # Visual
         visual=visual,
+        # Basic structural
         dom_structure=dom_structure,
         accessibility=accessibility,
+        # Enhanced semantic
+        semantic_role_distribution=semantic_role_distribution,
+        semantic_text_content=semantic_text_content,
+        semantic_interactive=semantic_interactive,
+        semantic_landmarks=semantic_landmarks,
+        semantic_hierarchical=semantic_hierarchical,
+        semantic_form_state=semantic_form_state,
+        # Error detection
         console_errors=console_errors,
+        # Web Vitals
         cls=cls,
         lcp=lcp,
         inp=inp,
+        # Layout
         layout_similarity=layout_similarity,
+        # Performance
         performance=performance,
+        # ChromiumRL
         chromiumrl_layout=chromiumrl_layout,
         chromiumrl_cls=chromiumrl_cls,
         chromiumrl_compositor=chromiumrl_compositor,
         chromiumrl_touch=chromiumrl_touch,
+        # Metadata
         issues=issues or [],
     )
 

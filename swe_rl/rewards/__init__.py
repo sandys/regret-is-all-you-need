@@ -4,10 +4,13 @@ Reward computation for SWE-RL.
 Multi-signal reward system combining:
 - Visual: SSIM screenshot similarity
 - Structure: DOM tree comparison, Accessibility tree comparison
+- Semantic: Enhanced multi-dimensional accessibility analysis (role distribution,
+  text content, interactive elements, landmarks, hierarchical structure, form state)
 - Errors: Console error/exception tracking
 - Web Vitals: CLS, LCP, INP performance metrics
 - Layout: DOMSnapshot-based layout comparison
 - Performance: Runtime performance metrics
+- ChromiumRL: WootzApp custom instrumentation signals
 """
 
 # Visual rewards
@@ -19,6 +22,16 @@ from .accessibility import (
     compute_accessibility_similarity,
     compute_accessibility_diff,
     capture_accessibility_tree,
+)
+
+# Enhanced semantic rewards (multi-dimensional accessibility analysis)
+from .semantic_reward import (
+    SemanticSignals,
+    SemanticReward,
+    extract_semantic_signals,
+    compute_semantic_reward,
+    capture_accessibility_tree as capture_semantic_tree,
+    compute_accessibility_similarity_enhanced,
 )
 
 # Error tracking
@@ -103,6 +116,13 @@ __all__ = [
     "compute_accessibility_similarity",
     "compute_accessibility_diff",
     "capture_accessibility_tree",
+    # Semantic (enhanced accessibility)
+    "SemanticSignals",
+    "SemanticReward",
+    "extract_semantic_signals",
+    "compute_semantic_reward",
+    "capture_semantic_tree",
+    "compute_accessibility_similarity_enhanced",
     # Console
     "ConsoleTracker",
     "compute_console_reward",

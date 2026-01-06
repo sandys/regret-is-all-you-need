@@ -11,6 +11,8 @@ services:
       - "9224:9224"  # CDP bridge
     networks:
       - swe-rl-net
+    # Critical for Chrome/Chromium stability - default 64MB causes renderer crashes
+    shm_size: 2gb
     volumes:
       - ./secrets:/app/secrets:ro
     environment:

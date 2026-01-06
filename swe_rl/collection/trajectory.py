@@ -45,6 +45,15 @@ class TrajectoryStep:
     chromiumrl_compositor: float = 0.0  # GPU compositor efficiency
     chromiumrl_touch: float = 0.0       # Touch event handling fidelity
 
+    # Semantic rewards (accessibility tree comparison)
+    semantic_role_distribution: float = 0.0  # Role type similarity
+    semantic_text_content: float = 0.0       # Text content similarity
+    semantic_interactive: float = 0.0        # Interactive element matching
+    semantic_landmarks: float = 0.0          # Landmark coverage
+    semantic_hierarchical: float = 0.0       # Hierarchical structure
+    semantic_form_state: float = 0.0         # Form element states
+    semantic_total: float = 0.0              # Combined semantic score
+
     # Timing
     duration_seconds: float = 0.0
 
@@ -65,6 +74,13 @@ class TrajectoryStep:
             "chromiumrl_cls": self.chromiumrl_cls,
             "chromiumrl_compositor": self.chromiumrl_compositor,
             "chromiumrl_touch": self.chromiumrl_touch,
+            "semantic_role_distribution": self.semantic_role_distribution,
+            "semantic_text_content": self.semantic_text_content,
+            "semantic_interactive": self.semantic_interactive,
+            "semantic_landmarks": self.semantic_landmarks,
+            "semantic_hierarchical": self.semantic_hierarchical,
+            "semantic_form_state": self.semantic_form_state,
+            "semantic_total": self.semantic_total,
             "duration_seconds": self.duration_seconds,
             "metadata": self.metadata,
         }
@@ -84,6 +100,13 @@ class TrajectoryStep:
             chromiumrl_cls=data.get("chromiumrl_cls", 0.0),
             chromiumrl_compositor=data.get("chromiumrl_compositor", 0.0),
             chromiumrl_touch=data.get("chromiumrl_touch", 0.0),
+            semantic_role_distribution=data.get("semantic_role_distribution", 0.0),
+            semantic_text_content=data.get("semantic_text_content", 0.0),
+            semantic_interactive=data.get("semantic_interactive", 0.0),
+            semantic_landmarks=data.get("semantic_landmarks", 0.0),
+            semantic_hierarchical=data.get("semantic_hierarchical", 0.0),
+            semantic_form_state=data.get("semantic_form_state", 0.0),
+            semantic_total=data.get("semantic_total", 0.0),
             duration_seconds=data.get("duration_seconds", 0.0),
             metadata=data.get("metadata", {}),
         )
@@ -165,6 +188,14 @@ class Trajectory:
         chromiumrl_cls: float = 0.0,
         chromiumrl_compositor: float = 0.0,
         chromiumrl_touch: float = 0.0,
+        # Semantic rewards
+        semantic_role_distribution: float = 0.0,
+        semantic_text_content: float = 0.0,
+        semantic_interactive: float = 0.0,
+        semantic_landmarks: float = 0.0,
+        semantic_hierarchical: float = 0.0,
+        semantic_form_state: float = 0.0,
+        semantic_total: float = 0.0,
     ):
         """
         Add rewards to a step.
@@ -178,6 +209,7 @@ class Trajectory:
             chromiumrl_cls: ChromiumRL CLS attribution reward
             chromiumrl_compositor: ChromiumRL compositor efficiency reward
             chromiumrl_touch: ChromiumRL touch fidelity reward
+            semantic_*: Semantic reward signals from accessibility tree comparison
         """
         if 0 <= step_index < len(self.steps):
             self.steps[step_index].test_reward = test_reward
@@ -187,6 +219,13 @@ class Trajectory:
             self.steps[step_index].chromiumrl_cls = chromiumrl_cls
             self.steps[step_index].chromiumrl_compositor = chromiumrl_compositor
             self.steps[step_index].chromiumrl_touch = chromiumrl_touch
+            self.steps[step_index].semantic_role_distribution = semantic_role_distribution
+            self.steps[step_index].semantic_text_content = semantic_text_content
+            self.steps[step_index].semantic_interactive = semantic_interactive
+            self.steps[step_index].semantic_landmarks = semantic_landmarks
+            self.steps[step_index].semantic_hierarchical = semantic_hierarchical
+            self.steps[step_index].semantic_form_state = semantic_form_state
+            self.steps[step_index].semantic_total = semantic_total
 
         # Update final rewards
         self.final_test_reward = test_reward

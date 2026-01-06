@@ -166,10 +166,21 @@ async def run_single_task(
                            f"cls={cr['cls_attribution']:.3f}, "
                            f"compositor={cr['compositor']:.3f}")
 
+            # Log semantic reward breakdown
+            if "semantic_reward" in info:
+                sr = info["semantic_reward"]
+                logger.info(f"Semantic: total={sr.get('total', 0.0):.3f}, "
+                           f"roles={sr.get('role_distribution', 0.0):.3f}, "
+                           f"text={sr.get('text_content', 0.0):.3f}, "
+                           f"interactive={sr.get('interactive_elements', 0.0):.3f}")
+
             # Extract ChromiumRL rewards from info
             cr = info.get("chromiumrl_reward", {})
 
-            # Record rewards (now includes ChromiumRL signals!)
+            # Extract semantic rewards from info
+            sr = info.get("semantic_reward", {})
+
+            # Record rewards (includes ChromiumRL and semantic signals!)
             trajectory.add_reward(
                 step_index=step,
                 test_reward=info.get("test_reward", 0.0),
@@ -179,6 +190,14 @@ async def run_single_task(
                 chromiumrl_cls=cr.get("cls_attribution", 0.0),
                 chromiumrl_compositor=cr.get("compositor", 0.0),
                 chromiumrl_touch=cr.get("touch_fidelity", 0.0),
+                # Semantic rewards from accessibility tree comparison
+                semantic_role_distribution=sr.get("role_distribution", 0.0),
+                semantic_text_content=sr.get("text_content", 0.0),
+                semantic_interactive=sr.get("interactive_elements", 0.0),
+                semantic_landmarks=sr.get("landmarks", 0.0),
+                semantic_hierarchical=sr.get("hierarchical", 0.0),
+                semantic_form_state=sr.get("form_state", 0.0),
+                semantic_total=sr.get("total", 0.0),
             )
 
             # Store full multi-signal breakdown in metadata

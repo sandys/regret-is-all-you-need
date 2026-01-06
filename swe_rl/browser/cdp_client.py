@@ -250,6 +250,7 @@ class CDPClient:
                     final_ws_url,
                     timeout=10,  # Reduced from 30s to fail fast
                     heartbeat=10,
+                    max_msg_size=50 * 1024 * 1024,  # 50MB for large accessibility trees
                 )
                 self._listening = True
 
