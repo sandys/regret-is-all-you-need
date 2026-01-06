@@ -66,10 +66,59 @@ INSTALL_COMMANDS = {
     "scratchfoundation/scratch-gui": "npm install --legacy-peer-deps",
 }
 
+# Django version to Python version mapping (from official SWE-bench harness)
+# Source: https://github.com/SWE-bench/SWE-bench/blob/main/swebench/harness/constants/python.py
+DJANGO_VERSION_TO_PYTHON = {
+    # Django 1.x and 2.x need older Python (3.5 is too old, use 3.9 for compatibility)
+    "1.4": "3.9",
+    "1.5": "3.9",
+    "1.6": "3.9",
+    "1.7": "3.9",
+    "1.8": "3.9",
+    "1.9": "3.9",
+    "1.10": "3.9",
+    "1.11": "3.9",
+    "2.0": "3.9",
+    "2.1": "3.9",
+    "2.2": "3.9",
+    # Django 3.x
+    "3.0": "3.9",
+    "3.1": "3.9",
+    "3.2": "3.9",
+    # Django 4.x
+    "4.0": "3.9",
+    "4.1": "3.9",
+    "4.2": "3.10",
+    # Django 5.x requires newer Python
+    "5.0": "3.11",
+    "5.1": "3.11",
+    "5.2": "3.12",
+}
+
+
+def get_python_version_for_repo(repo: str, version: str) -> str:
+    """
+    Get the appropriate Python version for a repository at a specific version.
+
+    Args:
+        repo: Repository name (e.g., "django/django")
+        version: Repository version from SWE-bench (e.g., "2.2", "3.0")
+
+    Returns:
+        Python version string (e.g., "3.9", "3.11")
+    """
+    if repo == "django/django":
+        return DJANGO_VERSION_TO_PYTHON.get(version, "3.9")
+
+    # Default mappings for other repos
+    # Most Python repos work fine with 3.11
+    return "3.11"
+
+
 # Python repository configurations for Verified dataset
 PYTHON_REPO_CONFIGS = {
     "django/django": {
-        "python_version": "3.11",
+        # Note: python_version is now determined dynamically from task version
         "install_cmd": "pip install -e '.[argon2]' && pip install tblib",
         "test_cmd": "python -m pytest",
         "serve_cmd": "python manage.py runserver 0.0.0.0:8000",
@@ -296,6 +345,15 @@ class SWEBenchVerifiedLoader:
             if local_data.get("curated") and local_data.get("problem_statement"):
                 task.problem_statement = local_data["problem_statement"]
 
+            # Allow overriding fail_to_pass tests (critical for correct verification)
+            if local_data.get("fail_to_pass"):
+                task.fail_to_pass = local_data["fail_to_pass"]
+                logger.info(f"Using curated fail_to_pass tests for {task.instance_id}")
+
+            # Allow overriding pass_to_pass tests
+            if local_data.get("pass_to_pass"):
+                task.pass_to_pass = local_data["pass_to_pass"]
+
             logger.debug(f"Applied local curation for {task.instance_id}")
 
         except (json.JSONDecodeError, IOError) as e:
@@ -307,6 +365,10 @@ class SWEBenchVerifiedLoader:
         """Convert a dataset item to a Task object."""
         repo = item["repo"]
         config = PYTHON_REPO_CONFIGS.get(repo, {})
+
+        # Get Python version dynamically from task's version field
+        task_version = item.get("version", "")
+        python_version = get_python_version_for_repo(repo, task_version)
 
         return Task(
             instance_id=item["instance_id"],
@@ -320,13 +382,14 @@ class SWEBenchVerifiedLoader:
             build_cmd=None,  # Python doesn't need build
             serve_cmd=config.get("serve_cmd"),
             serve_port=config.get("serve_port"),
-            python_version=config.get("python_version", "3.11"),
+            python_version=python_version,
             # Verified-specific fields
             difficulty=item.get("difficulty"),
             environment_setup_commit=item.get("environment_setup_commit"),
             fail_to_pass=item.get("FAIL_TO_PASS"),
             pass_to_pass=item.get("PASS_TO_PASS"),
             ui_type=config.get("ui_type"),
+            version=task_version,  # Include the version field
         )
 
     def list_tasks(self) -> List[str]:
@@ -531,6 +594,15 @@ class SWEBenchMultimodalLoader:
             # Also allow overriding problem_statement if curated
             if local_data.get("curated") and local_data.get("problem_statement"):
                 task.problem_statement = local_data["problem_statement"]
+
+            # Allow overriding fail_to_pass tests (critical for correct verification)
+            if local_data.get("fail_to_pass"):
+                task.fail_to_pass = local_data["fail_to_pass"]
+                logger.info(f"Using curated fail_to_pass tests for {task.instance_id}")
+
+            # Allow overriding pass_to_pass tests
+            if local_data.get("pass_to_pass"):
+                task.pass_to_pass = local_data["pass_to_pass"]
 
             logger.debug(f"Applied local curation for {task.instance_id}")
 

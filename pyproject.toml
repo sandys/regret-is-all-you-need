@@ -50,6 +50,9 @@ dependencies = [
     "tenacity>=8.0.0",
     "python-dotenv>=1.0.0",
     "rich>=13.0.0",
+
+    # Patch similarity reward (Meta SWE-RL)
+    "swerl @ git+https://github.com/facebookresearch/swe-rl.git",
 ]
 
 [project.optional-dependencies]

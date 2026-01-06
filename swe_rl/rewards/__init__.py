@@ -11,6 +11,7 @@ Multi-signal reward system combining:
 - Layout: DOMSnapshot-based layout comparison
 - Performance: Runtime performance metrics
 - ChromiumRL: WootzApp custom instrumentation signals
+- Patch Similarity: Agent diff vs gold patch comparison (Meta SWE-RL)
 """
 
 # Visual rewards
@@ -104,6 +105,24 @@ from .chromiumrl import (
     get_chromiumrl_issues,
 )
 
+# Patch similarity rewards (Meta SWE-RL)
+from .patch_similarity import (
+    PatchSimilarityReward,
+    compute_patch_similarity,
+    compute_file_overlap,
+    get_patch_issues,
+)
+
+# Test verification rewards (SWE-bench Verified FAIL_TO_PASS tests)
+from .test_verification import (
+    TestResult,
+    run_verification_tests,
+    parse_test_list,
+    build_django_test_command,
+    build_pytest_command,
+    convert_to_pytest_format,
+)
+
 __all__ = [
     # Visual
     "compute_screenshot_similarity",
@@ -175,4 +194,16 @@ __all__ = [
     "compute_touch_fidelity_reward",
     "compute_chromiumrl_reward",
     "get_chromiumrl_issues",
+    # Patch similarity (Meta SWE-RL)
+    "PatchSimilarityReward",
+    "compute_patch_similarity",
+    "compute_file_overlap",
+    "get_patch_issues",
+    # Test verification (SWE-bench FAIL_TO_PASS)
+    "TestResult",
+    "run_verification_tests",
+    "parse_test_list",
+    "build_django_test_command",
+    "build_pytest_command",
+    "convert_to_pytest_format",
 ]

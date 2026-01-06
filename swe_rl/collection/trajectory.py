@@ -54,6 +54,10 @@ class TrajectoryStep:
     semantic_form_state: float = 0.0         # Form element states
     semantic_total: float = 0.0              # Combined semantic score
 
+    # Patch similarity (Meta SWE-RL)
+    patch_similarity: float = 0.0            # Agent diff vs gold patch similarity
+    patch_file_similarities: Dict[str, float] = field(default_factory=dict)
+
     # Timing
     duration_seconds: float = 0.0
 
@@ -81,6 +85,8 @@ class TrajectoryStep:
             "semantic_hierarchical": self.semantic_hierarchical,
             "semantic_form_state": self.semantic_form_state,
             "semantic_total": self.semantic_total,
+            "patch_similarity": self.patch_similarity,
+            "patch_file_similarities": self.patch_file_similarities,
             "duration_seconds": self.duration_seconds,
             "metadata": self.metadata,
         }
@@ -107,6 +113,8 @@ class TrajectoryStep:
             semantic_hierarchical=data.get("semantic_hierarchical", 0.0),
             semantic_form_state=data.get("semantic_form_state", 0.0),
             semantic_total=data.get("semantic_total", 0.0),
+            patch_similarity=data.get("patch_similarity", 0.0),
+            patch_file_similarities=data.get("patch_file_similarities", {}),
             duration_seconds=data.get("duration_seconds", 0.0),
             metadata=data.get("metadata", {}),
         )
@@ -137,6 +145,7 @@ class Trajectory:
     final_test_reward: float = 0.0
     final_visual_reward: float = 0.0
     final_composite_reward: float = 0.0
+    final_patch_similarity: float = 0.0
 
     # Gold reference
     gold_screenshot: Optional[str] = None  # Base64 encoded
@@ -196,6 +205,9 @@ class Trajectory:
         semantic_hierarchical: float = 0.0,
         semantic_form_state: float = 0.0,
         semantic_total: float = 0.0,
+        # Patch similarity (Meta SWE-RL)
+        patch_similarity: float = 0.0,
+        patch_file_similarities: Optional[Dict[str, float]] = None,
     ):
         """
         Add rewards to a step.
@@ -210,6 +222,8 @@ class Trajectory:
             chromiumrl_compositor: ChromiumRL compositor efficiency reward
             chromiumrl_touch: ChromiumRL touch fidelity reward
             semantic_*: Semantic reward signals from accessibility tree comparison
+            patch_similarity: Patch similarity reward (Meta SWE-RL)
+            patch_file_similarities: Per-file similarity breakdown
         """
         if 0 <= step_index < len(self.steps):
             self.steps[step_index].test_reward = test_reward
@@ -226,11 +240,14 @@ class Trajectory:
             self.steps[step_index].semantic_hierarchical = semantic_hierarchical
             self.steps[step_index].semantic_form_state = semantic_form_state
             self.steps[step_index].semantic_total = semantic_total
+            self.steps[step_index].patch_similarity = patch_similarity
+            self.steps[step_index].patch_file_similarities = patch_file_similarities or {}
 
         # Update final rewards
         self.final_test_reward = test_reward
         self.final_visual_reward = visual_reward
         self.final_composite_reward = composite_reward
+        self.final_patch_similarity = patch_similarity
 
     def start(self):
         """Mark the trajectory as started."""
@@ -266,6 +283,7 @@ class Trajectory:
             "final_test_reward": self.final_test_reward,
             "final_visual_reward": self.final_visual_reward,
             "final_composite_reward": self.final_composite_reward,
+            "final_patch_similarity": self.final_patch_similarity,
             "gold_screenshot": self.gold_screenshot,
             "started_at": self.started_at,
             "completed_at": self.completed_at,
@@ -286,6 +304,7 @@ class Trajectory:
             final_test_reward=data.get("final_test_reward", 0.0),
             final_visual_reward=data.get("final_visual_reward", 0.0),
             final_composite_reward=data.get("final_composite_reward", 0.0),
+            final_patch_similarity=data.get("final_patch_similarity", 0.0),
             gold_screenshot=data.get("gold_screenshot"),
             started_at=data.get("started_at"),
             completed_at=data.get("completed_at"),

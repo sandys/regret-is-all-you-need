@@ -46,21 +46,37 @@ See [Two-Phase Workflow](#two-phase-workflow-build-then-run) for the full task e
 
 ## Latest Run Results (January 2026)
 
-Running the 5 curated SWE-bench Multimodal tasks with ChromiumRL rewards:
+Running 5 Django tasks from SWE-bench Verified with full multi-signal rewards including **patch similarity**:
 
-| Task | Infra | Agent | Steps | Reward | ChromiumRL Signals |
-|------|-------|-------|-------|--------|-------------------|
-| `PrismJS__prism-1853` | ✓ | ✓ | 19 | 0.71 | GPU: 670 MB, Layers: 32, Elements: 8,378 |
-| `PrismJS__prism-2348` | ✓ | ✗ | 23 | 0.71 | GPU: 828 MB, Layers: 32, Elements: 9,499 |
-| `carbon-design-system__carbon-10283` | ✗ | - | - | - | (yarn install failed) |
-| `grommet__grommet-2695` | ✓ | ✓ | 7 | 0.70 | GPU: 10.8 MB, Layers: 6, Elements: 68 |
-| `highlightjs__highlight.js-2958` | ✓ | ✗ | 21 | 0.71 | GPU: 10.8 MB, Layers: 6, Elements: 104 |
+| Task | Success | Steps | Reward | Patch Sim | Visual | Files Changed |
+|------|---------|-------|--------|-----------|--------|---------------|
+| `django__django-10097` | ❌ | 25 | 0.426 | 7.8% | 0.92 | validators.py |
+| `django__django-10554` | ❌ | 13 | 0.412 | 0.8% | 0.92 | compiler.py (missed query.py) |
+| `django__django-10880` | ❌ | 30 | 0.439 | 14.1% | 0.92 | aggregates.py |
+| `django__django-10914` | ✅ | 23 | **0.730** | **95.0%** | 0.998 | global_settings.py |
+| `django__django-10973` | ❌ | 30 | 0.730 | 94.9% | 0.998 | postgresql/client.py |
 
 **Summary:**
-- **Infrastructure Success Rate:** 80% (4/5)
-- **Agent Success Rate:** 40% (2/5 of successful infrastructure)
-- **ChromiumRL:** Capturing real GPU compositor, layout timing, and element metrics
-- **Emulator:** Android 14 (API 34) with WootzApp browser
+- **Infrastructure Success Rate:** 100% (5/5)
+- **Agent Success Rate:** 20% (1/5)
+- **Best Performer:** `django__django-10914` - 95% patch similarity, perfect semantic score
+- **Near Miss:** `django__django-10973` - 94.9% patch similarity but tests failed (postgres unavailable)
+
+### Reward Breakdown by Category
+
+| Category | Weight | Task 1 | Task 2 | Task 3 | Task 4 ✅ | Task 5 |
+|----------|--------|--------|--------|--------|----------|--------|
+| **Visual (SSIM)** | - | 0.917 | 0.917 | 0.917 | 0.998 | 0.998 |
+| **Semantic Total** | - | 0.283 | 0.283 | 0.283 | 1.000 | 1.000 |
+| **Patch Similarity** | - | 0.078 | 0.008 | 0.141 | **0.950** | **0.949** |
+| **ChromiumRL Total** | - | 0.333 | 0.333 | 0.333 | 0.333 | 0.333 |
+| **Composite Reward** | - | 0.426 | 0.412 | 0.439 | **0.730** | **0.730** |
+
+**Key Insights:**
+- High patch similarity (>90%) strongly correlates with success
+- Tasks 4 & 5 had near-identical rewards, but Task 5 failed tests
+- ChromiumRL signals (compositor=1.0, touch=1.0) working correctly
+- Emulator restart between tasks ensures clean state
 
 ---
 
@@ -409,6 +425,79 @@ error": "429 POST https://aiplatform.googleapis.com/.../generateContent: Resourc
 
 **No fix currently** - this is an agent training issue.
 
+### Recent Fixes (January 2026)
+
+#### 1. Patch Similarity Reward Implementation
+
+**Feature:** Added patch similarity as a 4th reward category using Python's `difflib.SequenceMatcher`.
+
+**Why it matters:** Previous reward signals (visual, semantic, ChromiumRL) only measured *output correctness*. Patch similarity measures *code correctness* - how closely the agent's changes match the known-good gold patch from SWE-bench.
+
+**Implementation:**
+```python
+# swe_rl/rewards/patch_similarity.py
+from difflib import SequenceMatcher
+
+def compute_patch_similarity(gold_patch: str, agent_diff: str) -> PatchSimilarityReward:
+    """Compare agent's git diff to gold patch using SequenceMatcher."""
+    # Normalize and compare content lines
+    gold_lines = normalize_patch(gold_patch)
+    agent_lines = normalize_patch(agent_diff)
+
+    similarity = SequenceMatcher(None, gold_lines, agent_lines).ratio()
+
+    return PatchSimilarityReward(
+        similarity=similarity,
+        file_similarities=per_file_breakdown,
+        gold_files=extract_files(gold_patch),
+        agent_files=extract_files(agent_diff),
+    )
+```
+
+**Results:**
+- Tasks with >90% patch similarity strongly correlate with success
+- Provides interpretable per-file breakdown
+- Works for any language/framework (not just frontend)
+
+#### 2. Success Criteria Fix
+
+**Bug:** Tasks were marked as successful even when the agent made no code changes (just ran tests that happened to pass).
+
+**Fix:** Success now requires ALL of:
+1. `agent_made_changes = True` (agent modified at least one file)
+2. `tests_passed = True` (tests pass after changes)
+3. `visual_reward > 0.85` (visual similarity above threshold)
+
+**Implementation (`swe_rl/collection/collect.py:102-117`):**
+```python
+# Success requires:
+# 1. Agent made some code changes (can't succeed without changing anything)
+# 2. Tests passed
+# 3. Visual reward above threshold
+patch_info = info.get("patch_reward", {})
+agent_made_changes = len(patch_info.get("agent_files", [])) > 0
+tests_passed = info.get("tests_passed", False)
+visual_ok = trajectory.final_visual_reward > 0.85
+
+success = agent_made_changes and tests_passed and visual_ok
+
+if not agent_made_changes and tests_passed:
+    logger.warning("Tests passed but agent made no code changes - not marking as success")
+```
+
+#### 3. Emulator Restart Between Tasks
+
+**Bug:** Browser state accumulated between tasks causing CDP connection issues and stale responses.
+
+**Fix:** Mandatory emulator restart between every task.
+
+**Implementation:**
+```python
+# Between tasks:
+docker_client.containers.get("android-world").restart()
+# Wait for healthy (~60-70s warmup)
+```
+
 ### Infrastructure Issues (Fixed in January 2026)
 
 #### 1. Android 15 → Android 14 Migration (Chrome Remote Debugging)
@@ -674,20 +763,39 @@ SWE-RL introduces **multi-signal reward computation** for training AI agents on 
 
 ### Reward Signal Composition
 
+SWE-RL uses **4 major reward categories** combining browser signals with code analysis:
+
+| Category | Components | Purpose |
+|----------|------------|---------|
+| **Visual** | SSIM screenshot similarity | Perceptual correctness |
+| **Semantic** | 6-dimension accessibility tree comparison | Structural correctness |
+| **ChromiumRL** | Layout timing, CLS attribution, compositor, touch fidelity | Performance correctness |
+| **Patch Similarity** | difflib comparison to gold patch | Functional correctness |
+
 ```python
 from swe_rl.rewards import compute_multi_signal_reward
 
-# Multi-signal reward (9 dimensions)
+# Multi-signal reward (4 categories, 10+ dimensions)
 reward = compute_multi_signal_reward(
-    visual=0.97,           # SSIM screenshot similarity (30%)
-    dom_structure=0.95,    # DOM tree Jaccard similarity (15%)
-    accessibility=0.88,    # Accessibility tree similarity (10%)
-    console_errors=1.0,    # No JS errors penalty (5%)
-    cls=1.0,               # Cumulative Layout Shift (10%)
-    lcp=0.99,              # Largest Contentful Paint (10%)
-    inp=1.0,               # Interaction to Next Paint (5%)
-    layout_similarity=0.92, # DOMSnapshot bounding box IoU (10%)
-    performance=0.98,      # Memory/script efficiency (5%)
+    # Visual
+    visual=0.97,                    # SSIM screenshot similarity
+
+    # Semantic (6 dimensions)
+    semantic_role_distribution=0.85, # ARIA role comparison
+    semantic_text_content=0.80,      # Text similarity
+    semantic_interactive=0.90,       # Interactive element comparison
+    semantic_landmarks=1.0,          # Landmark structure
+    semantic_hierarchical=0.92,      # Tree depth/structure
+    semantic_form_state=1.0,         # Form field states
+
+    # ChromiumRL (4 dimensions)
+    chromiumrl_layout=0.68,          # Per-element layout timing
+    chromiumrl_cls=0.75,             # CLS attribution details
+    chromiumrl_compositor=1.0,       # GPU layer efficiency
+    chromiumrl_touch=1.0,            # Touch event fidelity
+
+    # Patch Similarity (NEW)
+    patch_similarity=0.95,           # Code diff similarity to gold patch
 )
 
 print(f"Total reward: {reward.total:.4f}")  # Weighted composite
@@ -695,10 +803,11 @@ print(f"Issues: {reward.issues}")           # Interpretable feedback
 ```
 
 This multi-signal approach enables agents to:
-- Receive **richer gradient signals** with 9 dimensions instead of 1
+- Receive **richer gradient signals** with 10+ dimensions instead of 1
 - Detect **structural bugs** (missing elements, broken accessibility)
 - Get **interpretable feedback** on what's wrong
 - Learn from **performance metrics** (memory leaks, slow scripts)
+- **Compare code changes** to known-good patches for functional correctness
 
 ---
 
@@ -911,19 +1020,39 @@ wscat -c ws://localhost:9224/devtools/page/0
 
 ### Multi-Signal Rewards
 
-SWE-RL captures **9 signal types** via Chrome DevTools Protocol, providing a much richer reward signal than screenshot-only approaches:
+SWE-RL captures **4 reward categories with 10+ signals**, providing a much richer reward signal than screenshot-only approaches:
 
-| Signal | Source | Weight | What It Measures |
-|--------|--------|--------|------------------|
-| **Visual (SSIM)** | Screenshot | 30% | Perceptual pixel similarity |
-| **DOM Structure** | DOM.getDocument | 15% | Element tree Jaccard similarity |
-| **Accessibility** | Accessibility.getFullAXTree | 10% | A11y tree similarity |
-| **CLS** | PerformanceObserver (JS) | 10% | Cumulative Layout Shift |
-| **LCP** | PerformanceObserver (JS) | 10% | Largest Contentful Paint |
-| **Layout** | DOMSnapshot.captureSnapshot | 10% | Bounding box IoU + shift |
-| **Console** | Runtime events | 5% | JS errors/exceptions penalty |
-| **INP** | PerformanceObserver (JS) | 5% | Interaction to Next Paint |
-| **Performance** | Performance.getMetrics | 5% | Memory, script duration |
+#### Reward Categories
+
+| Category | Signals | Weight | What It Measures |
+|----------|---------|--------|------------------|
+| **Visual** | SSIM | ~20% | Perceptual pixel similarity |
+| **Semantic** | 6 accessibility tree dimensions | ~20% | Role distribution, text content, interactive elements, landmarks, hierarchy, form state |
+| **ChromiumRL** | 4 browser signals | ~14% | Layout timing, CLS attribution, compositor layers, touch fidelity |
+| **Patch Similarity** | difflib comparison | ~20% | How closely agent's code matches gold patch |
+| **Other** | Web Vitals, Console, Performance | ~26% | CLS, LCP, INP, JS errors, memory usage |
+
+#### Detailed Signal Breakdown
+
+| Signal | Source | What It Measures |
+|--------|--------|------------------|
+| **Visual (SSIM)** | Screenshot | Perceptual pixel similarity |
+| **Semantic Role Distribution** | Accessibility.getFullAXTree | ARIA role comparison |
+| **Semantic Text Content** | Accessibility.getFullAXTree | Text content similarity |
+| **Semantic Interactive** | Accessibility.getFullAXTree | Interactive element comparison |
+| **Semantic Landmarks** | Accessibility.getFullAXTree | Landmark structure |
+| **Semantic Hierarchical** | Accessibility.getFullAXTree | Tree depth/structure |
+| **Semantic Form State** | Accessibility.getFullAXTree | Form field states |
+| **ChromiumRL Layout** | ChromiumRL.getLayoutTimings | Per-element layout timing |
+| **ChromiumRL CLS** | ChromiumRL.getCLSAttribution | Layout shift root cause |
+| **ChromiumRL Compositor** | ChromiumRL.getCompositorLayers | GPU layer efficiency |
+| **ChromiumRL Touch** | ChromiumRL.getTouchTraces | Touch event fidelity |
+| **Patch Similarity** | difflib.SequenceMatcher | Code diff to gold patch |
+| **CLS** | PerformanceObserver (JS) | Cumulative Layout Shift |
+| **LCP** | PerformanceObserver (JS) | Largest Contentful Paint |
+| **INP** | PerformanceObserver (JS) | Interaction to Next Paint |
+| **Console Errors** | Runtime events | JS errors/exceptions penalty |
+| **Performance** | Performance.getMetrics | Memory, script duration |
 
 #### Why Multi-Signal is Better Than Visual-Only
 

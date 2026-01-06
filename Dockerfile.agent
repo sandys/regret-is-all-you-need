@@ -19,6 +19,8 @@ COPY pyproject.toml ./
 COPY swe_rl/ ./swe_rl/
 
 # Install Python dependencies
+# Install swerl first (Meta's SWE-RL reward library) - requires git
+RUN pip install --no-cache-dir git+https://github.com/facebookresearch/swe-rl.git
 RUN pip install --no-cache-dir -e .
 
 # Copy scripts and configs

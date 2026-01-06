@@ -22,7 +22,7 @@ from .collection.trajectory import Trajectory
 from .config import Config, load_config
 from .env.swe_bench_visual import SWEBenchVisualEnv
 from .runtime.sandbox import SWEBenchSandbox
-from .tasks.swebench_loader import SWEBenchMultimodalLoader
+from .tasks.swebench_loader import SWEBenchVerifiedLoader
 from .tasks.docker_builder import get_tasks_dir, TaskImageBuilder
 
 logging.basicConfig(
@@ -50,7 +50,7 @@ async def run_single_task(
     logger.info(f"=" * 60)
 
     # Load task
-    loader = SWEBenchMultimodalLoader()
+    loader = SWEBenchVerifiedLoader()
     task = loader.get_task(instance_id)
 
     if not task:
@@ -180,7 +180,10 @@ async def run_single_task(
             # Extract semantic rewards from info
             sr = info.get("semantic_reward", {})
 
-            # Record rewards (includes ChromiumRL and semantic signals!)
+            # Extract patch similarity rewards from info
+            pr = info.get("patch_reward", {})
+
+            # Record rewards (includes ChromiumRL, semantic, and patch signals!)
             trajectory.add_reward(
                 step_index=step,
                 test_reward=info.get("test_reward", 0.0),
@@ -198,6 +201,9 @@ async def run_single_task(
                 semantic_hierarchical=sr.get("hierarchical", 0.0),
                 semantic_form_state=sr.get("form_state", 0.0),
                 semantic_total=sr.get("total", 0.0),
+                # Patch similarity (Meta SWE-RL)
+                patch_similarity=pr.get("similarity", 0.0),
+                patch_file_similarities=pr.get("file_similarities", {}),
             )
 
             # Store full multi-signal breakdown in metadata
@@ -207,17 +213,32 @@ async def run_single_task(
             step += 1
 
         # Complete trajectory
-        success = info.get("tests_passed", False) and trajectory.final_visual_reward > 0.85
+        # Success requires:
+        # 1. Agent made some code changes (can't succeed without changing anything)
+        # 2. Tests passed
+        # 3. Visual reward above threshold
+        patch_info = info.get("patch_reward", {})
+        agent_made_changes = len(patch_info.get("agent_files", [])) > 0
+        tests_passed = info.get("tests_passed", False)
+        visual_ok = trajectory.final_visual_reward > 0.85
+
+        success = agent_made_changes and tests_passed and visual_ok
+
+        if not agent_made_changes and tests_passed:
+            logger.warning("Tests passed but agent made no code changes - not marking as success")
+
         trajectory.complete(success=success)
         stats["agent_success"] = trajectory.success
         stats["total_steps"] = trajectory.total_steps
         stats["final_reward"] = trajectory.final_composite_reward
 
-        # Include ChromiumRL summary in stats
+        # Include reward summaries in stats
         if "chromiumrl_reward" in info:
             stats["chromiumrl_reward"] = info["chromiumrl_reward"]
         if "multi_signal_reward" in info:
             stats["multi_signal_reward"] = info["multi_signal_reward"]
+        if "patch_reward" in info:
+            stats["patch_reward"] = info["patch_reward"]
 
         # Store RAW ChromiumRL signals (not just rewards) for reporting
         if env.gold_chromiumrl_signals:
@@ -373,6 +394,49 @@ def generate_markdown_report(results: list, output_dir: Path) -> str:
         report_lines.append(
             f"| {i} | `{instance_id}` | {infra} | {agent} | {steps} | {reward_str} | {notes} |"
         )
+
+    # Reward Breakdown Section (4 Categories)
+    report_lines.extend([
+        f"",
+        f"## Reward Breakdown",
+        f"",
+        f"Multi-signal reward components (all normalized to 0.0-1.0):",
+        f"",
+        f"| Task | Visual | Semantic | ChromiumRL | Patch | Total |",
+        f"|------|--------|----------|------------|-------|-------|",
+    ])
+
+    for r in results:
+        instance_id = r.get("instance_id", "unknown")
+        short_id = instance_id.split("__")[-1] if "__" in instance_id else instance_id
+
+        msr = r.get("multi_signal_reward", {})
+        if msr:
+            visual = msr.get("visual", 0.0)
+            semantic = msr.get("semantic_total", 0.0)
+            chromium = msr.get("chromiumrl_total", 0.0)
+            patch = msr.get("patch_similarity", 0.0)
+            total = msr.get("total", 0.0)
+
+            report_lines.append(
+                f"| `{short_id}` | {visual:.2f} | {semantic:.2f} | {chromium:.2f} | {patch:.2f} | {total:.2f} |"
+            )
+        else:
+            report_lines.append(f"| `{short_id}` | - | - | - | - | - |")
+
+    report_lines.extend([
+        f"",
+        f"### Reward Category Weights",
+        f"",
+        f"| Category | Weight | Description |",
+        f"|----------|--------|-------------|",
+        f"| Visual | 15% | Screenshot SSIM similarity |",
+        f"| Semantic | 15% | Accessibility tree comparison (6 dimensions) |",
+        f"| ChromiumRL | 10% | WootzApp browser instrumentation signals |",
+        f"| Patch | 20% | Agent diff vs gold patch (Meta SWE-RL) |",
+        f"| Other | 40% | Web Vitals, Layout, DOM, Console, Performance |",
+        f"",
+    ])
 
     # ChromiumRL Raw Signals Section
     report_lines.extend([
@@ -570,7 +634,7 @@ async def run_demo(config: Config, output_dir: Path) -> list:
     logger.info("SWE-RL: Visual Bug Resolution with ChromiumRL Instrumentation")
     logger.info("=" * 70)
     print("")
-    logger.info(f"Loading {len(demo_tasks)} task(s) from SWE-bench Multimodal...")
+    logger.info(f"Loading {len(demo_tasks)} task(s) from SWE-bench Verified...")
     logger.info(f"Output directory: {output_dir}")
     logger.info(f"ChromiumRL: Enabled (GPU layers, layout timing, CLS tracking)")
     print("")
@@ -824,7 +888,7 @@ def main():
         asyncio.run(run_single_task(args.instance_id, config, output_dir, force_rebuild=args.force))
 
     elif args.command == "collect":
-        loader = SWEBenchMultimodalLoader()
+        loader = SWEBenchVerifiedLoader()
         builder = TaskImageBuilder()
 
         # Get available task directories
@@ -860,7 +924,7 @@ def main():
         asyncio.run(collect_trajectories(task_ids, config, output_dir))
 
     elif args.command == "build":
-        loader = SWEBenchMultimodalLoader()
+        loader = SWEBenchVerifiedLoader()
         builder = TaskImageBuilder()
 
         # Determine which tasks to build
@@ -912,7 +976,7 @@ def main():
             print(f"  ./run {min(created, 10)}    # Run {min(created, 10)} tasks")
 
     elif args.command == "list":
-        loader = SWEBenchMultimodalLoader()
+        loader = SWEBenchVerifiedLoader()
         if args.repo:
             tasks = loader.get_tasks_by_repo(args.repo)
             for t in tasks:
@@ -952,7 +1016,7 @@ def main():
 
             # Test task loading
             try:
-                loader = SWEBenchMultimodalLoader()
+                loader = SWEBenchVerifiedLoader()
                 print(f"✓ Tasks loaded: {len(loader)} tasks from {len(loader.list_repos())} repos")
             except Exception as e:
                 print(f"✗ Task loading failed: {e}")
@@ -964,7 +1028,7 @@ def main():
 
     elif args.command == "init-task":
         # Load task from SWE-bench to get metadata
-        loader = SWEBenchMultimodalLoader()
+        loader = SWEBenchVerifiedLoader()
         try:
             task = loader.get_task(args.instance_id)
         except KeyError:
@@ -978,7 +1042,7 @@ def main():
 
         # Generate Dockerfile from task metadata
         dockerfile_content = f'''# Dockerfile for {task.instance_id}
-# Generated from SWE-bench Multimodal metadata
+# Generated from SWE-bench Verified metadata
 # Edit this file to customize the build
 
 FROM node:{task.node_version}
@@ -1084,7 +1148,7 @@ CMD ["/bin/sh", "-c", "{task.serve_cmd} || npm start -- --port {task.serve_port}
                 metadata = json.load(f)
         else:
             # Load from SWE-bench
-            loader = SWEBenchMultimodalLoader()
+            loader = SWEBenchVerifiedLoader()
             try:
                 task = loader.get_task(args.task_id)
                 metadata = task.to_dict()

@@ -471,6 +471,12 @@ class TaskImageBuilder:
         fix_patch_path.write_text(task.patch)
         logger.info(f"Saved fix patch: {fix_patch_path}")
 
+        # Save the test patch for gold builds (if available)
+        if task.test_patch:
+            test_patch_path = patches_dir / "test.patch"
+            test_patch_path.write_text(task.test_patch)
+            logger.info(f"Saved test patch: {test_patch_path}")
+
         logger.info(f"Task directory ready: {task_dir}")
         return task_dir
 
@@ -633,6 +639,18 @@ class TaskImageBuilder:
 
             # Generate gold Dockerfile from template
             if task.is_python_task:
+                # For Django tasks, we need to create a test project
+                django_setup = ""
+                if task.repo == "django/django":
+                    django_setup = f'''
+# Create a minimal test project for visual testing (Django)
+RUN mkdir -p /testproject
+WORKDIR /testproject
+RUN django-admin startproject testsite . || true
+RUN echo "ALLOWED_HOSTS = ['*']" >> testsite/settings.py || true
+RUN echo "DEBUG = True" >> testsite/settings.py || true
+RUN python manage.py migrate --run-syncdb 2>/dev/null || true
+'''
                 gold_dockerfile = f'''
 FROM python:{task.python_version or "3.11"}-slim
 
@@ -657,10 +675,14 @@ RUN git init && \\
 COPY patches/fix.patch /tmp/fix.patch
 RUN git apply /tmp/fix.patch || patch -p1 < /tmp/fix.patch
 
+# Apply the test patch if it exists
+COPY patches/ /tmp/patches/
+RUN if [ -f /tmp/patches/test.patch ]; then git apply /tmp/patches/test.patch || patch -p1 < /tmp/patches/test.patch || true; fi
+
 # Upgrade pip and install dependencies
 RUN pip install --upgrade pip setuptools wheel
 RUN {task.install_cmd}
-
+{django_setup}
 EXPOSE {task.serve_port or 8000}
 
 CMD ["/bin/sh", "-c", "{task.serve_cmd or 'python -m http.server 8000'}"]
@@ -689,6 +711,10 @@ RUN git init && \\
 # Apply the fix patch
 COPY patches/fix.patch /tmp/fix.patch
 RUN git apply /tmp/fix.patch || patch -p1 < /tmp/fix.patch
+
+# Apply the test patch if it exists
+COPY patches/ /tmp/patches/
+RUN if [ -f /tmp/patches/test.patch ]; then git apply /tmp/patches/test.patch || patch -p1 < /tmp/patches/test.patch || true; fi
 
 # Install dependencies (with --ignore-scripts fallback for native build issues)
 RUN {task.install_cmd} || ({task.install_cmd} --ignore-scripts)

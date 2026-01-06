@@ -10,6 +10,7 @@ Signal Categories:
 3. Semantic - Enhanced multi-dimensional accessibility analysis
 4. Performance - Core Web Vitals (CLS, LCP, INP)
 5. ChromiumRL - Custom WootzApp instrumentation signals
+6. Patch Similarity - Agent diff vs gold patch (Meta SWE-RL)
 """
 
 import logging
@@ -68,39 +69,45 @@ class MultiSignalReward:
     chromiumrl_compositor: float = 1.0  # GPU compositor efficiency
     chromiumrl_touch: float = 1.0       # Touch event handling fidelity
 
+    # Patch similarity (Meta SWE-RL)
+    patch_similarity: float = 0.0       # Agent diff vs gold patch similarity
+
     # Issues for interpretability
     issues: List[str] = field(default_factory=list)
 
     # Weights (can be customized)
-    # Total: 1.0, with semantic signals replacing basic accessibility (0.08)
+    # Total: 1.0, with patch_similarity added at 20%
+    # Rebalanced: Visual 15%, Semantic 15%, ChromiumRL 10%, Patch 20%, Other 40%
     _weights: dict = field(default_factory=lambda: {
-        # Visual - primary signal
-        "visual": 0.20,
+        # Visual - primary signal (reduced from 0.20 to 0.15)
+        "visual": 0.15,
         # Basic structural (kept for backward compatibility, low weight)
-        "dom_structure": 0.05,
+        "dom_structure": 0.04,
         "accessibility": 0.0,  # Replaced by semantic signals
-        # Enhanced semantic signals (total: 0.20)
-        "semantic_role_distribution": 0.04,
-        "semantic_text_content": 0.04,
-        "semantic_interactive": 0.05,  # Most important semantic signal
+        # Enhanced semantic signals (total: 0.15, reduced from 0.20)
+        "semantic_role_distribution": 0.03,
+        "semantic_text_content": 0.03,
+        "semantic_interactive": 0.04,  # Most important semantic signal
         "semantic_landmarks": 0.02,
-        "semantic_hierarchical": 0.03,
-        "semantic_form_state": 0.02,
+        "semantic_hierarchical": 0.02,
+        "semantic_form_state": 0.01,
         # Error detection
-        "console_errors": 0.05,
+        "console_errors": 0.04,
         # Web Vitals
-        "cls": 0.08,
-        "lcp": 0.08,
-        "inp": 0.04,
+        "cls": 0.06,
+        "lcp": 0.06,
+        "inp": 0.03,
         # Layout
-        "layout_similarity": 0.08,
+        "layout_similarity": 0.06,
         # Performance
-        "performance": 0.04,
-        # ChromiumRL signals
-        "chromiumrl_layout": 0.06,
-        "chromiumrl_cls": 0.06,
+        "performance": 0.03,
+        # ChromiumRL signals (total: 0.10, reduced from 0.14)
+        "chromiumrl_layout": 0.04,
+        "chromiumrl_cls": 0.04,
         "chromiumrl_compositor": 0.0,  # Disabled - times out
         "chromiumrl_touch": 0.02,
+        # Patch similarity (Meta SWE-RL) - NEW
+        "patch_similarity": 0.20,
     })
 
     @property
@@ -133,7 +140,9 @@ class MultiSignalReward:
             self._weights["chromiumrl_layout"] * self.chromiumrl_layout +
             self._weights["chromiumrl_cls"] * self.chromiumrl_cls +
             self._weights["chromiumrl_compositor"] * self.chromiumrl_compositor +
-            self._weights["chromiumrl_touch"] * self.chromiumrl_touch
+            self._weights["chromiumrl_touch"] * self.chromiumrl_touch +
+            # Patch similarity (Meta SWE-RL)
+            self._weights["patch_similarity"] * self.patch_similarity
         )
 
     @property
@@ -147,6 +156,18 @@ class MultiSignalReward:
             self.semantic_hierarchical +
             self.semantic_form_state
         ) / 6.0  # Average of 6 semantic signals
+
+    @property
+    def chromiumrl_total(self) -> float:
+        """Compute total from ChromiumRL signals only (for debugging)."""
+        # Average of active signals (excluding disabled compositor)
+        active = [self.chromiumrl_layout, self.chromiumrl_cls, self.chromiumrl_touch]
+        return sum(active) / len(active) if active else 0.0
+
+    @property
+    def patch_total(self) -> float:
+        """Patch similarity (alias for debugging consistency)."""
+        return self.patch_similarity
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for logging/serialization."""
@@ -179,6 +200,10 @@ class MultiSignalReward:
             "chromiumrl_cls": self.chromiumrl_cls,
             "chromiumrl_compositor": self.chromiumrl_compositor,
             "chromiumrl_touch": self.chromiumrl_touch,
+            "chromiumrl_total": self.chromiumrl_total,
+            # Patch similarity (Meta SWE-RL)
+            "patch_similarity": self.patch_similarity,
+            "patch_total": self.patch_total,
             # Totals
             "total": self.total,
             "issues": self.issues,
@@ -252,6 +277,8 @@ def compute_multi_signal_reward(
     chromiumrl_cls: float = 1.0,
     chromiumrl_compositor: float = 1.0,
     chromiumrl_touch: float = 1.0,
+    # Patch similarity (Meta SWE-RL)
+    patch_similarity: float = 0.0,
     # Metadata
     issues: List[str] = None,
     weights: Dict[str, float] = None,
@@ -279,6 +306,7 @@ def compute_multi_signal_reward(
         chromiumrl_cls: CLS attribution improvement (-1.0 to 1.0)
         chromiumrl_compositor: GPU compositor efficiency (-1.0 to 1.0)
         chromiumrl_touch: Touch event handling fidelity (0.0 to 1.0)
+        patch_similarity: Agent diff vs gold patch similarity (0.0-1.0)
         issues: List of human-readable issues
         weights: Custom weight dict (overrides defaults)
 
@@ -313,6 +341,8 @@ def compute_multi_signal_reward(
         chromiumrl_cls=chromiumrl_cls,
         chromiumrl_compositor=chromiumrl_compositor,
         chromiumrl_touch=chromiumrl_touch,
+        # Patch similarity (Meta SWE-RL)
+        patch_similarity=patch_similarity,
         # Metadata
         issues=issues or [],
     )

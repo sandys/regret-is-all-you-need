@@ -64,6 +64,7 @@ class Task:
     created_at: Optional[str] = None
     difficulty: Optional[str] = None  # easy, medium, hard, or "15 min - 1 hour"
     category: Optional[str] = None  # e.g., "chart", "form", "layout"
+    version: Optional[str] = None  # Repository version (e.g., "2.2" for Django)
 
     # Curation fields (for Problem Design Engineer workflow)
     golden_reasoning_trace: Optional[str] = None  # Human-written Chain of Thought
@@ -134,6 +135,7 @@ class Task:
             "ui_type": self.ui_type,
             # Metadata
             "difficulty": self.difficulty,
+            "version": self.version,
             # Curation fields
             "golden_reasoning_trace": self.golden_reasoning_trace,
             "curated": self.curated,
@@ -174,6 +176,7 @@ class Task:
             created_at=data.get("created_at"),
             difficulty=data.get("difficulty"),
             category=data.get("category"),
+            version=data.get("version"),
             # Curation fields
             golden_reasoning_trace=data.get("golden_reasoning_trace"),
             curated=data.get("curated", False),

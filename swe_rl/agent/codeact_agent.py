@@ -9,14 +9,21 @@ import base64
 import json
 import logging
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 import vertexai
+from google.api_core import exceptions as google_exceptions
 from vertexai.generative_models import GenerativeModel, Part, Content
 
 from ..config import LLMConfig
 
 logger = logging.getLogger(__name__)
+
+# Retry configuration for API errors
+MAX_RETRIES = 5
+INITIAL_RETRY_DELAY = 2.0  # seconds
+MAX_RETRY_DELAY = 60.0  # seconds
 
 # System prompt for the code-fixing agent
 SYSTEM_PROMPT = """You are an expert software engineer specialized in debugging and fixing frontend bugs.
@@ -159,15 +166,50 @@ Now analyze the codebase and implement the fix based on this guidance.
         # Manage context window to prevent token overflow
         self._manage_context_window()
 
-        # Generate response from Gemini
+        # Generate response from Gemini with retry logic for transient errors
         generation_config = {
             "max_output_tokens": self.config.max_tokens,
             "temperature": self.config.temperature,
         }
-        response = self.model.generate_content(
-            self.conversation_history,
-            generation_config=generation_config,
-        )
+
+        response = None
+        last_error = None
+        retry_delay = INITIAL_RETRY_DELAY
+
+        for attempt in range(MAX_RETRIES):
+            try:
+                response = self.model.generate_content(
+                    self.conversation_history,
+                    generation_config=generation_config,
+                )
+                break  # Success, exit retry loop
+            except google_exceptions.ResourceExhausted as e:
+                last_error = e
+                if attempt < MAX_RETRIES - 1:
+                    logger.warning(
+                        f"Rate limited (429), retrying in {retry_delay:.1f}s "
+                        f"(attempt {attempt + 1}/{MAX_RETRIES})"
+                    )
+                    time.sleep(retry_delay)
+                    retry_delay = min(retry_delay * 2, MAX_RETRY_DELAY)
+                else:
+                    logger.error(f"Rate limit exceeded after {MAX_RETRIES} retries")
+                    raise
+            except google_exceptions.ServiceUnavailable as e:
+                last_error = e
+                if attempt < MAX_RETRIES - 1:
+                    logger.warning(
+                        f"Service unavailable (503), retrying in {retry_delay:.1f}s "
+                        f"(attempt {attempt + 1}/{MAX_RETRIES})"
+                    )
+                    time.sleep(retry_delay)
+                    retry_delay = min(retry_delay * 2, MAX_RETRY_DELAY)
+                else:
+                    logger.error(f"Service unavailable after {MAX_RETRIES} retries")
+                    raise
+
+        if response is None:
+            raise last_error or RuntimeError("Failed to generate response")
 
         # Extract the response text (handle multiple content parts)
         try:
@@ -388,31 +430,81 @@ Now analyze the codebase and implement the fix based on this guidance.
         if path_match:
             action["path"] = path_match.group(1)
 
-        # Extract content - find the content field and capture everything until the final }
-        # Pattern: "content": "...content..." followed by optional whitespace and }
-        content_pattern = r'"content"\s*:\s*"(.*)"(\s*})'
-        content_match = re.search(content_pattern, action_text, re.DOTALL)
-        if content_match:
-            content = content_match.group(1)
-            # Unescape common escape sequences
-            content = content.replace('\\n', '\n')
-            content = content.replace('\\t', '\t')
-            content = content.replace('\\"', '"')
-            content = content.replace('\\\\', '\\')
+        # Extract content using a character-by-character approach for robustness
+        content = self._extract_content_field(action_text)
+        if content is not None:
             action["content"] = content
-        else:
-            # Try alternative: content might end with ", } or similar
-            content_pattern2 = r'"content"\s*:\s*"([\s\S]*?)"(?:\s*,?\s*}|$)'
-            content_match2 = re.search(content_pattern2, action_text, re.DOTALL)
-            if content_match2:
-                content = content_match2.group(1)
-                content = content.replace('\\n', '\n')
-                content = content.replace('\\t', '\t')
-                content = content.replace('\\"', '"')
-                content = content.replace('\\\\', '\\')
-                action["content"] = content
 
         return action
+
+    def _extract_content_field(self, action_text: str) -> Optional[str]:
+        """
+        Extract content field from malformed JSON by scanning character by character.
+
+        Handles cases where LLMs produce literal newlines, embedded quotes, etc.
+        """
+        # Find the start of content field
+        content_start_match = re.search(r'"content"\s*:\s*"', action_text)
+        if not content_start_match:
+            return None
+
+        start_pos = content_start_match.end()
+
+        # Scan forward to find the end of the string
+        # The content ends at an unescaped " followed by whitespace and } or ,
+        content_chars = []
+        i = start_pos
+
+        while i < len(action_text):
+            char = action_text[i]
+
+            # Check for escape sequence
+            if char == '\\' and i + 1 < len(action_text):
+                next_char = action_text[i + 1]
+                if next_char == 'n':
+                    content_chars.append('\n')
+                    i += 2
+                    continue
+                elif next_char == 't':
+                    content_chars.append('\t')
+                    i += 2
+                    continue
+                elif next_char == '"':
+                    content_chars.append('"')
+                    i += 2
+                    continue
+                elif next_char == '\\':
+                    content_chars.append('\\')
+                    i += 2
+                    continue
+                elif next_char == 'r':
+                    content_chars.append('\r')
+                    i += 2
+                    continue
+                # Unknown escape - keep as is
+                content_chars.append(char)
+                i += 1
+                continue
+
+            # Check for unescaped quote - potential end
+            if char == '"':
+                # Look ahead to see if this is the end
+                rest = action_text[i+1:].lstrip()
+                if rest.startswith('}') or rest.startswith(','):
+                    # This is the end of the content
+                    break
+                # Embedded quote in raw content - keep it
+                content_chars.append(char)
+                i += 1
+                continue
+
+            # Regular character
+            content_chars.append(char)
+            i += 1
+
+        if content_chars:
+            return ''.join(content_chars)
+        return None
 
     def get_conversation_history(self) -> List[Content]:
         """Get the full conversation history."""
@@ -485,15 +577,50 @@ class MultimodalCodeActAgent(CodeActAgent):
                 )
             )
 
-        # Generate response from Gemini
+        # Generate response from Gemini with retry logic for transient errors
         generation_config = {
             "max_output_tokens": self.config.max_tokens,
             "temperature": self.config.temperature,
         }
-        response = self.model.generate_content(
-            self.conversation_history,
-            generation_config=generation_config,
-        )
+
+        response = None
+        last_error = None
+        retry_delay = INITIAL_RETRY_DELAY
+
+        for attempt in range(MAX_RETRIES):
+            try:
+                response = self.model.generate_content(
+                    self.conversation_history,
+                    generation_config=generation_config,
+                )
+                break  # Success, exit retry loop
+            except google_exceptions.ResourceExhausted as e:
+                last_error = e
+                if attempt < MAX_RETRIES - 1:
+                    logger.warning(
+                        f"Rate limited (429), retrying in {retry_delay:.1f}s "
+                        f"(attempt {attempt + 1}/{MAX_RETRIES})"
+                    )
+                    time.sleep(retry_delay)
+                    retry_delay = min(retry_delay * 2, MAX_RETRY_DELAY)
+                else:
+                    logger.error(f"Rate limit exceeded after {MAX_RETRIES} retries")
+                    raise
+            except google_exceptions.ServiceUnavailable as e:
+                last_error = e
+                if attempt < MAX_RETRIES - 1:
+                    logger.warning(
+                        f"Service unavailable (503), retrying in {retry_delay:.1f}s "
+                        f"(attempt {attempt + 1}/{MAX_RETRIES})"
+                    )
+                    time.sleep(retry_delay)
+                    retry_delay = min(retry_delay * 2, MAX_RETRY_DELAY)
+                else:
+                    logger.error(f"Service unavailable after {MAX_RETRIES} retries")
+                    raise
+
+        if response is None:
+            raise last_error or RuntimeError("Failed to generate response")
 
         response_text = response.text
 

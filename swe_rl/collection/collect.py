@@ -100,7 +100,20 @@ async def collect_trajectory(
             step += 1
 
         # Mark completion
-        success = info.get("tests_passed", False) and trajectory.final_visual_reward > 0.85
+        # Success requires:
+        # 1. Agent made some code changes (can't succeed without changing anything)
+        # 2. Tests passed
+        # 3. Visual reward above threshold
+        patch_info = info.get("patch_reward", {})
+        agent_made_changes = len(patch_info.get("agent_files", [])) > 0
+        tests_passed = info.get("tests_passed", False)
+        visual_ok = trajectory.final_visual_reward > 0.85
+
+        success = agent_made_changes and tests_passed and visual_ok
+
+        if not agent_made_changes and tests_passed:
+            logger.warning("Tests passed but agent made no code changes - not marking as success")
+
         trajectory.complete(success=success)
 
     except Exception as e:

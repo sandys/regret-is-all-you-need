@@ -22,6 +22,13 @@ from ..rewards.chromiumrl import (
     compute_chromiumrl_reward,
 )
 from ..rewards.composite import composite_reward, compute_multi_signal_reward
+from ..rewards.patch_similarity import compute_patch_similarity, PatchSimilarityReward
+from ..rewards.test_verification import (
+    run_verification_tests,
+    TestResult,
+    build_django_test_command,
+    parse_test_list,
+)
 from ..rewards.semantic_reward import (
     capture_accessibility_tree,
     compute_semantic_reward,
@@ -87,6 +94,9 @@ class SWEBenchVisualEnv:
         self.gold_accessibility_tree: Optional[list] = None
         self.current_accessibility_tree: Optional[list] = None
 
+        # Patch similarity storage (Meta SWE-RL)
+        self.gold_patch: Optional[str] = None
+
     async def reset(
         self,
         task: Task,
@@ -111,6 +121,7 @@ class SWEBenchVisualEnv:
         self.current_task = task
         self.step_count = 0
         self._started = True
+        self.gold_patch = task.patch  # Store gold patch for similarity computation
 
         logger.info(f"Resetting environment for task: {task.instance_id}")
 
@@ -121,6 +132,9 @@ class SWEBenchVisualEnv:
             self.image_builder.build_image(task)
 
         # 2. Start task container
+        # IMPORTANT: Override CMD to keep container alive for exec commands
+        # The Dockerfile CMD runs the dev server, but if it crashes the container exits
+        # Instead, we keep the container alive with 'sleep infinity' and start server separately
         container_name = f"task_{task.short_id}_{int(time.time())}"
         logger.info(f"Starting task container: {container_name}")
 
@@ -130,26 +144,31 @@ class SWEBenchVisualEnv:
             detach=True,
             network=self.config.docker.network,
             labels=get_task_container_labels("buggy"),
+            command=["sleep", "infinity"],  # Keep container alive
+            working_dir="/testbed",  # Set working directory for agent commands
         )
 
         # Wait for container to be running
         await self._wait_for_container_ready()
 
-        # 3. Wait for dev server to be ready
+        # 3. Start the dev server in the background
+        await self._start_dev_server()
+
+        # 4. Wait for dev server to be ready
         await self._wait_for_server_ready()
 
-        # 4. Setup CDP connection (reuse if already connected)
+        # 5. Setup CDP connection (reuse if already connected)
         if self.cdp is None:
             await self._setup_cdp()
 
-        # 5. Get or capture gold screenshot
+        # 6. Get or capture gold screenshot
         if gold_screenshot:
             self.gold_screenshot = gold_screenshot
         else:
             # Need to capture gold from fixed version
             self.gold_screenshot = await self._capture_gold_screenshot(task)
 
-        # 6. Navigate to task URL using WARMUP pattern
+        # 7. Navigate to task URL using WARMUP pattern
         # This is a DIFFERENT origin than gold, so we need to re-enable ChromiumRL
         task_url = self._get_task_url()
         cache_bust_url = f"{task_url}?_t={int(time.time() * 1000)}"
@@ -160,7 +179,7 @@ class SWEBenchVisualEnv:
         )
         logger.info("ChromiumRL enabled on buggy task renderer")
 
-        # 7. Capture initial observation
+        # 8. Capture initial observation
         observation = await self._capture_observation()
         observation["problem_statement"] = task.problem_statement
         observation["task_url"] = task_url
@@ -227,9 +246,19 @@ class SWEBenchVisualEnv:
                 url = action.get("url", self._get_task_url())
                 await self.cdp.navigate(url)
             elif action_type == "submit":
-                # Final submission - run tests and compute final reward
-                info["tests_passed"] = await self._run_tests()
+                # Final submission - run verification tests (FAIL_TO_PASS)
+                verification_result = await self._run_verification_tests()
+                info["verification"] = {
+                    "fail_to_pass_passed": verification_result.fail_to_pass_passed,
+                    "fail_to_pass_total": verification_result.fail_to_pass_total,
+                    "pass_rate": verification_result.fail_to_pass_rate,
+                    "is_resolved": verification_result.is_resolved,
+                    "issues": verification_result.issues,
+                }
+                info["tests_passed"] = verification_result.is_resolved
                 action_result["submitted"] = True
+                action_result["verification"] = info["verification"]
+                logger.info(f"Verification: {verification_result.fail_to_pass_passed}/{verification_result.fail_to_pass_total} tests pass (resolved={verification_result.is_resolved})")
             else:
                 logger.warning(f"Unknown action type: {action_type}")
                 action_result["error"] = f"Unknown action type: {action_type}"
@@ -306,6 +335,24 @@ class SWEBenchVisualEnv:
                 logger.warning(f"Failed to compute semantic reward: {e}")
                 semantic_reward = None
 
+        # Compute patch similarity reward (Meta SWE-RL)
+        patch_reward: Optional[PatchSimilarityReward] = None
+        if self.gold_patch:
+            try:
+                agent_diff = self._get_agent_diff()
+                patch_reward = compute_patch_similarity(self.gold_patch, agent_diff)
+                info["patch_reward"] = {
+                    "similarity": patch_reward.similarity,
+                    "file_similarities": patch_reward.file_similarities,
+                    "gold_files": patch_reward.gold_files,
+                    "agent_files": patch_reward.agent_files,
+                    "issues": patch_reward.issues,
+                }
+                logger.debug(f"Patch reward: {patch_reward.similarity:.4f}")
+            except Exception as e:
+                logger.warning(f"Failed to compute patch similarity: {e}")
+                patch_reward = None
+
         # Compute reward using multi-signal system when ChromiumRL is available
         if chromiumrl_reward:
             multi_reward = compute_multi_signal_reward(
@@ -322,12 +369,15 @@ class SWEBenchVisualEnv:
                 chromiumrl_cls=chromiumrl_reward.cls_attribution,
                 chromiumrl_compositor=chromiumrl_reward.compositor,
                 chromiumrl_touch=chromiumrl_reward.touch_fidelity,
+                # Patch similarity (Meta SWE-RL)
+                patch_similarity=patch_reward.similarity if patch_reward else 0.0,
             )
             reward = multi_reward.total
             info["multi_signal_reward"] = multi_reward.to_dict()
             logger.debug(f"Multi-signal reward: {reward:.4f} (visual={visual_reward:.4f}, "
                         f"semantic={multi_reward.semantic_total:.4f}, "
-                        f"chromiumrl={chromiumrl_reward.total:.4f})")
+                        f"chromiumrl={chromiumrl_reward.total:.4f}, "
+                        f"patch={multi_reward.patch_similarity:.4f})")
         else:
             # Fallback to legacy composite reward (should not happen with WootzApp)
             reward = composite_reward(
@@ -479,12 +529,163 @@ class SWEBenchVisualEnv:
 
         return exit_code == 0
 
+    async def _run_verification_tests(self) -> TestResult:
+        """
+        Run SWE-bench verification tests (FAIL_TO_PASS).
+
+        This is the core evaluation for SWE-bench Verified:
+        - FAIL_TO_PASS tests should fail before fix and pass after
+        - If ALL FAIL_TO_PASS tests pass, the task is resolved
+
+        Returns:
+            TestResult with pass rates and details
+        """
+        result = TestResult()
+
+        if not self.current_task or not self.task_container:
+            result.issues.append("No task or container")
+            return result
+
+        # Parse test lists from task
+        fail_to_pass = parse_test_list(self.current_task.fail_to_pass)
+        pass_to_pass = parse_test_list(self.current_task.pass_to_pass)
+
+        result.fail_to_pass_total = len(fail_to_pass)
+        result.pass_to_pass_total = len(pass_to_pass)
+
+        if not fail_to_pass:
+            result.issues.append("No FAIL_TO_PASS tests in task")
+            logger.warning(f"Task {self.current_task.instance_id} has no FAIL_TO_PASS tests")
+            return result
+
+        logger.info(f"Running {len(fail_to_pass)} verification tests...")
+
+        # Build test command based on repo
+        repo = self.current_task.repo
+        if repo == "django/django":
+            test_cmd = build_django_test_command(fail_to_pass)
+        else:
+            # Generic pytest command
+            test_args = " ".join(fail_to_pass)
+            test_cmd = f"python -m pytest {test_args} -v --tb=short 2>&1"
+
+        # Build the full command - test_cmd already has `cd /testbed &&` for Django
+        if repo == "django/django":
+            # Django test_cmd already has cd - just add timeout
+            full_cmd = f"timeout 300 {test_cmd.replace('cd /testbed && ', '')}"
+        else:
+            full_cmd = f"timeout 300 {test_cmd}"
+
+        logger.info(f"Verification test command: {full_cmd[:200]}...")
+
+        # Run tests with timeout
+        try:
+            exit_code, output = self.task_container.exec_run(
+                ["sh", "-c", full_cmd],
+                workdir="/testbed",
+            )
+
+            result.exit_code = exit_code
+            output_str = output.decode("utf-8") if isinstance(output, bytes) else str(output)
+            result.raw_output = output_str[:10000]  # Truncate for logging
+
+            # Log first/last few lines of output for debugging
+            output_lines = output_str.strip().split('\n')
+            if output_lines:
+                logger.debug(f"Test output (first 3 lines): {output_lines[:3]}")
+                logger.debug(f"Test output (last 3 lines): {output_lines[-3:]}")
+            logger.debug(f"Test exit code: {exit_code}")
+
+            # Count actual tests run (Django runs whole modules, may be more than 439)
+            actual_tests_run = self._count_total_tests(output_str, repo)
+            if actual_tests_run > result.fail_to_pass_total:
+                # Update total to reflect actual tests run by modules
+                logger.debug(f"Modules ran {actual_tests_run} tests (metadata had {result.fail_to_pass_total} test methods)")
+                result.fail_to_pass_total = actual_tests_run
+
+            if exit_code == 0:
+                # All tests passed!
+                result.fail_to_pass_passed = actual_tests_run
+                logger.info(f"✓ ALL {actual_tests_run} tests pass!")
+            else:
+                # Parse output to count passed tests
+                result.fail_to_pass_passed = self._count_passed_tests(output_str, repo)
+                logger.info(f"FAIL_TO_PASS: {result.fail_to_pass_passed}/{actual_tests_run} tests pass")
+
+        except Exception as e:
+            result.issues.append(f"Test execution error: {str(e)}")
+            logger.error(f"Verification test execution failed: {e}")
+
+        return result
+
+    def _count_total_tests(self, output: str, repo: str) -> int:
+        """Parse test output to count total tests run."""
+        import re
+
+        # Django: "Ran X tests in Y.YYYs"
+        match = re.search(r"Ran (\d+) test", output)
+        return int(match.group(1)) if match else 0
+
+    def _count_passed_tests(self, output: str, repo: str) -> int:
+        """Parse test output to count passed tests."""
+        import re
+
+        if repo == "django/django":
+            # Django format: "Ran X tests" + "OK" or "FAILED (failures=N)"
+            if "OK" in output and "FAILED" not in output:
+                match = re.search(r"Ran (\d+) test", output)
+                return int(match.group(1)) if match else 0
+            else:
+                # Some tests failed
+                match = re.search(r"Ran (\d+) test", output)
+                total = int(match.group(1)) if match else 0
+                failures = 0
+                errors = 0
+                fail_match = re.search(r"failures=(\d+)", output)
+                err_match = re.search(r"errors=(\d+)", output)
+                if fail_match:
+                    failures = int(fail_match.group(1))
+                if err_match:
+                    errors = int(err_match.group(1))
+                return max(0, total - failures - errors)
+        else:
+            # Pytest format
+            match = re.search(r"(\d+) passed", output)
+            return int(match.group(1)) if match else 0
+
     async def _compute_test_reward(self) -> float:
-        """Compute test-based reward (0.0 to 1.0)."""
-        # For now, simple binary reward from test pass/fail
-        # Could be enhanced to parse test output for pass ratio
-        passed = await self._run_tests()
-        return 1.0 if passed else 0.0
+        """Compute test-based reward (0.0 to 1.0) using verification tests."""
+        # Use verification tests (FAIL_TO_PASS) for accurate reward
+        result = await self._run_verification_tests()
+
+        if result.fail_to_pass_total == 0:
+            # No verification tests available - fall back to generic tests
+            passed = await self._run_tests()
+            return 1.0 if passed else 0.0
+
+        # Return the pass rate of FAIL_TO_PASS tests
+        return result.fail_to_pass_rate
+
+    def _get_agent_diff(self) -> str:
+        """Get git diff from task container showing agent's code changes."""
+        if not self.task_container:
+            return ""
+
+        try:
+            exit_code, output = self.task_container.exec_run(
+                ["git", "diff"],
+                workdir="/testbed",
+            )
+
+            if exit_code != 0:
+                logger.warning(f"git diff failed with exit code {exit_code}")
+                return ""
+
+            diff_str = output.decode("utf-8") if isinstance(output, bytes) else str(output)
+            return diff_str
+        except Exception as e:
+            logger.warning(f"Failed to get agent diff: {e}")
+            return ""
 
     async def _capture_gold_screenshot(self, task: Task) -> str:
         """
@@ -502,15 +703,25 @@ class SWEBenchVisualEnv:
         gold_image = self.image_builder.build_gold_image(task)
 
         # Start temporary gold container
+        # Use sleep infinity to keep container alive, start server in background
         gold_container = self.docker_client.containers.run(
             gold_image,
             name=f"gold_{task.short_id}_{int(time.time())}",
             detach=True,
             network=self.config.docker.network,
             labels=get_task_container_labels("gold"),
+            command=["sleep", "infinity"],  # Keep container alive
         )
 
         try:
+            # Start dev server in background
+            serve_cmd = task.serve_cmd
+            if serve_cmd:
+                workdir = "/testproject" if task.repo == "django/django" else "/testbed"
+                bg_cmd = f"cd {workdir} && nohup {serve_cmd} > /tmp/server.log 2>&1 &"
+                gold_container.exec_run(["sh", "-c", bg_cmd], workdir=workdir)
+                await asyncio.sleep(2)  # Give server time to start
+
             # Get container IP for Android Chrome access
             gold_ip = self._get_container_ip(gold_container)
             if not gold_ip:
@@ -621,6 +832,37 @@ class SWEBenchVisualEnv:
             await asyncio.sleep(0.5)
 
         raise RuntimeError(f"Container failed to start: {self.task_container.status}")
+
+    async def _start_dev_server(self):
+        """Start the development server in the background inside the container."""
+        if not self.current_task or not self.task_container:
+            return
+
+        # Get serve command from task config
+        serve_cmd = self.current_task.serve_cmd
+        if not serve_cmd:
+            logger.warning("No serve_cmd configured for task")
+            return
+
+        # Start server in background using nohup
+        # The server runs in /testproject for Django tasks
+        workdir = "/testproject" if self.current_task.repo == "django/django" else "/testbed"
+
+        # Use nohup to keep server running after exec returns
+        bg_cmd = f"cd {workdir} && nohup {serve_cmd} > /tmp/server.log 2>&1 &"
+
+        logger.info(f"Starting dev server: {serve_cmd}")
+        exit_code, output = self.task_container.exec_run(
+            ["sh", "-c", bg_cmd],
+            workdir=workdir,
+        )
+
+        if exit_code != 0:
+            output_str = output.decode("utf-8") if isinstance(output, bytes) else str(output)
+            logger.warning(f"Dev server start may have failed: {output_str}")
+
+        # Give server time to start
+        await asyncio.sleep(2)
 
     async def _wait_for_server_ready(self, timeout: float = 60.0):
         """Wait for the task's dev server to be ready."""
