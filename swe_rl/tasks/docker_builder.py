@@ -757,49 +757,6 @@ CMD ["/bin/sh", "-c", "{task.serve_cmd} || npm start -- --port {task.serve_port}
                 logger.error(f"Failed to build gold image for {task.instance_id}: {e}")
                 raise
 
-    def run_container(
-        self,
-        image_name: str,
-        container_name: Optional[str] = None,
-        detach: bool = True,
-        auto_remove: bool = False,
-    ) -> docker.models.containers.Container:
-        """
-        Run a container from a task image.
-
-        Args:
-            image_name: Image to run
-            container_name: Optional container name
-            detach: Run in background
-            auto_remove: Remove container when stopped
-
-        Returns:
-            Container object
-        """
-        return self.docker_client.containers.run(
-            image_name,
-            name=container_name,
-            detach=detach,
-            network=self.network,
-            auto_remove=auto_remove,
-            labels=get_compose_labels(SERVICE_TASK_RUNNER),
-        )
-
-    def cleanup_image(self, task: Task):
-        """
-        Remove the image for a task.
-
-        Args:
-            task: Task to cleanup
-        """
-        image_name = self.get_image_name(task)
-        try:
-            self.docker_client.images.remove(image_name, force=True)
-            logger.info(f"Removed image {image_name}")
-        except ImageNotFound:
-            pass
-
-
 def main():
     """CLI for building task images."""
     import argparse

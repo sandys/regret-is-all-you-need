@@ -230,13 +230,50 @@ class OpenHandsAgent:
 
     def _get_swebench_image(self, instance_id: str) -> str:
         """
-        Get the SWE-bench Docker image name for an instance.
+        Get or build a Docker image for an instance.
 
-        SWE-bench images are pre-built and available on DockerHub.
-        Format: sweb.eval.x86_64.{instance_id}:latest
+        Priority:
+        1. Check if local tasks/{instance_id}/Dockerfile exists -> build locally
+        2. Fall back to DockerHub swebench/sweb.eval.x86_64.* images
+
+        Returns:
+            Image name (either local or DockerHub)
         """
-        # Normalize instance_id for Docker image name
-        # Replace __ with - for image compatibility
+        from swe_rl.tasks.docker_builder import get_tasks_dir
+
+        tasks_dir = get_tasks_dir()
+        task_dir = tasks_dir / instance_id
+        dockerfile_path = task_dir / "Dockerfile"
+
+        if dockerfile_path.exists():
+            # Build locally from task directory
+            local_image_name = f"swe-rl/{instance_id.lower()}:latest"
+
+            try:
+                # Check if image already exists
+                self.docker_client.images.get(local_image_name)
+                logger.info(f"Using existing local image: {local_image_name}")
+                return local_image_name
+            except docker.errors.ImageNotFound:
+                pass
+
+            # Build the image
+            logger.info(f"Building local image from {dockerfile_path}")
+            try:
+                image, build_logs = self.docker_client.images.build(
+                    path=str(task_dir),
+                    dockerfile="Dockerfile",
+                    tag=local_image_name,
+                    rm=True,
+                    forcerm=True,
+                )
+                logger.info(f"Built local image: {local_image_name}")
+                return local_image_name
+            except Exception as e:
+                logger.error(f"Failed to build local image: {e}")
+                # Fall through to DockerHub fallback
+
+        # Fall back to DockerHub SWE-bench images
         normalized = instance_id.replace("__", "-").lower()
         return f"swebench/sweb.eval.x86_64.{normalized}:latest"
 

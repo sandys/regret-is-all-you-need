@@ -30,6 +30,47 @@ from .logging_config import setup_detailed_logging
 logger = logging.getLogger(__name__)
 
 
+def get_available_local_tasks() -> List[str]:
+    """Get list of task IDs that have local Dockerfiles in tasks/ directory."""
+    from swe_rl.tasks.docker_builder import get_tasks_dir
+
+    tasks_dir = get_tasks_dir()
+    if not tasks_dir.exists():
+        return []
+
+    available = []
+    for task_dir in tasks_dir.iterdir():
+        if task_dir.is_dir() and (task_dir / "Dockerfile").exists():
+            available.append(task_dir.name)
+
+    return sorted(available)
+
+
+def filter_to_local_tasks(
+    instances: List[Dict[str, Any]],
+    available_tasks: List[str],
+) -> List[Dict[str, Any]]:
+    """Filter instances to only those with local Dockerfiles."""
+    available_set = set(available_tasks)
+    filtered = []
+    skipped = []
+
+    for instance in instances:
+        instance_id = instance.get("instance_id", "")
+        if instance_id in available_set:
+            filtered.append(instance)
+        else:
+            skipped.append(instance_id)
+
+    if skipped:
+        logger.warning(
+            f"Skipping {len(skipped)} instances without local Dockerfiles: "
+            f"{skipped[:5]}{'...' if len(skipped) > 5 else ''}"
+        )
+
+    return filtered
+
+
 def load_swebench_dataset(
     dataset: str = "princeton-nlp/SWE-bench_Verified",
     split: str = "test",
@@ -160,8 +201,14 @@ def cli():
 )
 @click.option(
     "--docker-network",
-    default="swe-rl-net",
-    help="Docker network for containers",
+    default=None,
+    help="Docker network for containers (default: from DOCKER_NETWORK env)",
+)
+@click.option(
+    "--local-only", "-l",
+    is_flag=True,
+    default=True,
+    help="Only evaluate tasks with local Dockerfiles (default: True)",
 )
 def evaluate(
     dataset: str,
@@ -176,6 +223,7 @@ def evaluate(
     cdp_url: Optional[str],
     android_container: Optional[str],
     docker_network: str,
+    local_only: bool,
 ):
     """
     Run OpenHands evaluation on SWE-bench with multi-signal rewards.
@@ -206,24 +254,68 @@ def evaluate(
     logger.info(f"Model: {model}")
     logger.info(f"Output: {output}")
 
-    # Get CDP URL from environment if not provided
+    # Get settings from environment if not provided
     cdp_url = cdp_url or os.environ.get("CDP_URL", "http://android-world:9224")
     android_container = android_container or os.environ.get("ANDROID_CONTAINER", "android-world")
+    docker_network = docker_network or os.environ.get("DOCKER_NETWORK", "openhands-swe-rl")
 
     logger.info(f"CDP URL: {cdp_url}")
     logger.info(f"Android Container: {android_container}")
+    logger.info(f"Docker Network: {docker_network}")
 
-    # Load dataset
-    instances = load_swebench_dataset(
-        dataset=dataset,
-        split=split,
-        limit=limit,
-        task=task,
-    )
+    # Get available local tasks
+    available_tasks = get_available_local_tasks()
+    logger.info(f"Available local task directories: {len(available_tasks)}")
+    if available_tasks:
+        logger.info(f"Local tasks: {available_tasks}")
+
+    # If local_only mode and no specific task, use local tasks directly
+    if local_only and not task:
+        if not available_tasks:
+            logger.error("No local task directories found. Run './run build N' first.")
+            sys.exit(1)
+
+        # Load from local tasks instead of HuggingFace
+        logger.info(f"Local-only mode: using {len(available_tasks)} local task directories")
+        instances = []
+        for task_id in available_tasks[:limit] if limit else available_tasks:
+            # Load metadata from task directory
+            from swe_rl.tasks.docker_builder import get_tasks_dir
+            task_dir = get_tasks_dir() / task_id
+            metadata_path = task_dir / "metadata.json"
+
+            if metadata_path.exists():
+                with open(metadata_path) as f:
+                    metadata = json.load(f)
+                instances.append(metadata)
+            else:
+                # Minimal instance for tasks without metadata
+                instances.append({
+                    "instance_id": task_id,
+                    "problem_statement": f"Fix the issue in {task_id}",
+                    "patch": "",
+                    "FAIL_TO_PASS": "[]",
+                    "PASS_TO_PASS": "[]",
+                    "repo": task_id.split("__")[0].replace("-", "/"),
+                })
+    else:
+        # Load from HuggingFace dataset
+        instances = load_swebench_dataset(
+            dataset=dataset,
+            split=split,
+            limit=limit,
+            task=task,
+        )
+
+        # Filter to local tasks if local_only
+        if local_only and instances:
+            instances = filter_to_local_tasks(instances, available_tasks)
 
     if not instances:
-        logger.error("No instances to evaluate")
+        logger.error("No instances to evaluate. Either no local tasks found or all filtered out.")
         sys.exit(1)
+
+    logger.info(f"Evaluating {len(instances)} instances")
 
     # Create agent
     agent = OpenHandsAgent(
