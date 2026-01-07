@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 # Dockerfile.ray-worker
 # Ray worker with Docker-in-Docker support for SWE-RL training
 #
@@ -12,7 +13,7 @@ FROM rayproject/ray:2.40.0-py312-cu121
 LABEL maintainer="SWE-RL Team"
 LABEL description="Ray worker for SkyRL training with Docker-in-Docker"
 
-# Install system dependencies
+# Install system dependencies (as root)
 USER root
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -26,31 +27,35 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     vim \
     && rm -rf /var/lib/apt/lists/*
 
+# Install uv for faster package installation (as root)
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+ENV PATH="/root/.local/bin:${PATH}"
+
 # Add ray user to docker group for socket access
 RUN groupadd -f docker && usermod -aG docker ray
 
-# Switch back to ray user
-USER ray
-WORKDIR /home/ray
-
-# Create app directory
+# Create app directory (as root, will chown later)
 RUN mkdir -p /home/ray/app
 WORKDIR /home/ray/app
 
-# Copy project files
-COPY --chown=ray:ray pyproject.toml .
-COPY --chown=ray:ray README.md .
-COPY --chown=ray:ray swe_rl/ ./swe_rl/
-COPY --chown=ray:ray scripts/ ./scripts/
-COPY --chown=ray:ray configs/ ./configs/
+# Copy project files (as root)
+COPY pyproject.toml .
+COPY README.md .
+COPY swe_rl/ ./swe_rl/
+COPY scripts/ ./scripts/
+COPY configs/ ./configs/
 
-# Install Python dependencies
-RUN pip install --no-cache-dir -e .
+# Install Python dependencies using uv (as root, to system Python)
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system -e . && \
+    uv pip install --system wandb tensorboard
 
-# Install additional SkyRL dependencies
-RUN pip install --no-cache-dir \
-    wandb \
-    tensorboard
+# Change ownership of app directory to ray user
+RUN chown -R ray:ray /home/ray/app
+
+# Switch back to ray user
+USER ray
+WORKDIR /home/ray/app
 
 # Environment variables
 ENV PYTHONPATH="/home/ray/app:${PYTHONPATH}"

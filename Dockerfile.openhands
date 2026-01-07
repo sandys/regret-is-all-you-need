@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 # Dockerfile.openhands
 # OpenHands SWE-bench evaluation with multi-signal rewards
 #
@@ -30,34 +31,39 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-# Create non-root user
-RUN useradd -m -s /bin/bash openhands \
-    && groupadd -f docker \
-    && usermod -aG docker openhands
+# Install uv for faster package installation (as root)
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+ENV PATH="/root/.local/bin:${PATH}"
 
-# Switch to openhands user
-USER openhands
-WORKDIR /home/openhands
-
-# Create app directory structure
+# Create app directory structure (as root, will chown later)
 RUN mkdir -p /home/openhands/app \
     && mkdir -p /home/openhands/app/output \
     && mkdir -p /home/openhands/app/tasks
 
 WORKDIR /home/openhands/app
 
-# Copy project files
-COPY --chown=openhands:openhands pyproject.toml .
-COPY --chown=openhands:openhands README.md .
-COPY --chown=openhands:openhands swe_rl/ ./swe_rl/
-COPY --chown=openhands:openhands scripts/ ./scripts/
+# Copy project files (as root)
+COPY pyproject.toml .
+COPY README.md .
+COPY swe_rl/ ./swe_rl/
+COPY scripts/ ./scripts/
 
-# Upgrade pip
-RUN pip install --no-cache-dir --upgrade pip
-
-# Install Python dependencies
+# Install Python dependencies using uv (as root, to system Python)
 # Note: openhands-ai is included in pyproject.toml
-RUN pip install --no-cache-dir -e .
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system -e .
+
+# Create non-root user
+RUN useradd -m -s /bin/bash openhands \
+    && groupadd -f docker \
+    && usermod -aG docker openhands
+
+# Change ownership of app directory to openhands user
+RUN chown -R openhands:openhands /home/openhands
+
+# Switch to openhands user
+USER openhands
+WORKDIR /home/openhands/app
 
 # Environment variables
 ENV PYTHONPATH="/home/openhands/app:${PYTHONPATH}"

@@ -1,4 +1,4 @@
-
+# syntax=docker/dockerfile:1.7
 FROM python:3.11-slim
 
 # Install git, patch, and system dependencies
@@ -14,6 +14,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
+# Install uv for faster package installation
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+ENV PATH="/root/.local/bin:${PATH}"
+
 WORKDIR /testbed
 
 # Try shallow clone first, fall back to full clone if commit is orphaned
@@ -23,11 +27,9 @@ RUN git init && \
     (echo "Shallow clone failed, doing full clone..." && \
      git fetch origin && git checkout e7fd69d051eaa67cb17f172a39b57253e9cb831a)
 
-# Upgrade pip
-RUN pip install --upgrade pip setuptools wheel
-
-# Install Django and dependencies
-RUN pip install -e '.[argon2]' && pip install tblib
+# Install Django and dependencies using uv (faster than pip)
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system -e '.[argon2]' tblib
 
 # Create a minimal test project for visual testing
 RUN mkdir -p /testproject
