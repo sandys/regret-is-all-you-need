@@ -1,0 +1,158 @@
+# docker-compose.skyrl.yml
+# SkyRL training infrastructure with Ray + multi-signal rewards
+#
+# Architecture:
+#   - ray-head: Ray cluster head with env_lock resource control
+#   - skyrl-worker: Generator workers (use multiple for parallel)
+#   - android-world: Android emulator for ChromiumRL rewards
+#
+# Sequential vs Parallel:
+#   Sequential: ENV_LOCK_COUNT=1 (default)
+#   Parallel:   ENV_LOCK_COUNT=N (requires N android emulators)
+#
+# Usage:
+#   # Start stack (sequential mode)
+#   docker compose -f docker-compose.skyrl.yml up -d
+#
+#   # Run training
+#   docker compose -f docker-compose.skyrl.yml run skyrl-worker \
+#     python -m swe_rl.skyrl.train --config configs/swebench.yaml
+#
+#   # Parallel mode (4 concurrent rollouts)
+#   ENV_LOCK_COUNT=4 docker compose -f docker-compose.skyrl.yml up -d
+
+services:
+  # ============================================
+  # Ray Head Node
+  # ============================================
+  ray-head:
+    build:
+      context: .
+      dockerfile: Dockerfile.ray-worker
+    container_name: ray-head
+    hostname: ray-head
+    command: >
+      ray start --head
+      --port=6379
+      --dashboard-host=0.0.0.0
+      --dashboard-port=8265
+      --resources='{"env_lock": ${ENV_LOCK_COUNT:-1}}'
+      --block
+    ports:
+      - "6379:6379"      # Ray client port
+      - "8265:8265"      # Ray dashboard
+    environment:
+      - RAY_ADDRESS=ray-head:6379
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./tasks:/home/ray/app/tasks:ro
+      - ./output:/home/ray/app/output
+      - ./secrets:/home/ray/app/secrets:ro
+    networks:
+      - skyrl-net
+    deploy:
+      resources:
+        limits:
+          memory: 8G
+
+  # ============================================
+  # SkyRL Worker (Generator)
+  # ============================================
+  skyrl-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.ray-worker
+    container_name: skyrl-worker
+    hostname: skyrl-worker
+    # Don't start automatically - used for running commands
+    profiles: ["worker"]
+    stdin_open: true
+    tty: true
+    environment:
+      - RAY_ADDRESS=ray-head:6379
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - CDP_URL=http://android-world:9224
+      - DOCKER_NETWORK=skyrl-net
+      - ANDROID_CONTAINER=android-world
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./tasks:/home/ray/app/tasks:ro
+      - ./output:/home/ray/app/output
+      - ./secrets:/home/ray/app/secrets:ro
+      - ./configs:/home/ray/app/configs:ro
+    depends_on:
+      - ray-head
+      - android-world
+    networks:
+      - skyrl-net
+
+  # ============================================
+  # Android Emulator for ChromiumRL Rewards
+  # ============================================
+  android-world:
+    build:
+      context: ./android_world
+      dockerfile: Dockerfile
+    container_name: android-world
+    hostname: android-world
+    privileged: true
+    devices:
+      - /dev/kvm:/dev/kvm
+    ports:
+      - "9224:9224"      # CDP port (exposed for debugging)
+      - "5554:5554"      # ADB port
+    environment:
+      - BROWSER=wootzapp
+      - CDP_PORT=9224
+      - CDP_SOCKET_NAME=wootzapp_world_devtools
+    networks:
+      - skyrl-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9224/json/version"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 180s  # Android emulator needs time to boot
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+        reservations:
+          memory: 2G
+
+networks:
+  skyrl-net:
+    name: skyrl-net
+    driver: bridge
+
+
+# =============================================================================
+# Multi-Emulator Configuration (for parallel execution)
+# =============================================================================
+# To run N parallel rollouts, you need N Android emulators.
+# Use this pattern to scale:
+#
+# 1. Create android-world-1, android-world-2, etc. services
+# 2. Set ENV_LOCK_COUNT=N
+# 3. Configure generators to use different emulators
+#
+# Example for 2 parallel rollouts:
+#
+#   android-world-1:
+#     extends:
+#       service: android-world
+#     container_name: android-world-1
+#     ports:
+#       - "9225:9224"
+#
+#   android-world-2:
+#     extends:
+#       service: android-world
+#     container_name: android-world-2
+#     ports:
+#       - "9226:9224"
+#
+# Then configure generator actors to target specific emulators:
+#   GeneratorConfig(task_id="task1", cdp_url="http://android-world-1:9224")
+#   GeneratorConfig(task_id="task2", cdp_url="http://android-world-2:9224")
