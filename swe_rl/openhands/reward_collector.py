@@ -324,7 +324,7 @@ class RewardCollector:
     def __init__(
         self,
         cdp_url: str = "http://android-world:9224",
-        docker_network: str = "swe-rl-net",
+        docker_network: str = "openhands-swe-rl",
         android_container_name: str = "android-world",
         emulator_warmup_seconds: int = 60,
     ):

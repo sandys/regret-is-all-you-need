@@ -51,7 +51,7 @@ class OpenHandsAgent:
         model: str = "claude-sonnet-4-20250514",
         max_iterations: int = 100,
         timeout_seconds: int = 1800,  # 30 minutes
-        docker_network: str = "swe-rl-net",
+        docker_network: str = "openhands-swe-rl",
         workspace_dir: Optional[str] = None,
     ):
         """
