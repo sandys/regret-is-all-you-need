@@ -14,42 +14,82 @@ from skimage.metrics import structural_similarity as ssim
 logger = logging.getLogger(__name__)
 
 
-def compute_screenshot_similarity(gold_b64: str, current_b64: str) -> float:
+class VisualRewardError(Exception):
+    """Raised when visual reward computation fails."""
+    pass
+
+
+def compute_screenshot_similarity(
+    gold_b64: str,
+    current_b64: str,
+    strict: bool = True,
+) -> float:
     """
     Compute visual similarity between screenshots using SSIM.
 
     Args:
         gold_b64: Base64-encoded gold (reference) screenshot
         current_b64: Base64-encoded current screenshot to compare
+        strict: If True, raise exception on error instead of returning 0.0
 
     Returns:
         Similarity score from 0.0 to 1.0 (1.0 = identical)
+
+    Raises:
+        VisualRewardError: If computation fails and strict=True
     """
-    if not gold_b64 or not current_b64:
+    # Validate inputs
+    if not gold_b64:
+        msg = "Gold screenshot is empty/None - cannot compute visual reward"
+        logger.error(f"[Visual Reward] ERROR: {msg}")
+        if strict:
+            raise VisualRewardError(msg)
+        return 0.0
+
+    if not current_b64:
+        msg = "Current screenshot is empty/None - cannot compute visual reward"
+        logger.error(f"[Visual Reward] ERROR: {msg}")
+        if strict:
+            raise VisualRewardError(msg)
         return 0.0
 
     try:
         # Decode images
+        logger.debug(f"[Visual Reward] Decoding gold screenshot ({len(gold_b64)} chars)")
         gold_img = Image.open(BytesIO(base64.b64decode(gold_b64)))
+        logger.debug(f"[Visual Reward] Gold image size: {gold_img.size}, mode: {gold_img.mode}")
+
+        logger.debug(f"[Visual Reward] Decoding current screenshot ({len(current_b64)} chars)")
         current_img = Image.open(BytesIO(base64.b64decode(current_b64)))
+        logger.debug(f"[Visual Reward] Current image size: {current_img.size}, mode: {current_img.mode}")
 
         # Resize to match if needed (using gold as reference)
         if gold_img.size != current_img.size:
+            logger.info(f"[Visual Reward] Resizing current {current_img.size} -> gold {gold_img.size}")
             current_img = current_img.resize(gold_img.size, Image.LANCZOS)
 
         # Convert to numpy arrays
         gold_arr = np.array(gold_img.convert("RGB"))
         current_arr = np.array(current_img.convert("RGB"))
 
+        logger.debug(f"[Visual Reward] Array shapes: gold={gold_arr.shape}, current={current_arr.shape}")
+
         # SSIM (perceptual similarity)
         # channel_axis=2 for RGB images
         score = ssim(gold_arr, current_arr, channel_axis=2, data_range=255)
 
         # Ensure we don't return negative (SSIM can technically be -1 to 1)
-        return max(0.0, float(score))
+        final_score = max(0.0, float(score))
+
+        logger.info(f"[Visual Reward] SSIM score: {final_score:.4f} (raw={score:.4f})")
+
+        return final_score
 
     except Exception as e:
-        logger.error(f"Error computing visual reward: {e}")
+        msg = f"Error computing visual reward: {e}"
+        logger.error(f"[Visual Reward] ERROR: {msg}")
+        if strict:
+            raise VisualRewardError(msg) from e
         return 0.0
 
 

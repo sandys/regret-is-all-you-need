@@ -291,10 +291,17 @@ class SWEBenchVisualEnv:
 
         if self.config.environment.capture_screenshots:
             current_screenshot = observation.get("screenshot", "")
-            visual_reward = compute_screenshot_similarity(self.gold_screenshot, current_screenshot)
+            # NOTE: strict=True - will raise exception if computation fails
+            visual_reward = compute_screenshot_similarity(
+                self.gold_screenshot,
+                current_screenshot,
+                strict=True,  # FAIL FAST if visual reward computation fails
+            )
             info["visual_reward"] = visual_reward
+            logger.info(f"[Reward] Visual reward (SSIM): {visual_reward:.4f}")
 
             # Compute ChromiumRL reward comparing gold vs current signals
+            # NOTE: ChromiumRL signals are collected with strict=True during reset()
             if self.gold_chromiumrl_signals and self.current_chromiumrl_signals:
                 chromiumrl_reward = compute_chromiumrl_reward(
                     before_signals=self.gold_chromiumrl_signals,
@@ -307,6 +314,17 @@ class SWEBenchVisualEnv:
                     "touch_fidelity": chromiumrl_reward.touch_fidelity,
                     "total": chromiumrl_reward.total,
                 }
+                logger.info(
+                    f"[Reward] ChromiumRL reward: total={chromiumrl_reward.total:.4f} "
+                    f"(layout={chromiumrl_reward.layout_timing:.2f}, cls={chromiumrl_reward.cls_attribution:.2f}, "
+                    f"compositor={chromiumrl_reward.compositor:.2f}, touch={chromiumrl_reward.touch_fidelity:.2f})"
+                )
+            else:
+                # Log warning about missing ChromiumRL signals
+                if not self.gold_chromiumrl_signals:
+                    logger.warning("[Reward] WARNING: gold_chromiumrl_signals is None - ChromiumRL reward skipped")
+                if not self.current_chromiumrl_signals:
+                    logger.warning("[Reward] WARNING: current_chromiumrl_signals is None - ChromiumRL reward skipped")
 
         # Run tests for test reward (optionally on every step)
         if action_type == "submit" or self.step_count % 5 == 0:
@@ -314,26 +332,30 @@ class SWEBenchVisualEnv:
             info["test_reward"] = test_reward
 
         # Compute semantic reward from accessibility tree comparison
+        # NOTE: strict=True - will raise exception if computation fails
         semantic_reward: Optional[SemanticReward] = None
         if self.gold_accessibility_tree and self.current_accessibility_tree:
-            try:
-                semantic_reward = compute_semantic_reward(
-                    gold_nodes=self.gold_accessibility_tree,
-                    current_nodes=self.current_accessibility_tree,
-                )
-                info["semantic_reward"] = {
-                    "role_distribution": semantic_reward.role_distribution,
-                    "text_content": semantic_reward.text_content,
-                    "interactive_elements": semantic_reward.interactive_elements,
-                    "landmarks": semantic_reward.landmark_coverage,
-                    "hierarchical": semantic_reward.hierarchical_structure,
-                    "form_state": semantic_reward.form_state,
-                    "total": semantic_reward.total,
-                }
-                logger.debug(f"Semantic reward: {semantic_reward.total:.4f}")
-            except Exception as e:
-                logger.warning(f"Failed to compute semantic reward: {e}")
-                semantic_reward = None
+            semantic_reward = compute_semantic_reward(
+                gold_nodes=self.gold_accessibility_tree,
+                current_nodes=self.current_accessibility_tree,
+                strict=True,  # FAIL FAST if semantic reward computation fails
+            )
+            info["semantic_reward"] = {
+                "role_distribution": semantic_reward.role_distribution,
+                "text_content": semantic_reward.text_content,
+                "interactive_elements": semantic_reward.interactive_elements,
+                "landmarks": semantic_reward.landmark_coverage,
+                "hierarchical": semantic_reward.hierarchical_structure,
+                "form_state": semantic_reward.form_state,
+                "total": semantic_reward.total,
+            }
+            logger.info(f"[Reward] Semantic reward: {semantic_reward.total:.4f}")
+        else:
+            # Log warning but don't fail - some pages may not have accessibility trees
+            if not self.gold_accessibility_tree:
+                logger.warning("[Reward] WARNING: gold_accessibility_tree is None - semantic reward skipped")
+            if not self.current_accessibility_tree:
+                logger.warning("[Reward] WARNING: current_accessibility_tree is None - semantic reward skipped")
 
         # Compute patch similarity reward (Meta SWE-RL)
         patch_reward: Optional[PatchSimilarityReward] = None
@@ -411,27 +433,30 @@ class SWEBenchVisualEnv:
                 observation["screenshot"] = await self.cdp.capture_screenshot()
 
                 # Collect current ChromiumRL signals for reward computation
-                self.current_chromiumrl_signals = await collect_all_chromiumrl_signals(self.cdp)
+                # NOTE: strict=True - will raise exception if signal collection fails
+                self.current_chromiumrl_signals = await collect_all_chromiumrl_signals(
+                    self.cdp,
+                    strict=True,  # FAIL FAST if ChromiumRL signal collection fails
+                )
 
                 # Log signal capture for debugging
                 if self.current_chromiumrl_signals:
                     layers = len(self.current_chromiumrl_signals.get('compositor_layers', []))
                     elements = len(self.current_chromiumrl_signals.get('layout_elements', []))
                     gpu = self.current_chromiumrl_signals.get('total_gpu_memory', 0) / 1024
-                    logger.debug(f"ChromiumRL signals: layers={layers}, elements={elements}, GPU={gpu:.1f}KB")
+                    logger.info(f"[Observation] ChromiumRL signals: layers={layers}, elements={elements}, GPU={gpu:.1f}KB")
 
                 # Collect current accessibility tree for semantic reward computation
-                try:
-                    self.current_accessibility_tree = await capture_accessibility_tree(self.cdp)
-                    if self.current_accessibility_tree:
-                        logger.debug(f"Captured accessibility tree: {len(self.current_accessibility_tree)} nodes")
-                except Exception as e:
-                    logger.warning(f"Failed to capture accessibility tree: {e}")
-                    self.current_accessibility_tree = None
+                # NOTE: Let exceptions propagate - semantic reward needs valid accessibility tree
+                self.current_accessibility_tree = await capture_accessibility_tree(self.cdp)
+                if self.current_accessibility_tree:
+                    logger.info(f"[Observation] Captured accessibility tree: {len(self.current_accessibility_tree)} nodes")
+                else:
+                    logger.warning("[Observation] Accessibility tree capture returned None/empty")
             except Exception as e:
-                logger.error(f"Failed to capture screenshot/signals: {e}")
-                observation["screenshot"] = ""
-                self.current_chromiumrl_signals = None
+                # Re-raise critical errors - don't silently fail on reward computation errors
+                logger.error(f"[Observation] CRITICAL: Failed to capture screenshot/signals: {e}")
+                raise  # FAIL FAST - don't silently return empty data
 
         return observation
 
@@ -742,22 +767,23 @@ class SWEBenchVisualEnv:
             gold_screenshot = await self.cdp.capture_screenshot()
 
             # Collect gold ChromiumRL signals for reward comparison
-            self.gold_chromiumrl_signals = await collect_all_chromiumrl_signals(self.cdp)
+            # NOTE: strict=True - will raise exception if signal collection fails
+            self.gold_chromiumrl_signals = await collect_all_chromiumrl_signals(
+                self.cdp,
+                strict=True,  # FAIL FAST if ChromiumRL signal collection fails
+            )
             logger.info(f"Collected gold ChromiumRL signals: CLS={self.gold_chromiumrl_signals.get('total_cls', 0):.4f}, "
                        f"GPU={self.gold_chromiumrl_signals.get('total_gpu_memory', 0) / 1024:.1f}KB, "
                        f"Layers={len(self.gold_chromiumrl_signals.get('compositor_layers', []))}, "
                        f"Elements={len(self.gold_chromiumrl_signals.get('layout_elements', []))}")
 
             # Collect gold accessibility tree for semantic reward comparison
-            try:
-                self.gold_accessibility_tree = await capture_accessibility_tree(self.cdp)
-                if self.gold_accessibility_tree:
-                    logger.info(f"Collected gold accessibility tree: {len(self.gold_accessibility_tree)} nodes")
-                else:
-                    logger.warning("Gold accessibility tree capture returned empty")
-            except Exception as e:
-                logger.warning(f"Failed to capture gold accessibility tree: {e}")
-                self.gold_accessibility_tree = None
+            # NOTE: Let exceptions propagate - semantic reward needs valid accessibility tree
+            self.gold_accessibility_tree = await capture_accessibility_tree(self.cdp)
+            if self.gold_accessibility_tree:
+                logger.info(f"Collected gold accessibility tree: {len(self.gold_accessibility_tree)} nodes")
+            else:
+                logger.warning("[Accessibility] Gold accessibility tree capture returned None/empty - semantic reward will be skipped")
 
             return gold_screenshot
 

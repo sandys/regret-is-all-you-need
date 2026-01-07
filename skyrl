@@ -1,0 +1,22 @@
+#!/bin/bash
+# skyrl - Convenience script for SkyRL training operations
+#
+# IMPORTANT: All operations run in Docker containers, not on the host.
+#
+# Usage:
+#   ./skyrl validate         # Validate environment in Docker
+#   ./skyrl test [mode]      # Run tests in Docker
+#   ./skyrl start            # Start Ray cluster
+#   ./skyrl stop             # Stop Ray cluster
+#   ./skyrl train            # Start training
+#   ./skyrl shell            # Open shell in ray-head
+#
+# This is just a wrapper around scripts/launch_ray_cluster.sh
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+# Forward to the main launch script
+exec ./scripts/launch_ray_cluster.sh "$@"

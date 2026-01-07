@@ -30,16 +30,13 @@ dependencies = [
     "docker>=7.0.0",
     "pyyaml>=6.0",
 
-    # LLM (Gemini via Vertex AI)
+    # LLM (Gemini via Vertex AI) - kept for backward compat
     "google-cloud-aiplatform>=1.38.0",
     "google-auth>=2.23.0",
 
-    # OpenHands integration (requires Python 3.12+, optional for now)
-    # "openhands-ai>=0.30.0",
-
-    # Data loading
-    "datasets>=2.14.0",
-    "huggingface-hub>=0.20.0",
+    # Data loading (pin huggingface-hub to avoid breaking API changes)
+    "datasets>=2.14.0,<3.0.0",
+    "huggingface-hub>=0.20.0,<1.0.0",
 
     # Image processing / Visual rewards
     "pillow>=10.0.0",
@@ -53,6 +50,19 @@ dependencies = [
 
     # Patch similarity reward (Meta SWE-RL)
     "swerl @ git+https://github.com/facebookresearch/swe-rl.git",
+
+    # === SkyRL Integration ===
+    # NOTE: SkyRL requires Python 3.12+. These are installed in the Docker container.
+    # Uncomment when running in container with Python 3.12:
+    # "skyrl-train @ git+https://github.com/NovaSky-AI/SkyRL.git#subdirectory=skyrl-train",
+    # "skyrl-gym @ git+https://github.com/NovaSky-AI/SkyRL.git#subdirectory=skyrl-gym",
+
+    # Ray for distributed training
+    "ray[default]>=2.35.0",
+
+    # Data format for SkyRL
+    "pyarrow>=15.0.0",
+    "pandas>=2.0.0",
 ]
 
 [project.optional-dependencies]
@@ -73,6 +83,8 @@ dev = [
 swe-rl = "swe_rl.cli:main"
 swe-rl-collect = "swe_rl.collection.collect:main"
 swe-rl-build = "swe_rl.tasks.docker_builder:main"
+# SkyRL integration
+swe-rl-prepare-data = "swe_rl.skyrl.data.parquet_converter:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

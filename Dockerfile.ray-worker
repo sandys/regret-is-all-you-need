@@ -1,0 +1,60 @@
+# Dockerfile.ray-worker
+# Ray worker with Docker-in-Docker support for SWE-RL training
+#
+# This container runs SkyRL training workers that need:
+# - Docker client to spawn SWE-bench task containers
+# - Access to Android emulator sidecar for ChromiumRL
+# - GPU access for model inference (optional)
+
+FROM rayproject/ray:2.40.0-py312-cu121
+
+# Labels
+LABEL maintainer="SWE-RL Team"
+LABEL description="Ray worker for SkyRL training with Docker-in-Docker"
+
+# Install system dependencies
+USER root
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    # Docker client for container management
+    docker.io \
+    # Git for cloning repos
+    git \
+    # Utilities
+    curl \
+    wget \
+    vim \
+    && rm -rf /var/lib/apt/lists/*
+
+# Add ray user to docker group for socket access
+RUN groupadd -f docker && usermod -aG docker ray
+
+# Switch back to ray user
+USER ray
+WORKDIR /home/ray
+
+# Create app directory
+RUN mkdir -p /home/ray/app
+WORKDIR /home/ray/app
+
+# Copy project files
+COPY --chown=ray:ray pyproject.toml .
+COPY --chown=ray:ray README.md .
+COPY --chown=ray:ray swe_rl/ ./swe_rl/
+COPY --chown=ray:ray scripts/ ./scripts/
+COPY --chown=ray:ray configs/ ./configs/
+
+# Install Python dependencies
+RUN pip install --no-cache-dir -e .
+
+# Install additional SkyRL dependencies
+RUN pip install --no-cache-dir \
+    wandb \
+    tensorboard
+
+# Environment variables
+ENV PYTHONPATH="/home/ray/app:${PYTHONPATH}"
+ENV RAY_ADDRESS="auto"
+
+# Default command - start Ray worker
+CMD ["ray", "start", "--address=ray-head:6379", "--block"]

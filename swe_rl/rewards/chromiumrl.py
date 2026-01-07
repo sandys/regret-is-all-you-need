@@ -356,41 +356,140 @@ async def navigate_and_enable_chromiumrl(
     return session_id
 
 
+class ChromiumRLSignalCollectionError(Exception):
+    """Raised when ChromiumRL signal collection fails."""
+    pass
+
+
 async def collect_all_chromiumrl_signals(
     cdp_client,
     frame_id: Optional[str] = None,
+    strict: bool = True,
 ) -> Dict[str, Any]:
     """
-    Collect all ChromiumRL signals.
+    Collect all ChromiumRL signals with strict validation.
 
     Args:
         cdp_client: CDP client
         frame_id: Frame ID for layout timings (auto-detected if not provided)
+        strict: If True, raise exception on any signal collection failure
 
     Returns:
         Dict containing all signal types
+
+    Raises:
+        ChromiumRLSignalCollectionError: If any signal collection fails (when strict=True)
     """
+    errors = []
+    signals = {
+        "touch_traces": [],
+        "touch_total_events": 0,
+        "layout_elements": [],
+        "frame_metrics": {},
+        "cls_entries": [],
+        "total_cls": 0.0,
+        "cls_exceeds_threshold": False,
+        "compositor_layers": [],
+        "total_gpu_memory": 0,
+        "pending_texture_uploads": 0,
+    }
+
     # Get frame ID if not provided
     if frame_id is None:
-        frame_id = await get_main_frame_id(cdp_client)
+        try:
+            frame_id = await get_main_frame_id(cdp_client)
+            logger.debug(f"[ChromiumRL] Got main frame ID: {frame_id}")
+        except Exception as e:
+            errors.append(f"Failed to get frame ID: {e}")
+            logger.error(f"[ChromiumRL] ERROR getting frame ID: {e}")
 
-    touch = await collect_touch_traces(cdp_client)
-    layout = await collect_layout_timings(cdp_client, frame_id)
-    cls = await collect_cls_attribution(cdp_client)
-    compositor = await collect_compositor_layers(cdp_client)
+    # Collect touch traces
+    try:
+        touch = await collect_touch_traces(cdp_client)
+        signals["touch_traces"] = touch["traces"]
+        signals["touch_total_events"] = touch["totalEvents"]
+        logger.info(f"[ChromiumRL] Touch traces: {len(touch['traces'])} traces, {touch['totalEvents']} events")
+    except Exception as e:
+        errors.append(f"Touch traces failed: {e}")
+        logger.error(f"[ChromiumRL] ERROR collecting touch traces: {e}")
 
-    return {
-        "touch_traces": touch["traces"],
-        "touch_total_events": touch["totalEvents"],
-        "layout_elements": layout["elements"],
-        "frame_metrics": layout["frameMetrics"],
-        "cls_entries": cls["entries"],
-        "total_cls": cls["totalCLS"],
-        "cls_exceeds_threshold": cls["exceedsGoodThreshold"],
-        "compositor_layers": compositor["layers"],
-        "total_gpu_memory": compositor["totalGPUMemory"],
-        "pending_texture_uploads": compositor["pendingTextureUploads"],
-    }
+    # Collect layout timings
+    try:
+        layout = await collect_layout_timings(cdp_client, frame_id)
+        signals["layout_elements"] = layout["elements"]
+        signals["frame_metrics"] = layout["frameMetrics"]
+        metrics = layout["frameMetrics"]
+        logger.info(
+            f"[ChromiumRL] Layout timings: {len(layout['elements'])} elements, "
+            f"totalLayoutTime={metrics.get('totalLayoutTimeMs', 'N/A')}ms, "
+            f"totalStyleRecalc={metrics.get('totalStyleRecalcTimeMs', 'N/A')}ms, "
+            f"totalPaint={metrics.get('totalPaintTimeMs', 'N/A')}ms, "
+            f"LCP={metrics.get('largestContentfulPaint', 'N/A')}ms"
+        )
+        # Warn if no layout elements (but don't fail - some pages are simple)
+        if not layout["elements"]:
+            logger.warning("[ChromiumRL] WARNING: No layout elements returned - page may be too simple or ChromiumRL not capturing")
+    except Exception as e:
+        errors.append(f"Layout timings failed: {e}")
+        logger.error(f"[ChromiumRL] ERROR collecting layout timings: {e}")
+
+    # Collect CLS attribution
+    try:
+        cls = await collect_cls_attribution(cdp_client)
+        signals["cls_entries"] = cls["entries"]
+        signals["total_cls"] = cls["totalCLS"]
+        signals["cls_exceeds_threshold"] = cls["exceedsGoodThreshold"]
+        logger.info(
+            f"[ChromiumRL] CLS attribution: totalCLS={cls['totalCLS']:.4f}, "
+            f"{len(cls['entries'])} entries, exceedsThreshold={cls['exceedsGoodThreshold']}"
+        )
+    except Exception as e:
+        errors.append(f"CLS attribution failed: {e}")
+        logger.error(f"[ChromiumRL] ERROR collecting CLS attribution: {e}")
+
+    # Collect compositor layers - THIS IS THE ONE USER IS ASKING ABOUT
+    try:
+        compositor = await collect_compositor_layers(cdp_client)
+        signals["compositor_layers"] = compositor["layers"]
+        signals["total_gpu_memory"] = compositor["totalGPUMemory"]
+        signals["pending_texture_uploads"] = compositor["pendingTextureUploads"]
+        gpu_kb = compositor["totalGPUMemory"] / 1024
+        logger.info(
+            f"[ChromiumRL] Compositor layers: {len(compositor['layers'])} layers, "
+            f"GPU={gpu_kb:.1f}KB, pendingUploads={compositor['pendingTextureUploads']}"
+        )
+        # Log individual layer details at debug level
+        for i, layer in enumerate(compositor["layers"][:5]):  # First 5 layers
+            logger.debug(
+                f"[ChromiumRL]   Layer {i}: id={layer.get('layerId')}, "
+                f"size={layer.get('width', 0)}x{layer.get('height', 0)}, "
+                f"reasons={layer.get('compositingReasons', [])}, "
+                f"gpuMem={layer.get('gpuMemoryBytes', 0) / 1024:.1f}KB"
+            )
+        # Warn if no compositor layers (this is suspicious)
+        if not compositor["layers"]:
+            logger.warning("[ChromiumRL] WARNING: No compositor layers returned - ChromiumRL.getCompositorLayers may not be working!")
+    except Exception as e:
+        errors.append(f"Compositor layers failed: {e}")
+        logger.error(f"[ChromiumRL] ERROR collecting compositor layers: {e}")
+
+    # Summary log
+    logger.info(
+        f"[ChromiumRL] Signal collection complete: "
+        f"touch={len(signals['touch_traces'])}, "
+        f"layout={len(signals['layout_elements'])}, "
+        f"cls={len(signals['cls_entries'])}, "
+        f"compositor={len(signals['compositor_layers'])}, "
+        f"gpu={signals['total_gpu_memory'] / 1024:.1f}KB"
+    )
+
+    # If strict mode and any errors, raise exception
+    if strict and errors:
+        error_msg = f"ChromiumRL signal collection failed with {len(errors)} errors:\n" + "\n".join(f"  - {e}" for e in errors)
+        logger.error(error_msg)
+        raise ChromiumRLSignalCollectionError(error_msg)
+
+    return signals
 
 
 # ============================================================================
@@ -571,10 +670,31 @@ def compute_chromiumrl_reward(
     Returns:
         ChromiumRLReward with individual and combined scores
     """
+    # Log input signal summary
+    logger.info(
+        f"[ChromiumRL Reward] Computing reward from signals:\n"
+        f"  BEFORE: layout_elements={len(before_signals.get('layout_elements', []))}, "
+        f"compositor_layers={len(before_signals.get('compositor_layers', []))}, "
+        f"gpu={before_signals.get('total_gpu_memory', 0) / 1024:.1f}KB, "
+        f"cls={before_signals.get('total_cls', 0.0):.4f}\n"
+        f"  AFTER:  layout_elements={len(after_signals.get('layout_elements', []))}, "
+        f"compositor_layers={len(after_signals.get('compositor_layers', []))}, "
+        f"gpu={after_signals.get('total_gpu_memory', 0) / 1024:.1f}KB, "
+        f"cls={after_signals.get('total_cls', 0.0):.4f}"
+    )
+
+    # Compute individual rewards with logging
     layout_reward = compute_layout_timing_reward(before_signals, after_signals)
+    logger.info(f"[ChromiumRL Reward] Layout timing reward: {layout_reward:.4f}")
+
     cls_reward = compute_cls_attribution_reward(before_signals, after_signals)
+    logger.info(f"[ChromiumRL Reward] CLS attribution reward: {cls_reward:.4f}")
+
     compositor_reward = compute_compositor_reward(before_signals, after_signals)
+    logger.info(f"[ChromiumRL Reward] Compositor reward: {compositor_reward:.4f}")
+
     touch_reward = compute_touch_fidelity_reward(before_signals, after_signals)
+    logger.info(f"[ChromiumRL Reward] Touch fidelity reward: {touch_reward:.4f}")
 
     # Compute weighted total
     total = (
@@ -582,6 +702,12 @@ def compute_chromiumrl_reward(
         cls_weight * cls_reward +
         compositor_weight * compositor_reward +
         touch_weight * touch_reward
+    )
+
+    logger.info(
+        f"[ChromiumRL Reward] Weighted total: {total:.4f} "
+        f"(layout={layout_weight}*{layout_reward:.2f} + cls={cls_weight}*{cls_reward:.2f} + "
+        f"compositor={compositor_weight}*{compositor_reward:.2f} + touch={touch_weight}*{touch_reward:.2f})"
     )
 
     return ChromiumRLReward(

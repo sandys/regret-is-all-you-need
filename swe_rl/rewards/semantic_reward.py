@@ -592,10 +592,16 @@ def compute_heading_structure_similarity(
     return score, issues
 
 
+class SemanticRewardError(Exception):
+    """Raised when semantic reward computation fails."""
+    pass
+
+
 def compute_semantic_reward(
     gold_nodes: List[Dict[str, Any]],
     current_nodes: List[Dict[str, Any]],
     weights: Optional[Dict[str, float]] = None,
+    strict: bool = True,
 ) -> SemanticReward:
     """
     Compute comprehensive semantic reward comparing gold and current accessibility trees.
@@ -606,12 +612,35 @@ def compute_semantic_reward(
         gold_nodes: Accessibility tree nodes from gold (fixed) version
         current_nodes: Accessibility tree nodes from current (buggy) version
         weights: Optional custom weights for signal combination
+        strict: If True, raise exception on error instead of returning empty reward
 
     Returns:
         SemanticReward with multi-dimensional breakdown
+
+    Raises:
+        SemanticRewardError: If computation fails and strict=True
     """
     reward = SemanticReward()
     all_issues = []
+
+    # Validate inputs
+    if gold_nodes is None:
+        msg = "Gold accessibility tree is None - cannot compute semantic reward"
+        logger.error(f"[Semantic Reward] ERROR: {msg}")
+        if strict:
+            raise SemanticRewardError(msg)
+        reward.issues = [msg]
+        return reward
+
+    if current_nodes is None:
+        msg = "Current accessibility tree is None - cannot compute semantic reward"
+        logger.error(f"[Semantic Reward] ERROR: {msg}")
+        if strict:
+            raise SemanticRewardError(msg)
+        reward.issues = [msg]
+        return reward
+
+    logger.info(f"[Semantic Reward] Computing from {len(gold_nodes)} gold nodes, {len(current_nodes)} current nodes")
 
     try:
         # Extract signals from both trees
@@ -621,56 +650,74 @@ def compute_semantic_reward(
         reward.gold_node_count = gold_signals.node_count
         reward.current_node_count = current_signals.node_count
 
+        logger.info(
+            f"[Semantic Reward] Extracted signals: "
+            f"gold={gold_signals.node_count} nodes, {len(gold_signals.role_counts)} roles, "
+            f"current={current_signals.node_count} nodes, {len(current_signals.role_counts)} roles"
+        )
+
         # Compute each dimension
         role_score, role_issues = compute_role_distribution_similarity(
             gold_signals, current_signals
         )
         reward.role_distribution = role_score
         all_issues.extend(role_issues)
+        logger.info(f"[Semantic Reward] Role distribution: {role_score:.4f}")
 
         text_score, text_issues = compute_text_content_similarity(
             gold_signals, current_signals
         )
         reward.text_content = text_score
         all_issues.extend(text_issues)
+        logger.info(f"[Semantic Reward] Text content: {text_score:.4f}")
 
         interactive_score, interactive_issues = compute_interactive_element_similarity(
             gold_signals, current_signals
         )
         reward.interactive_elements = interactive_score
         all_issues.extend(interactive_issues)
+        logger.info(f"[Semantic Reward] Interactive elements: {interactive_score:.4f}")
 
         landmark_score, landmark_issues = compute_landmark_coverage(
             gold_signals, current_signals
         )
         reward.landmark_coverage = landmark_score
         all_issues.extend(landmark_issues)
+        logger.info(f"[Semantic Reward] Landmark coverage: {landmark_score:.4f}")
 
         hierarchical_score, hierarchical_issues = compute_hierarchical_similarity(
             gold_signals, current_signals
         )
         reward.hierarchical_structure = hierarchical_score
         all_issues.extend(hierarchical_issues)
+        logger.info(f"[Semantic Reward] Hierarchical structure: {hierarchical_score:.4f}")
 
         form_score, form_issues = compute_form_state_similarity(
             gold_signals, current_signals
         )
         reward.form_state = form_score
         all_issues.extend(form_issues)
+        logger.info(f"[Semantic Reward] Form state: {form_score:.4f}")
 
         heading_score, heading_issues = compute_heading_structure_similarity(
             gold_signals, current_signals
         )
         reward.heading_structure = heading_score
         all_issues.extend(heading_issues)
+        logger.info(f"[Semantic Reward] Heading structure: {heading_score:.4f}")
 
         reward.issues = all_issues[:10]  # Limit to top 10 issues
 
         if weights:
             reward._weights.update(weights)
 
+        logger.info(f"[Semantic Reward] Total weighted score: {reward.total:.4f}")
+
     except Exception as e:
-        logger.error(f"Error computing semantic reward: {e}")
+        msg = f"Error computing semantic reward: {e}"
+        logger.error(f"[Semantic Reward] ERROR: {msg}")
+        if strict:
+            raise SemanticRewardError(msg) from e
         reward.issues = [f"Computation error: {str(e)[:100]}"]
 
     return reward
