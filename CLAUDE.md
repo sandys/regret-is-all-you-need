@@ -2,24 +2,23 @@
 
 ## CRITICAL: Everything Must Be Dockerized
 
-**No infrastructure should run on the host machine except the `./run` script.**
+**All infrastructure runs in Docker containers.**
 
 This is a strict, non-negotiable rule:
-- The agent MUST run inside a Docker container (`docker compose run agent ...`)
+- The SkyRL evaluator MUST run inside the ray-worker container
 - Task containers MUST run in Docker
 - The Android emulator MUST run in Docker
-- NEVER run `python -m swe_rl.cli` directly on host
 
 ### Correct Usage
 
 ```bash
-# CORRECT - agent runs in container
-docker compose run agent python -m swe_rl.cli run grommet__grommet-2695
-docker compose run agent python -m swe_rl.cli collect --limit 10
+# Run SkyRL evaluation (1 task)
+docker compose -f docker-compose.ray.yml run ray-worker \
+  python scripts/eval_skyrl.py --num-instances 1
 
-# WRONG - agent runs on host (violates containerization)
-python -m swe_rl.cli run grommet__grommet-2695
-python3 -m swe_rl.cli collect --limit 10
+# Run SkyRL evaluation (5 tasks)
+docker compose -f docker-compose.ray.yml run ray-worker \
+  python scripts/eval_skyrl.py --num-instances 5
 ```
 
 ### Why This Matters
@@ -33,39 +32,29 @@ python3 -m swe_rl.cli collect --limit 10
 
 ```
 Host Machine
-└── ./run script (ONLY this runs on host)
-    └── docker compose
-        ├── agent container      # Runs swe_rl.cli, calls Gemini API
-        ├── android-world        # Emulator + WootzApp + CDP
-        └── task containers      # Per-task web servers (spawned by agent)
-```
-
-### Credentials in Docker
-
-The agent container mounts secrets:
-```yaml
-volumes:
-  - ./secrets:/app/secrets:ro
-environment:
-  - GOOGLE_APPLICATION_CREDENTIALS=/app/secrets/gcp-service-account.json
+└── docker compose -f docker-compose.ray.yml
+    ├── ray-worker container   # Runs SkyRL eval, collects rewards
+    ├── android-world          # Emulator + WootzApp + CDP
+    └── task containers        # Per-task web servers (spawned dynamically)
 ```
 
 ### CRITICAL: Rebuild Container After Code Changes
 
-**After modifying any code in `swe_rl/`, you MUST rebuild the agent container before testing.**
+**After modifying any code in `swe_rl/`, you MUST rebuild the ray-worker container before testing.**
 
 ```bash
 # ALWAYS run this after code changes:
-docker compose build agent
+docker compose -f docker-compose.ray.yml build ray-worker
 
-# Then run tests:
-./run 5
+# Then run eval:
+docker compose -f docker-compose.ray.yml run ray-worker \
+  python scripts/eval_skyrl.py --num-instances 1
 ```
 
 **Past Mistake (2026-01-05):** Code changes were made to add emulator restart between tasks, but tests were run without rebuilding the container. This meant the old code was still running inside the container, making the test results meaningless. This is unethical because it wastes time and gives false impressions about what was tested.
 
 **Why this happens:**
-- The agent container uses `pip install -e .` during build
+- The ray-worker container uses `pip install -e .` during build
 - The source code is copied INTO the container at build time
 - Host code changes are NOT automatically reflected in running containers
 - You must explicitly rebuild to pick up changes
@@ -96,28 +85,18 @@ This is a strict, non-negotiable rule:
 - All reward computation MUST use the real ChromiumRL signals from WootzApp
 - If something is not working, report the failure honestly - do NOT fake success
 
-### DRY Principle (Don't Repeat Yourself)
-
-- `./run` MUST use `swe_rl.cli` internally - never reimplement reward logic
-- `./run` runs real SWE-bench tasks with full ChromiumRL integration
-- `python -m swe_rl.cli run <task>` runs individual tasks
-- Both paths MUST use the same `SWEBenchVisualEnv` with ChromiumRL
-
 ### Entry Points
 
 ```bash
-# Two-phase workflow (RECOMMENDED)
-./run build 10     # Create 10 task directories with Dockerfiles
-./run 10           # Run 10 tasks (requires existing directories)
+# SkyRL evaluation
+docker compose -f docker-compose.ray.yml run ray-worker \
+  python scripts/eval_skyrl.py --num-instances 5
 
-# Other commands
-./run start        # Start stack only
-./run stop         # Stop all containers
-./run validate     # Check CDP/ChromiumRL
+# Build task containers
+swe-rl-build --task grommet__grommet-6282
 
-# Individual tasks (via dockerized agent)
-docker compose run agent python -m swe_rl.cli run grommet__grommet-6282
-docker compose run agent python -m swe_rl.cli collect --limit 10
+# Prepare parquet data for training
+swe-rl-prepare-data --input trajectories.json --output data.parquet
 ```
 
 ### CRITICAL: Restart Emulator Between Tasks
@@ -137,7 +116,7 @@ This is a strict, non-negotiable rule:
 - Debugging state accumulation issues costs more time than restarting
 
 **Implementation:**
-The `collect` command must restart the android container between each task:
+The SkyRL evaluator restarts the android container between each task:
 ```python
 # Between tasks:
 docker_client.containers.get("android-world").restart()

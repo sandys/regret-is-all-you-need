@@ -10,36 +10,34 @@ from typing import Dict, Optional
 
 # Default reward weights for flattening
 DEFAULT_REWARD_WEIGHTS: Dict[str, float] = {
-    # Visual reward (screenshot SSIM)
-    "visual": 0.15,
-
-    # Semantic rewards (6 accessibility tree dimensions)
-    "semantic_role_distribution": 0.025,
-    "semantic_text_content": 0.025,
-    "semantic_interactive": 0.025,
-    "semantic_landmarks": 0.025,
-    "semantic_hierarchical": 0.025,
-    "semantic_form_state": 0.025,
-
-    # ChromiumRL rewards (4 browser signals)
-    "chromiumrl_layout": 0.025,
-    "chromiumrl_cls": 0.025,
-    "chromiumrl_compositor": 0.025,
-    "chromiumrl_touch": 0.025,
+    # TEST-BASED REWARD (PRIMARY - ground truth)
+    # is_resolved from FAIL_TO_PASS test verification
+    "test_passed": 0.40,
 
     # Patch similarity (code correctness)
     "patch_similarity": 0.20,
 
-    # Web Vitals
-    "cls": 0.05,
-    "lcp": 0.05,
-    "inp": 0.05,
+    # Visual reward (screenshot SSIM)
+    "visual": 0.10,
 
-    # Other signals
-    "console_errors": 0.05,
-    "performance": 0.05,
-    "layout_similarity": 0.05,
-    "dom_structure": 0.05,
+    # Semantic rewards (6 accessibility tree dimensions)
+    "semantic_role_distribution": 0.015,
+    "semantic_text_content": 0.015,
+    "semantic_interactive": 0.015,
+    "semantic_landmarks": 0.015,
+    "semantic_hierarchical": 0.015,
+    "semantic_form_state": 0.015,
+
+    # ChromiumRL rewards (4 browser signals)
+    "chromiumrl_layout": 0.02,
+    "chromiumrl_cls": 0.02,
+    "chromiumrl_compositor": 0.02,
+    "chromiumrl_touch": 0.02,
+
+    # Web Vitals
+    "cls": 0.02,
+    "lcp": 0.02,
+    "inp": 0.02,
 }
 
 
@@ -89,6 +87,30 @@ class RewardWeights:
         """Weights using only patch similarity (like vanilla SkyRL)."""
         return cls(weights={"patch_similarity": 1.0})
 
+    @classmethod
+    def emphasis_test(cls) -> "RewardWeights":
+        """Weights emphasizing test results (is_resolved) - PRIMARY for OpenHands."""
+        return cls(weights={
+            "test_passed": 0.40,
+            "patch_similarity": 0.20,
+            "visual": 0.10,
+            "semantic_role_distribution": 0.015,
+            "semantic_text_content": 0.015,
+            "semantic_interactive": 0.015,
+            "semantic_landmarks": 0.015,
+            "semantic_hierarchical": 0.015,
+            "semantic_form_state": 0.015,
+            "chromiumrl_layout": 0.02,
+            "chromiumrl_cls": 0.02,
+            "chromiumrl_compositor": 0.02,
+            "chromiumrl_touch": 0.02,
+        })
+
+    @classmethod
+    def test_only(cls) -> "RewardWeights":
+        """Weights using only test pass/fail (ground truth)."""
+        return cls(weights={"test_passed": 1.0})
+
 
 def flatten_reward(
     multi_signal: Dict[str, float],
@@ -132,6 +154,12 @@ def extract_reward_components(info: Dict) -> Dict[str, float]:
     # Get multi_signal_reward if available
     multi_signal = info.get("multi_signal_reward", {})
 
+    # TEST-BASED REWARD (PRIMARY - ground truth)
+    # is_resolved from FAIL_TO_PASS test verification
+    test_info = info.get("test_result", {})
+    is_resolved = test_info.get("is_resolved", False)
+    components["test_passed"] = 1.0 if is_resolved else 0.0
+
     # Visual
     components["visual"] = multi_signal.get("visual", 0.0)
 
@@ -158,12 +186,6 @@ def extract_reward_components(info: Dict) -> Dict[str, float]:
     components["cls"] = multi_signal.get("cls", 0.0)
     components["lcp"] = multi_signal.get("lcp", 0.0)
     components["inp"] = multi_signal.get("inp", 0.0)
-
-    # Other signals
-    components["console_errors"] = multi_signal.get("console_errors", 0.0)
-    components["performance"] = multi_signal.get("performance", 0.0)
-    components["layout_similarity"] = multi_signal.get("layout_similarity", 0.0)
-    components["dom_structure"] = multi_signal.get("dom_structure", 0.0)
 
     return components
 

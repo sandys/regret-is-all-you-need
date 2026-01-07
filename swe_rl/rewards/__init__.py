@@ -1,74 +1,29 @@
 """
-Reward computation for SWE-RL.
+Reward computation for SWE-RL / SkyRL.
 
 Multi-signal reward system combining:
 - Visual: SSIM screenshot similarity
-- Structure: DOM tree comparison, Accessibility tree comparison
-- Semantic: Enhanced multi-dimensional accessibility analysis (role distribution,
-  text content, interactive elements, landmarks, hierarchical structure, form state)
-- Errors: Console error/exception tracking
-- Web Vitals: CLS, LCP, INP performance metrics
-- Layout: DOMSnapshot-based layout comparison
-- Performance: Runtime performance metrics
-- ChromiumRL: WootzApp custom instrumentation signals
+- Semantic: Enhanced multi-dimensional accessibility analysis
+- ChromiumRL: WootzApp custom instrumentation signals (layout, CLS, compositor, touch)
 - Patch Similarity: Agent diff vs gold patch comparison (Meta SWE-RL)
 """
 
 # Visual rewards
-from .visual import compute_screenshot_similarity, compute_pixel_diff
-
-# Structural rewards
-from .dom import compute_dom_similarity, compute_dom_element_diff, capture_dom_tree
-from .accessibility import (
-    compute_accessibility_similarity,
-    compute_accessibility_diff,
-    capture_accessibility_tree,
+from .visual import (
+    VisualRewardError,
+    compute_screenshot_similarity,
+    compute_pixel_diff,
 )
 
 # Enhanced semantic rewards (multi-dimensional accessibility analysis)
 from .semantic_reward import (
     SemanticSignals,
     SemanticReward,
+    SemanticRewardError,
     extract_semantic_signals,
     compute_semantic_reward,
-    capture_accessibility_tree as capture_semantic_tree,
+    capture_accessibility_tree,
     compute_accessibility_similarity_enhanced,
-)
-
-# Error tracking
-from .console import (
-    ConsoleTracker,
-    compute_console_reward,
-    get_console_issues,
-    setup_console_tracking,
-)
-
-# Web Vitals rewards
-from .web_vitals import (
-    compute_cls_reward,
-    compute_lcp_reward,
-    compute_inp_reward,
-    compute_web_vitals_reward,
-    get_vitals_issues,
-    WebVitalsReward,
-)
-
-# Layout rewards
-from .layout import (
-    compute_layout_similarity,
-    compute_layout_shift_score,
-    compute_layout_reward,
-    capture_dom_snapshot,
-    LayoutReward,
-)
-
-# Performance rewards
-from .performance import (
-    PerformanceMetrics,
-    PerformanceReward,
-    compute_performance_reward,
-    capture_performance_metrics,
-    get_performance_issues,
 )
 
 # Composite rewards
@@ -83,6 +38,7 @@ from .composite import (
 # ChromiumRL rewards (WootzApp custom CDP domain)
 from .chromiumrl import (
     ChromiumRLNotAvailableError,
+    ChromiumRLSignalCollectionError,
     ChromiumRLReward,
     verify_chromiumrl_available,
     enable_chromiumrl_tracing,
@@ -113,59 +69,19 @@ from .patch_similarity import (
     get_patch_issues,
 )
 
-# Test verification rewards (SWE-bench Verified FAIL_TO_PASS tests)
-from .test_verification import (
-    TestResult,
-    run_verification_tests,
-    parse_test_list,
-    build_django_test_command,
-    build_pytest_command,
-    convert_to_pytest_format,
-)
-
 __all__ = [
     # Visual
+    "VisualRewardError",
     "compute_screenshot_similarity",
     "compute_pixel_diff",
-    # DOM
-    "compute_dom_similarity",
-    "compute_dom_element_diff",
-    "capture_dom_tree",
-    # Accessibility
-    "compute_accessibility_similarity",
-    "compute_accessibility_diff",
-    "capture_accessibility_tree",
     # Semantic (enhanced accessibility)
     "SemanticSignals",
     "SemanticReward",
+    "SemanticRewardError",
     "extract_semantic_signals",
     "compute_semantic_reward",
-    "capture_semantic_tree",
+    "capture_accessibility_tree",
     "compute_accessibility_similarity_enhanced",
-    # Console
-    "ConsoleTracker",
-    "compute_console_reward",
-    "get_console_issues",
-    "setup_console_tracking",
-    # Web Vitals
-    "compute_cls_reward",
-    "compute_lcp_reward",
-    "compute_inp_reward",
-    "compute_web_vitals_reward",
-    "get_vitals_issues",
-    "WebVitalsReward",
-    # Layout
-    "compute_layout_similarity",
-    "compute_layout_shift_score",
-    "compute_layout_reward",
-    "capture_dom_snapshot",
-    "LayoutReward",
-    # Performance
-    "PerformanceMetrics",
-    "PerformanceReward",
-    "compute_performance_reward",
-    "capture_performance_metrics",
-    "get_performance_issues",
     # Composite
     "composite_reward",
     "success_threshold",
@@ -174,6 +90,7 @@ __all__ = [
     "MultiSignalReward",
     # ChromiumRL
     "ChromiumRLNotAvailableError",
+    "ChromiumRLSignalCollectionError",
     "ChromiumRLReward",
     "verify_chromiumrl_available",
     "enable_chromiumrl_tracing",
@@ -199,11 +116,4 @@ __all__ = [
     "compute_patch_similarity",
     "compute_file_overlap",
     "get_patch_issues",
-    # Test verification (SWE-bench FAIL_TO_PASS)
-    "TestResult",
-    "run_verification_tests",
-    "parse_test_list",
-    "build_django_test_command",
-    "build_pytest_command",
-    "convert_to_pytest_format",
 ]

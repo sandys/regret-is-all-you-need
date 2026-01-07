@@ -1,0 +1,95 @@
+# docker-compose.openhands.yml
+# OpenHands SWE-bench evaluation with multi-signal rewards
+#
+# Architecture:
+#   - openhands-eval: OpenHands agent + reward collection
+#   - android-world: Android emulator for ChromiumRL/visual/semantic rewards
+#
+# Usage:
+#   # Build containers
+#   docker compose -f docker-compose.openhands.yml build
+#
+#   # Run evaluation (10 instances, best-of-5)
+#   docker compose -f docker-compose.openhands.yml run openhands-eval \
+#     python -m swe_rl.openhands.cli evaluate --limit 10 --best-of-k 5
+#
+#   # Validate setup
+#   docker compose -f docker-compose.openhands.yml run openhands-eval \
+#     python -m swe_rl.openhands.cli validate_setup
+
+services:
+  # ============================================
+  # OpenHands Evaluation Service
+  # ============================================
+  openhands-eval:
+    build:
+      context: .
+      dockerfile: Dockerfile.openhands
+    container_name: openhands-eval
+    hostname: openhands-eval
+    # Add docker group for socket access (use host's docker GID)
+    group_add:
+      - "118"  # Docker socket GID on host (adjust if different)
+    stdin_open: true
+    tty: true
+    volumes:
+      # Docker socket for spawning OpenHands sandboxes + task containers
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Output directory for results and logs
+      - ./output:/home/openhands/app/output
+      # Secrets (API keys)
+      - ./secrets:/home/openhands/app/secrets:ro
+      # Task directories (pre-built SWE-bench tasks)
+      - ./tasks:/home/openhands/app/tasks:ro
+    environment:
+      # OpenHands will use Anthropic Claude
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      # CDP URL for Android emulator (ChromiumRL rewards)
+      - CDP_URL=http://android-world:9224
+      # Android container name for restart between tasks
+      - ANDROID_CONTAINER=android-world
+      # Docker network for task containers
+      - DOCKER_NETWORK=openhands-swe-rl
+    depends_on:
+      android-world:
+        condition: service_healthy
+    networks:
+      - openhands-swe-rl
+    # Resource limits for intensive LLM calls
+    deploy:
+      resources:
+        limits:
+          memory: 16G
+
+  # ============================================
+  # Android Emulator for ChromiumRL Rewards
+  # ============================================
+  android-world:
+    build:
+      context: ./android_world
+      dockerfile: Dockerfile
+    container_name: android-world
+    hostname: android-world
+    privileged: true
+    devices:
+      - /dev/kvm:/dev/kvm
+    ports:
+      - "9224:9224"      # CDP port (exposed for debugging)
+      - "5554:5554"      # ADB port
+    environment:
+      - BROWSER=wootzapp
+      - CDP_PORT=9224
+      - CDP_SOCKET_NAME=wootzapp_world_devtools
+    networks:
+      - openhands-swe-rl
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9224/json/version"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 180s  # Android emulator needs time to boot
+
+networks:
+  openhands-swe-rl:
+    name: openhands-swe-rl
+    driver: bridge

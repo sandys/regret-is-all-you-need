@@ -1,492 +1,116 @@
 {
-  "total_tasks": 5,
-  "completed": 5,
-  "infrastructure_success": 5,
-  "infrastructure_failed": 0,
-  "agent_success": 1,
-  "agent_failed": 4,
-  "results": [
-    {
-      "instance_id": "django__django-10097",
-      "run_id": "20260106_195501",
-      "started_at": "2026-01-06T19:55:01.543587",
-      "infrastructure_success": true,
-      "agent_success": false,
-      "error": null,
-      "error_type": null,
-      "total_steps": 25,
-      "final_reward": 0.42586474693919585,
-      "chromiumrl_reward": {
-        "layout_timing": 0.0,
-        "cls_attribution": 0.0,
-        "compositor": 1.0,
-        "touch_fidelity": 1.0,
-        "total": 0.4
-      },
-      "multi_signal_reward": {
-        "visual": 0.917035814524575,
-        "dom_structure": 0.0,
-        "accessibility": 0.0,
-        "semantic_role_distribution": 0.2801082251082251,
-        "semantic_text_content": 0.0,
-        "semantic_interactive": 0.3,
-        "semantic_landmarks": 0.0,
-        "semantic_hierarchical": 0.12,
-        "semantic_form_state": 1.0,
-        "semantic_total": 0.28335137085137085,
-        "console_errors": 1.0,
-        "cls": 1.0,
-        "lcp": 1.0,
-        "inp": 1.0,
-        "layout_similarity": 0.0,
-        "performance": 1.0,
-        "chromiumrl_layout": 0.0,
-        "chromiumrl_cls": 0.0,
-        "chromiumrl_compositor": 1.0,
-        "chromiumrl_touch": 1.0,
-        "chromiumrl_total": 0.3333333333333333,
-        "patch_similarity": 0.07753064003631412,
-        "patch_total": 0.07753064003631412,
-        "total": 0.42586474693919585,
-        "issues": []
-      },
-      "patch_reward": {
-        "similarity": 0.07753064003631412,
-        "file_similarities": {
-          "django/core/validators.py": 0.07753064003631412
-        },
-        "gold_files": [
-          "django/core/validators.py"
-        ],
-        "agent_files": [
-          "django/core/validators.py"
-        ],
-        "issues": []
-      },
-      "gold_chromiumrl_signals": {
-        "gpu_memory_kb": 12826.1328125,
-        "compositor_layers": 12,
-        "layout_elements": 57,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "68F63FE0201B24665B640A407E690890",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
-        }
-      },
-      "current_chromiumrl_signals": {
-        "gpu_memory_kb": 0.0,
-        "compositor_layers": 0,
-        "layout_elements": 0,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "68F63FE0201B24665B640A407E690890",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
-        }
-      }
+  "summary": {
+    "total_instances": 1,
+    "resolved_instances": 0,
+    "resolve_rate": 0.0,
+    "total_attempts": 1,
+    "valid_attempts": 1,
+    "failed_attempts": 0
+  },
+  "reward_health": {
+    "visual": {
+      "generated": 1,
+      "total": 1,
+      "rate": 1.0
     },
-    {
-      "instance_id": "django__django-10554",
-      "run_id": "20260106_200924",
-      "started_at": "2026-01-06T20:09:24.415814",
-      "infrastructure_success": true,
-      "agent_success": false,
-      "error": null,
-      "error_type": null,
-      "total_steps": 13,
-      "final_reward": 0.41186870308817214,
-      "chromiumrl_reward": {
-        "layout_timing": 0.0,
-        "cls_attribution": 0.0,
-        "compositor": 1.0,
-        "touch_fidelity": 1.0,
-        "total": 0.4
-      },
-      "multi_signal_reward": {
-        "visual": 0.9168395593840772,
-        "dom_structure": 0.0,
-        "accessibility": 0.0,
-        "semantic_role_distribution": 0.2801082251082251,
-        "semantic_text_content": 0.0,
-        "semantic_interactive": 0.3,
-        "semantic_landmarks": 0.0,
-        "semantic_hierarchical": 0.12,
-        "semantic_form_state": 1.0,
-        "semantic_total": 0.28335137085137085,
-        "console_errors": 1.0,
-        "cls": 1.0,
-        "lcp": 1.0,
-        "inp": 1.0,
-        "layout_similarity": 0.0,
-        "performance": 1.0,
-        "chromiumrl_layout": 0.0,
-        "chromiumrl_cls": 0.0,
-        "chromiumrl_compositor": 1.0,
-        "chromiumrl_touch": 1.0,
-        "chromiumrl_total": 0.3333333333333333,
-        "patch_similarity": 0.007697612136568469,
-        "patch_total": 0.007697612136568469,
-        "total": 0.41186870308817214,
-        "issues": []
-      },
-      "patch_reward": {
-        "similarity": 0.007697612136568469,
-        "file_similarities": {
-          "django/db/models/sql/query.py": 0.0,
-          "django/db/models/sql/compiler.py": 0.015395224273136937
-        },
-        "gold_files": [
-          "django/db/models/sql/compiler.py",
-          "django/db/models/sql/query.py"
-        ],
-        "agent_files": [
-          "django/db/models/sql/compiler.py"
-        ],
-        "issues": []
-      },
-      "gold_chromiumrl_signals": {
-        "gpu_memory_kb": 12856.6796875,
-        "compositor_layers": 12,
-        "layout_elements": 57,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "627B0DA0B02570950566ED9428A16249",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
-        }
-      },
-      "current_chromiumrl_signals": {
-        "gpu_memory_kb": 0.0,
-        "compositor_layers": 0,
-        "layout_elements": 0,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "627B0DA0B02570950566ED9428A16249",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
-        }
-      }
+    "semantic": {
+      "generated": 1,
+      "total": 1,
+      "rate": 1.0
     },
-    {
-      "instance_id": "django__django-10880",
-      "run_id": "20260106_201502",
-      "started_at": "2026-01-06T20:15:02.931040",
-      "infrastructure_success": true,
-      "agent_success": false,
-      "error": null,
-      "error_type": null,
-      "total_steps": 30,
-      "final_reward": 0.43858481445550496,
-      "chromiumrl_reward": {
-        "layout_timing": 0.0,
-        "cls_attribution": 0.0,
-        "compositor": 1.0,
-        "touch_fidelity": 1.0,
-        "total": 0.4
-      },
-      "multi_signal_reward": {
-        "visual": 0.9169751572307404,
-        "dom_structure": 0.0,
-        "accessibility": 0.0,
-        "semantic_role_distribution": 0.2801082251082251,
-        "semantic_text_content": 0.0,
-        "semantic_interactive": 0.3,
-        "semantic_landmarks": 0.0,
-        "semantic_hierarchical": 0.12,
-        "semantic_form_state": 1.0,
-        "semantic_total": 0.28335137085137085,
-        "console_errors": 1.0,
-        "cls": 1.0,
-        "lcp": 1.0,
-        "inp": 1.0,
-        "layout_similarity": 0.0,
-        "performance": 1.0,
-        "chromiumrl_layout": 0.0,
-        "chromiumrl_cls": 0.0,
-        "chromiumrl_compositor": 1.0,
-        "chromiumrl_touch": 1.0,
-        "chromiumrl_total": 0.3333333333333333,
-        "patch_similarity": 0.1411764705882353,
-        "patch_total": 0.1411764705882353,
-        "total": 0.43858481445550496,
-        "issues": []
-      },
-      "patch_reward": {
-        "similarity": 0.1411764705882353,
-        "file_similarities": {
-          "django/db/models/aggregates.py": 0.1411764705882353
-        },
-        "gold_files": [
-          "django/db/models/aggregates.py"
-        ],
-        "agent_files": [
-          "django/db/models/aggregates.py"
-        ],
-        "issues": []
-      },
-      "gold_chromiumrl_signals": {
-        "gpu_memory_kb": 12856.6796875,
-        "compositor_layers": 12,
-        "layout_elements": 57,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "D1DB9285C60DBDE929DE22EACC4B1F3A",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
-        }
-      },
-      "current_chromiumrl_signals": {
-        "gpu_memory_kb": 0.0,
-        "compositor_layers": 0,
-        "layout_elements": 0,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "D1DB9285C60DBDE929DE22EACC4B1F3A",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
-        }
-      }
+    "chromiumrl": {
+      "generated": 1,
+      "total": 1,
+      "rate": 1.0
     },
-    {
-      "instance_id": "django__django-10914",
-      "run_id": "20260106_202310",
-      "started_at": "2026-01-06T20:23:10.558787",
-      "infrastructure_success": true,
-      "agent_success": true,
-      "error": null,
-      "error_type": null,
-      "total_steps": 23,
-      "final_reward": 0.7298132017796546,
-      "chromiumrl_reward": {
-        "layout_timing": 0.0,
-        "cls_attribution": 0.0,
-        "compositor": 1.0,
-        "touch_fidelity": 1.0,
-        "total": 0.4
-      },
-      "multi_signal_reward": {
-        "visual": 0.9982164240135373,
-        "dom_structure": 0.0,
-        "accessibility": 0.0,
-        "semantic_role_distribution": 1.0,
-        "semantic_text_content": 1.0,
-        "semantic_interactive": 1.0,
-        "semantic_landmarks": 1.0,
-        "semantic_hierarchical": 1.0,
-        "semantic_form_state": 1.0,
-        "semantic_total": 1.0,
-        "console_errors": 1.0,
-        "cls": 1.0,
-        "lcp": 1.0,
-        "inp": 1.0,
-        "layout_similarity": 0.0,
-        "performance": 1.0,
-        "chromiumrl_layout": 0.0,
-        "chromiumrl_cls": 0.0,
-        "chromiumrl_compositor": 1.0,
-        "chromiumrl_touch": 1.0,
-        "chromiumrl_total": 0.3333333333333333,
-        "patch_similarity": 0.9504036908881199,
-        "patch_total": 0.9504036908881199,
-        "total": 0.7298132017796546,
-        "issues": []
-      },
-      "patch_reward": {
-        "similarity": 0.9504036908881199,
-        "file_similarities": {
-          "django/conf/global_settings.py": 0.9504036908881199
-        },
-        "gold_files": [
-          "django/conf/global_settings.py"
-        ],
-        "agent_files": [
-          "django/conf/global_settings.py"
-        ],
-        "issues": []
-      },
-      "gold_chromiumrl_signals": {
-        "gpu_memory_kb": 12856.6796875,
-        "compositor_layers": 12,
-        "layout_elements": 57,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "B67E0A383A17AE496D7C85C51BD9A0B0",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
-        }
-      },
-      "current_chromiumrl_signals": {
-        "gpu_memory_kb": 0.0,
-        "compositor_layers": 0,
-        "layout_elements": 0,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "B67E0A383A17AE496D7C85C51BD9A0B0",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
-        }
-      }
+    "patch_similarity": {
+      "generated": 1,
+      "total": 1,
+      "rate": 1.0
     },
+    "test": {
+      "generated": 1,
+      "total": 1,
+      "rate": 1.0
+    }
+  },
+  "pass_at_k": {
+    "pass@1": 0.0,
+    "pass@3": 0.0,
+    "pass@5": 0.0
+  },
+  "average_rewards": {
+    "visual": 1.0,
+    "semantic": 0.0,
+    "chromiumrl": 0.0,
+    "patch_similarity": 0.0,
+    "test_pass_rate": 0.0,
+    "combined": 0.1
+  },
+  "timing": {
+    "start_time": "2026-01-07T11:55:54.678362",
+    "end_time": "2026-01-07T11:57:12.646675",
+    "duration_seconds": 77.968313
+  },
+  "instances": [
     {
-      "instance_id": "django__django-10973",
-      "run_id": "20260106_203112",
-      "started_at": "2026-01-06T20:31:12.463093",
-      "infrastructure_success": true,
-      "agent_success": false,
-      "error": null,
-      "error_type": null,
-      "total_steps": 30,
-      "final_reward": 0.7296116911406066,
-      "chromiumrl_reward": {
-        "layout_timing": 0.0,
-        "cls_attribution": 0.0,
-        "compositor": 1.0,
-        "touch_fidelity": 1.0,
-        "total": 0.4
-      },
-      "multi_signal_reward": {
-        "visual": 0.9980967160826609,
-        "dom_structure": 0.0,
-        "accessibility": 0.0,
-        "semantic_role_distribution": 1.0,
-        "semantic_text_content": 1.0,
-        "semantic_interactive": 1.0,
-        "semantic_landmarks": 1.0,
-        "semantic_hierarchical": 1.0,
-        "semantic_form_state": 1.0,
-        "semantic_total": 1.0,
-        "console_errors": 1.0,
-        "cls": 1.0,
-        "lcp": 1.0,
-        "inp": 1.0,
-        "layout_similarity": 0.0,
-        "performance": 1.0,
-        "chromiumrl_layout": 0.0,
-        "chromiumrl_cls": 0.0,
-        "chromiumrl_compositor": 1.0,
-        "chromiumrl_touch": 1.0,
-        "chromiumrl_total": 0.3333333333333333,
-        "patch_similarity": 0.9494859186410372,
-        "patch_total": 0.9494859186410372,
-        "total": 0.7296116911406066,
-        "issues": []
-      },
-      "patch_reward": {
-        "similarity": 0.9494859186410372,
-        "file_similarities": {
-          "django/db/backends/postgresql/client.py": 0.9494859186410372
-        },
-        "gold_files": [
-          "django/db/backends/postgresql/client.py"
-        ],
-        "agent_files": [
-          "django/db/backends/postgresql/client.py"
-        ],
-        "issues": []
-      },
-      "gold_chromiumrl_signals": {
-        "gpu_memory_kb": 12856.6796875,
-        "compositor_layers": 12,
-        "layout_elements": 57,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "47D75F2A74DB89ED1DCF06613C852FBD",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
+      "instance_id": "astropy__astropy-12907",
+      "total_attempts": 1,
+      "valid_attempts": 1,
+      "failed_attempts": 0,
+      "any_resolved": false,
+      "pass_at_k": 0.0,
+      "best_reward": 0.1,
+      "best_attempt_index": 1,
+      "attempts": [
+        {
+          "attempt": 1,
+          "temperature": 0.0,
+          "patch_length": 0,
+          "agent_iterations": 0,
+          "agent_duration_seconds": 5.374964952468872,
+          "agent_exit_reason": "error",
+          "is_resolved": false,
+          "combined_reward": 0.1,
+          "rewards": {
+            "instance_id": "astropy__astropy-12907",
+            "attempt": 1,
+            "temperature": 0.0,
+            "collection_timestamp": "2026-01-07T11:56:00.053762",
+            "collection_duration_seconds": 72.59134411811829,
+            "rewards": {
+              "visual": 1.0,
+              "semantic": {
+                "total": 0.0,
+                "role_distribution": 0.0,
+                "text_content": 0.0,
+                "interactive_elements": 0.0,
+                "landmark_coverage": 0.0,
+                "hierarchical_structure": 0.0,
+                "form_state": 0.0
+              },
+              "chromiumrl": {
+                "total": 0.0,
+                "layout_timing": 0.0,
+                "cls_attribution": 1.0,
+                "compositor": 1.0,
+                "touch_fidelity": 1.0
+              },
+              "patch_similarity": 0.0,
+              "test": {
+                "is_resolved": false,
+                "pass_rate": 0.0,
+                "passed": 0,
+                "total": 2
+              }
+            },
+            "combined_reward": 0.1,
+            "is_resolved": false,
+            "all_rewards_valid": true,
+            "validation_issues": []
+          }
         }
-      },
-      "current_chromiumrl_signals": {
-        "gpu_memory_kb": 0.0,
-        "compositor_layers": 0,
-        "layout_elements": 0,
-        "total_cls": 0,
-        "touch_events": 0,
-        "frame_metrics": {
-          "frameId": "47D75F2A74DB89ED1DCF06613C852FBD",
-          "totalLayoutTimeMs": 0,
-          "totalStyleRecalcTimeMs": 0,
-          "totalPaintTimeMs": 0,
-          "firstContentfulPaint": 0,
-          "largestContentfulPaint": 0,
-          "timeToFirstByte": 0,
-          "domContentLoaded": 0,
-          "totalBlockingTime": 0,
-          "longTaskCount": 0
-        }
-      }
+      ]
     }
   ]
 }

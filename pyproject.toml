@@ -63,6 +63,13 @@ dependencies = [
     # Data format for SkyRL
     "pyarrow>=15.0.0",
     "pandas>=2.0.0",
+
+    # === OpenHands Integration ===
+    # OpenHands agent for real SWE-bench solving
+    "openhands-ai>=0.14.0",
+
+    # CLI interface
+    "click>=8.0.0",
 ]
 
 [project.optional-dependencies]
@@ -80,10 +87,7 @@ dev = [
 "Bug Reports" = "https://github.com/swe-rl/swe-rl/issues"
 
 [project.scripts]
-swe-rl = "swe_rl.cli:main"
-swe-rl-collect = "swe_rl.collection.collect:main"
 swe-rl-build = "swe_rl.tasks.docker_builder:main"
-# SkyRL integration
 swe-rl-prepare-data = "swe_rl.skyrl.data.parquet_converter:main"
 
 [tool.setuptools.packages.find]
