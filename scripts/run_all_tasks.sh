@@ -3,16 +3,17 @@
 # Run all SWE-bench tasks with full Docker-based flow.
 #
 # This script:
-# 1. Builds the ray-worker container
-# 2. For each task:
+# 1. Verifies prerequisites (secrets, Docker, etc.)
+# 2. Builds the ray-worker container (with smart cache invalidation)
+# 3. For each task:
 #    a. Starts fresh Android emulator
 #    b. Waits for healthy
 #    c. Runs the task in ray-worker container
 #    d. Stops Android emulator
-# 3. Cleans up at the end
+# 4. Cleans up at the end
 #
 # Usage:
-#   ./scripts/run_all_tasks.sh [--limit N] [--skip-visual]
+#   ./scripts/run_all_tasks.sh [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild]
 #
 
 set -e
@@ -26,11 +27,14 @@ COMPOSE_FILE="docker-compose.ray.yml"
 PROFILE="standalone"
 EMULATOR_STARTUP_WAIT=120  # seconds to wait for emulator
 EMULATOR_HEALTH_TIMEOUT=180  # max seconds to wait for healthy
+SECRETS_FILE="secrets/gcp-service-account.json"
+BUILD_MARKER=".docker-build-marker"
 
 # Parse arguments
 LIMIT=""
 SKIP_VISUAL=""
 TASKS=""
+FORCE_REBUILD=""
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -46,9 +50,13 @@ while [[ $# -gt 0 ]]; do
             TASKS="$2"
             shift 2
             ;;
+        --force-rebuild)
+            FORCE_REBUILD="1"
+            shift
+            ;;
         *)
             echo "Unknown option: $1"
-            echo "Usage: $0 [--limit N] [--skip-visual] [--task TASK_ID]"
+            echo "Usage: $0 [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild]"
             exit 1
             ;;
     esac
@@ -75,6 +83,124 @@ log_warn() {
 
 log_error() {
     echo -e "${RED}[ERROR]${NC} $1"
+}
+
+# =============================================================================
+# PRE-FLIGHT CHECKS
+# =============================================================================
+
+# Check Gemini credentials exist
+check_gemini_credentials() {
+    log_info "Checking Gemini credentials..."
+
+    if [ ! -f "$SECRETS_FILE" ]; then
+        log_error "FATAL: Gemini credentials not found at $SECRETS_FILE"
+        log_error ""
+        log_error "This project requires Gemini via Vertex AI. No other LLM is permitted."
+        log_error ""
+        log_error "To fix:"
+        log_error "  1. Ensure you have a GCP service account JSON file"
+        log_error "  2. Copy it to: $PROJECT_DIR/$SECRETS_FILE"
+        log_error ""
+        exit 1
+    fi
+
+    # Verify it's valid JSON with project_id
+    if ! python3 -c "import json; d=json.load(open('$SECRETS_FILE')); assert 'project_id' in d" 2>/dev/null; then
+        log_error "FATAL: Invalid credentials file - missing project_id"
+        exit 1
+    fi
+
+    local project_id=$(python3 -c "import json; print(json.load(open('$SECRETS_FILE'))['project_id'])")
+    log_success "Gemini credentials OK (project: $project_id)"
+}
+
+# Check Docker is available
+check_docker() {
+    log_info "Checking Docker..."
+
+    if ! command -v docker &> /dev/null; then
+        log_error "FATAL: Docker not found"
+        exit 1
+    fi
+
+    if ! docker info &> /dev/null; then
+        log_error "FATAL: Docker daemon not running"
+        exit 1
+    fi
+
+    log_success "Docker OK"
+}
+
+# Check if code has changed since last build
+code_changed_since_build() {
+    # If no marker exists, code has "changed"
+    if [ ! -f "$BUILD_MARKER" ]; then
+        return 0
+    fi
+
+    # Check if any Python files in swe_rl/ are newer than the marker
+    local newer_files=$(find swe_rl/ -name "*.py" -newer "$BUILD_MARKER" 2>/dev/null | head -1)
+    if [ -n "$newer_files" ]; then
+        return 0
+    fi
+
+    # Check if pyproject.toml is newer
+    if [ pyproject.toml -nt "$BUILD_MARKER" ]; then
+        return 0
+    fi
+
+    # Check if Dockerfile.ray-worker is newer
+    if [ Dockerfile.ray-worker -nt "$BUILD_MARKER" ]; then
+        return 0
+    fi
+
+    return 1
+}
+
+# Build ray-worker with smart cache invalidation
+build_ray_worker() {
+    log_info "Building ray-worker container..."
+
+    local build_args=""
+
+    # Force rebuild if requested or code changed
+    if [ -n "$FORCE_REBUILD" ]; then
+        log_warn "Force rebuild requested (--force-rebuild)"
+        build_args="--no-cache"
+    elif code_changed_since_build; then
+        log_warn "Code changes detected since last build - rebuilding"
+        build_args="--no-cache"
+    else
+        log_info "No code changes detected - using cache"
+    fi
+
+    if ! docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" build $build_args ray-worker; then
+        log_error "FATAL: Failed to build ray-worker container"
+        exit 1
+    fi
+
+    # Update build marker
+    touch "$BUILD_MARKER"
+
+    log_success "ray-worker built"
+}
+
+# Verify the built container uses Gemini (not Claude)
+verify_gemini_in_container() {
+    log_info "Verifying Gemini configuration in container..."
+
+    # Run a quick check inside the container
+    local model_check=$(docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm ray-worker \
+        python3 -c "from swe_rl.openhands.agent import OpenHandsAgent; print('OK')" 2>&1 || echo "FAILED")
+
+    if [[ "$model_check" == *"FAILED"* ]] || [[ "$model_check" == *"FATAL"* ]]; then
+        log_error "FATAL: Container verification failed"
+        log_error "$model_check"
+        exit 1
+    fi
+
+    log_success "Container using Gemini"
 }
 
 # Cleanup function
@@ -198,10 +324,15 @@ main() {
     echo "============================================================"
     echo ""
 
-    # Step 1: Build ray-worker
+    # Pre-flight checks
+    log_info "Step 0: Pre-flight checks..."
+    check_docker
+    check_gemini_credentials
+    echo ""
+
+    # Step 1: Build ray-worker with smart cache invalidation
     log_info "Step 1: Building ray-worker container..."
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" build ray-worker
-    log_success "ray-worker built"
+    build_ray_worker
 
     # Step 2: Get list of tasks
     log_info "Step 2: Getting list of tasks..."

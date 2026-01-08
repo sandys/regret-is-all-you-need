@@ -420,7 +420,7 @@ def evaluate(
 @cli.command()
 @click.argument("instance_id")
 @click.option("--best-of-k", "-k", type=int, default=1, help="Number of attempts")
-@click.option("--model", "-m", default="claude-sonnet-4-20250514", help="LLM model")
+@click.option("--model", "-m", default="gemini-2.0-flash", help="Gemini model (gemini-2.0-flash or gemini-2.5-pro)")
 @click.option("--output", "-o", default="output", help="Output directory")
 def run_single(
     instance_id: str,
@@ -777,7 +777,7 @@ def _build_task_image_if_needed(executor, task_id: str, force: bool = False):
 @click.option("--build-images", is_flag=True, help="Build task images before executing")
 @click.option("--skip-visual", is_flag=True, help="Skip visual rewards (no Android needed)")
 @click.option("--best-of-k", "-k", type=int, default=1, help="Attempts per task")
-@click.option("--model", "-m", default="claude-sonnet-4-20250514", help="LLM model")
+@click.option("--model", "-m", default="gemini-2.0-flash", help="Gemini model (gemini-2.0-flash or gemini-2.5-pro)")
 @click.option("--output", "-o", default="output", help="Output directory")
 def execute(task, run_all, limit, list_tasks, validate_tasks, check_env, build_images, skip_visual, best_of_k, model, output):
     """

@@ -123,6 +123,55 @@ The `run_all_tasks.sh` script handles this automatically.
 
 ---
 
+## CRITICAL: Gemini Only - No Other LLM Permitted
+
+**This project MUST use Google Gemini via Vertex AI. No other LLM is permitted.**
+
+This is an absolute, non-negotiable requirement:
+- **ONLY** use Gemini models (gemini-2.0-flash, gemini-2.5-pro, etc.)
+- **NEVER** use Claude, GPT-4, or any other LLM
+- **NEVER** fall back to Anthropic API
+- **FAIL IMMEDIATELY** if Gemini/Vertex AI is not configured
+
+### Required Configuration
+
+The service account JSON MUST be present at:
+```
+secrets/gcp-service-account.json
+```
+
+Environment variable (set in docker-compose):
+```
+GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
+```
+
+### Default Model
+
+```python
+model = "gemini-2.0-flash"  # Fast, cost-effective
+# or
+model = "gemini-2.5-pro"    # Higher quality
+```
+
+### Why Gemini Only
+
+1. **Cost**: Gemini via Vertex AI is significantly cheaper
+2. **Consistency**: Single LLM ensures reproducible results
+3. **Integration**: Already integrated with GCP infrastructure
+4. **No API Keys**: Uses service account, not API keys
+
+### Verification
+
+Before any LLM call, verify:
+```python
+import os
+creds = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+if not creds or not Path(creds).exists():
+    raise RuntimeError("FATAL: Gemini credentials not found. Cannot proceed.")
+```
+
+---
+
 ## Architecture
 
 ```

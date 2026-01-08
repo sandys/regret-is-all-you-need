@@ -12,13 +12,25 @@ Components:
 - data: Parquet data conversion utilities
 """
 
-from swe_rl.skyrl.env import SWEBenchSkyRLEnv
+from swe_rl.skyrl.env import (
+    BaseTextEnv,
+    BaseTextEnvStepOutput,
+    SWEBenchOpenEnv,
+    SWEBenchSkyRLEnv,
+)
 from swe_rl.skyrl.reward import flatten_reward, DEFAULT_REWARD_WEIGHTS
 from swe_rl.skyrl.data import convert_swebench_to_parquet
 
 __all__ = [
+    # OpenEnv interface
+    "BaseTextEnv",
+    "BaseTextEnvStepOutput",
+    "SWEBenchOpenEnv",
+    # Legacy (internal use)
     "SWEBenchSkyRLEnv",
+    # Rewards
     "flatten_reward",
     "DEFAULT_REWARD_WEIGHTS",
+    # Data utilities
     "convert_swebench_to_parquet",
 ]

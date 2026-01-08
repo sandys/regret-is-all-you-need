@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 import docker
 
-from swe_rl.skyrl.env.swe_bench_env import SWEBenchSkyRLEnv
+from swe_rl.skyrl.env import SWEBenchOpenEnv
 from swe_rl.skyrl.reward.multi_signal import RewardWeights
 
 logger = logging.getLogger(__name__)
@@ -174,7 +174,7 @@ class SWEBenchGenerator:
 
         result = TrajectoryResult(instance_id=instance_id, prompt="")
 
-        env = SWEBenchSkyRLEnv(
+        env = SWEBenchOpenEnv.from_instance(
             instance_id=instance_id,
             cdp_url=self.cdp_url,
             docker_network=self.docker_network,

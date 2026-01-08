@@ -40,17 +40,17 @@
     "pass@5": 1.0
   },
   "average_rewards": {
-    "visual": 0.9999355464056651,
+    "visual": 0.9992669246257716,
     "semantic": 1.0,
     "chromiumrl": 0.2,
     "patch_similarity": 0.0,
     "test_pass_rate": 1.0,
-    "combined": 0.6799935546405665
+    "combined": 0.6799266924625772
   },
   "timing": {
-    "start_time": "2026-01-08T01:48:30.758810",
-    "end_time": "2026-01-08T01:49:55.572921",
-    "duration_seconds": 84.814111
+    "start_time": "2026-01-08T05:16:49.204900",
+    "end_time": "2026-01-08T05:18:17.099337",
+    "duration_seconds": 87.894437
   },
   "instances": [
     {
@@ -60,7 +60,7 @@
       "failed_attempts": 0,
       "any_resolved": true,
       "pass_at_k": 1.0,
-      "best_reward": 0.6799935546405665,
+      "best_reward": 0.6799266924625772,
       "best_attempt_index": 1,
       "attempts": [
         {
@@ -68,18 +68,18 @@
           "temperature": 0.0,
           "patch_length": 0,
           "agent_iterations": 0,
-          "agent_duration_seconds": 1.1220757961273193,
-          "agent_exit_reason": "error",
+          "agent_duration_seconds": 1.569521188735962,
+          "agent_exit_reason": "fallback_complete",
           "is_resolved": true,
-          "combined_reward": 0.6799935546405665,
+          "combined_reward": 0.6799266924625772,
           "rewards": {
             "instance_id": "django__django-10880",
             "attempt": 1,
             "temperature": 0.0,
-            "collection_timestamp": "2026-01-08T01:48:31.881041",
-            "collection_duration_seconds": 83.68943476676941,
+            "collection_timestamp": "2026-01-08T05:16:50.774794",
+            "collection_duration_seconds": 86.32370185852051,
             "rewards": {
-              "visual": 0.9999355464056651,
+              "visual": 0.9992669246257716,
               "semantic": {
                 "total": 1.0,
                 "role_distribution": 1.0,
@@ -104,7 +104,7 @@
                 "total": 1
               }
             },
-            "combined_reward": 0.6799935546405665,
+            "combined_reward": 0.6799266924625772,
             "is_resolved": true,
             "all_rewards_valid": true,
             "validation_issues": []

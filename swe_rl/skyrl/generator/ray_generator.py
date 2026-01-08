@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Type
 
 import ray
 
-from swe_rl.skyrl.env.swe_bench_env import SWEBenchSkyRLEnv
+from swe_rl.skyrl.env import SWEBenchOpenEnv
 from swe_rl.skyrl.generator.swebench_generator import (
     SWEBenchGenerator,
     TrajectoryResult,
