@@ -25,11 +25,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     wget \
     vim \
+    ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# Install docker buildx plugin for BuildKit support
+RUN mkdir -p /usr/local/lib/docker/cli-plugins && \
+    curl -SL https://github.com/docker/buildx/releases/download/v0.19.3/buildx-v0.19.3.linux-amd64 \
+    -o /usr/local/lib/docker/cli-plugins/docker-buildx && \
+    chmod +x /usr/local/lib/docker/cli-plugins/docker-buildx
+
 # Install uv for faster package installation (as root)
+# Note: The ray base image has HOME=/home/ray even for root, so uv installs there
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
-ENV PATH="/root/.local/bin:${PATH}"
+ENV PATH="/home/ray/.local/bin:/root/.local/bin:${PATH}"
 
 # Add ray user to docker group for socket access
 RUN groupadd -f docker && usermod -aG docker ray
@@ -51,7 +59,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --system wandb tensorboard
 
 # Change ownership of app directory to ray user
-RUN chown -R ray:ray /home/ray/app
+# The group might be 'users' in some ray images
+RUN chown -R ray:users /home/ray/app || chown -R ray /home/ray/app
 
 # Switch back to ray user
 USER ray

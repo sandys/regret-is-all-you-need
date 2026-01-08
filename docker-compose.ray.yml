@@ -41,6 +41,7 @@ services:
       - ./secrets:/home/ray/app/secrets:ro
     environment:
       - RAY_ADDRESS=auto
+      - DOCKER_BUILDKIT=1
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
       - WANDB_API_KEY=${WANDB_API_KEY:-}
     networks:
@@ -54,18 +55,50 @@ services:
   # ============================================
   # Ray Worker 0 + Android Sidecar
   # ============================================
+  # Standalone worker for testing (run with: docker compose run ray-worker)
+  ray-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.ray-worker
+    container_name: ray-worker
+    hostname: ray-worker
+    # Add docker group for socket access (use host's docker GID)
+    group_add:
+      - "118"  # Docker socket GID on host
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./tasks:/home/ray/app/tasks
+      - ./data:/home/ray/app/data
+      - ./output:/home/ray/app/output
+      - ./secrets:/home/ray/app/secrets:ro
+    environment:
+      - CDP_URL=http://android-world:9224
+      - ANDROID_CONTAINER=android-world
+      - DOCKER_NETWORK=ray-swe-rl
+      - SWE_RL_TASKS_DIR=/home/ray/app/tasks
+      - DOCKER_BUILDKIT=1
+      - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
+    networks:
+      - ray-swe-rl
+    profiles:
+      - standalone
+
   ray-worker-0:
     build:
       context: .
       dockerfile: Dockerfile.ray-worker
     container_name: ray-worker-0
     hostname: ray-worker-0
+    # Add docker group for socket access (use host's docker GID)
+    group_add:
+      - "118"  # Docker socket GID on host
     command: >
       bash -c "
         ray start --address=ray-head:6379 --block
       "
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - ./tasks:/home/ray/app/tasks
       - ./data:/home/ray/app/data
       - ./checkpoints:/home/ray/app/checkpoints
       - ./secrets:/home/ray/app/secrets:ro
@@ -73,6 +106,9 @@ services:
       - RAY_ADDRESS=ray-head:6379
       - CDP_URL=http://android-sidecar-0:9224
       - ANDROID_CONTAINER=android-sidecar-0
+      - DOCKER_NETWORK=ray-swe-rl
+      - SWE_RL_TASKS_DIR=/home/ray/app/tasks
+      - DOCKER_BUILDKIT=1
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
     depends_on:
       ray-head:
@@ -116,6 +152,9 @@ services:
       dockerfile: Dockerfile.ray-worker
     container_name: ray-worker-1
     hostname: ray-worker-1
+    # Add docker group for socket access (use host's docker GID)
+    group_add:
+      - "118"  # Docker socket GID on host
     command: >
       bash -c "
         ray start --address=ray-head:6379 --block
@@ -129,6 +168,7 @@ services:
       - RAY_ADDRESS=ray-head:6379
       - CDP_URL=http://android-sidecar-1:9224
       - ANDROID_CONTAINER=android-sidecar-1
+      - DOCKER_BUILDKIT=1
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
     depends_on:
       ray-head:
@@ -166,6 +206,36 @@ services:
       start_period: 120s
     profiles:
       - multi-worker
+
+  # ============================================
+  # Android Emulator for standalone testing
+  # ============================================
+  android-world:
+    build:
+      context: ./android_world
+      dockerfile: Dockerfile
+    container_name: android-world
+    hostname: android-world
+    privileged: true
+    devices:
+      - /dev/kvm:/dev/kvm
+    ports:
+      - "9224:9224"      # CDP port
+      - "5554:5554"      # ADB port
+    environment:
+      - BROWSER=wootzapp
+      - CDP_PORT=9224
+      - CDP_SOCKET_NAME=wootzapp_world_devtools
+    networks:
+      - ray-swe-rl
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9224/json/version"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+    profiles:
+      - standalone
 
 networks:
   ray-swe-rl:

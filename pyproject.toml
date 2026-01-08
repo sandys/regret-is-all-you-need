@@ -64,10 +64,6 @@ dependencies = [
     "pyarrow>=15.0.0",
     "pandas>=2.0.0",
 
-    # === OpenHands Integration ===
-    # OpenHands agent for real SWE-bench solving
-    "openhands-ai>=0.14.0",
-
     # CLI interface
     "click>=8.0.0",
 ]
@@ -81,12 +77,16 @@ dev = [
     "mypy>=1.0.0",
     "black>=23.0.0",
 ]
+openhands = [
+    "openhands-ai>=0.14.0",
+]
 
 [project.urls]
 "Homepage" = "https://github.com/swe-rl/swe-rl"
 "Bug Reports" = "https://github.com/swe-rl/swe-rl/issues"
 
 [project.scripts]
+swe-rl = "swe_rl.openhands.cli:main"
 swe-rl-build = "swe_rl.tasks.docker_builder:main"
 swe-rl-prepare-data = "swe_rl.skyrl.data.parquet_converter:main"
 

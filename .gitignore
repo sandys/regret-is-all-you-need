@@ -284,3 +284,4 @@ allure-report/
 docs/_build/
 site/
 .docusaurus/
+output/

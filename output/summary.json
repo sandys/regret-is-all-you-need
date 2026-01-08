@@ -1,176 +1,58 @@
 {
   "summary": {
-    "total_instances": 6,
-    "resolved_instances": 3,
-    "resolve_rate": 0.5,
-    "total_attempts": 6,
-    "valid_attempts": 6,
+    "total_instances": 1,
+    "resolved_instances": 1,
+    "resolve_rate": 1.0,
+    "total_attempts": 1,
+    "valid_attempts": 1,
     "failed_attempts": 0
   },
   "reward_health": {
     "visual": {
-      "generated": 6,
-      "total": 6,
+      "generated": 1,
+      "total": 1,
       "rate": 1.0
     },
     "semantic": {
-      "generated": 6,
-      "total": 6,
+      "generated": 1,
+      "total": 1,
       "rate": 1.0
     },
     "chromiumrl": {
-      "generated": 6,
-      "total": 6,
+      "generated": 1,
+      "total": 1,
       "rate": 1.0
     },
     "patch_similarity": {
-      "generated": 6,
-      "total": 6,
+      "generated": 1,
+      "total": 1,
       "rate": 1.0
     },
     "test": {
-      "generated": 6,
-      "total": 6,
+      "generated": 1,
+      "total": 1,
       "rate": 1.0
     }
   },
   "pass_at_k": {
-    "pass@1": 0.5,
-    "pass@3": 0.5,
-    "pass@5": 0.5
+    "pass@1": 1.0,
+    "pass@3": 1.0,
+    "pass@5": 1.0
   },
   "average_rewards": {
-    "visual": 0.998052424845341,
-    "semantic": 0.9916666666666667,
-    "chromiumrl": 0.20000000000000004,
+    "visual": 0.9999355464056651,
+    "semantic": 1.0,
+    "chromiumrl": 0.2,
     "patch_similarity": 0.0,
-    "test_pass_rate": 17.114654517843583,
-    "combined": 7.124417049621968
+    "test_pass_rate": 1.0,
+    "combined": 0.6799935546405665
   },
   "timing": {
-    "start_time": "2026-01-08T05:35:42.045107",
-    "end_time": "2026-01-08T05:45:36.295242",
-    "duration_seconds": 594.250135
+    "start_time": "2026-01-08T01:48:30.758810",
+    "end_time": "2026-01-08T01:49:55.572921",
+    "duration_seconds": 84.814111
   },
   "instances": [
-    {
-      "instance_id": "django__django-10097",
-      "total_attempts": 1,
-      "valid_attempts": 1,
-      "failed_attempts": 0,
-      "any_resolved": false,
-      "pass_at_k": 0.0,
-      "best_reward": 1.3549299677722955,
-      "best_attempt_index": 1,
-      "attempts": [
-        {
-          "attempt": 1,
-          "temperature": 0.0,
-          "patch_length": 0,
-          "agent_iterations": 0,
-          "agent_duration_seconds": 4.690452575683594,
-          "agent_exit_reason": "error",
-          "is_resolved": false,
-          "combined_reward": 1.3549299677722955,
-          "rewards": {
-            "instance_id": "django__django-10097",
-            "attempt": 1,
-            "temperature": 0.0,
-            "collection_timestamp": "2026-01-08T05:35:46.735675",
-            "collection_duration_seconds": 147.81232404708862,
-            "rewards": {
-              "visual": 0.9975912494769418,
-              "semantic": {
-                "total": 1.0,
-                "role_distribution": 1.0,
-                "text_content": 1.0,
-                "interactive_elements": 1.0,
-                "landmark_coverage": 1.0,
-                "hierarchical_structure": 1.0,
-                "form_state": 1.0
-              },
-              "chromiumrl": {
-                "total": 0.2,
-                "layout_timing": 0.0,
-                "cls_attribution": 0.0,
-                "compositor": 0.0,
-                "touch_fidelity": 1.0
-              },
-              "patch_similarity": 0.0,
-              "test": {
-                "is_resolved": false,
-                "pass_rate": 2.6879271070615034,
-                "passed": 1180,
-                "total": 439
-              }
-            },
-            "combined_reward": 1.3549299677722955,
-            "is_resolved": false,
-            "all_rewards_valid": true,
-            "validation_issues": []
-          }
-        }
-      ]
-    },
-    {
-      "instance_id": "django__django-10554",
-      "total_attempts": 1,
-      "valid_attempts": 1,
-      "failed_attempts": 0,
-      "any_resolved": true,
-      "pass_at_k": 1.0,
-      "best_reward": 0.679759759594726,
-      "best_attempt_index": 1,
-      "attempts": [
-        {
-          "attempt": 1,
-          "temperature": 0.0,
-          "patch_length": 0,
-          "agent_iterations": 0,
-          "agent_duration_seconds": 1.1656088829040527,
-          "agent_exit_reason": "error",
-          "is_resolved": true,
-          "combined_reward": 0.679759759594726,
-          "rewards": {
-            "instance_id": "django__django-10554",
-            "attempt": 1,
-            "temperature": 0.0,
-            "collection_timestamp": "2026-01-08T05:38:15.715830",
-            "collection_duration_seconds": 86.88542032241821,
-            "rewards": {
-              "visual": 0.9975975959472603,
-              "semantic": {
-                "total": 1.0,
-                "role_distribution": 1.0,
-                "text_content": 1.0,
-                "interactive_elements": 1.0,
-                "landmark_coverage": 1.0,
-                "hierarchical_structure": 1.0,
-                "form_state": 1.0
-              },
-              "chromiumrl": {
-                "total": 0.2,
-                "layout_timing": 0.0,
-                "cls_attribution": 0.0,
-                "compositor": 0.0,
-                "touch_fidelity": 1.0
-              },
-              "patch_similarity": 0.0,
-              "test": {
-                "is_resolved": true,
-                "pass_rate": 1.0,
-                "passed": 2,
-                "total": 2
-              }
-            },
-            "combined_reward": 0.679759759594726,
-            "is_resolved": true,
-            "all_rewards_valid": true,
-            "validation_issues": []
-          }
-        }
-      ]
-    },
     {
       "instance_id": "django__django-10880",
       "total_attempts": 1,
@@ -178,7 +60,7 @@
       "failed_attempts": 0,
       "any_resolved": true,
       "pass_at_k": 1.0,
-      "best_reward": 0.6799262857773406,
+      "best_reward": 0.6799935546405665,
       "best_attempt_index": 1,
       "attempts": [
         {
@@ -186,18 +68,18 @@
           "temperature": 0.0,
           "patch_length": 0,
           "agent_iterations": 0,
-          "agent_duration_seconds": 0.9490711688995361,
+          "agent_duration_seconds": 1.1220757961273193,
           "agent_exit_reason": "error",
           "is_resolved": true,
-          "combined_reward": 0.6799262857773406,
+          "combined_reward": 0.6799935546405665,
           "rewards": {
             "instance_id": "django__django-10880",
             "attempt": 1,
             "temperature": 0.0,
-            "collection_timestamp": "2026-01-08T05:39:43.551869",
-            "collection_duration_seconds": 87.3141736984253,
+            "collection_timestamp": "2026-01-08T01:48:31.881041",
+            "collection_duration_seconds": 83.68943476676941,
             "rewards": {
-              "visual": 0.999262857773406,
+              "visual": 0.9999355464056651,
               "semantic": {
                 "total": 1.0,
                 "role_distribution": 1.0,
@@ -222,185 +104,8 @@
                 "total": 1
               }
             },
-            "combined_reward": 0.6799262857773406,
+            "combined_reward": 0.6799935546405665,
             "is_resolved": true,
-            "all_rewards_valid": true,
-            "validation_issues": []
-          }
-        }
-      ]
-    },
-    {
-      "instance_id": "django__django-10914",
-      "total_attempts": 1,
-      "valid_attempts": 1,
-      "failed_attempts": 0,
-      "any_resolved": false,
-      "pass_at_k": 0.0,
-      "best_reward": 39.07999297993934,
-      "best_attempt_index": 1,
-      "attempts": [
-        {
-          "attempt": 1,
-          "temperature": 0.0,
-          "patch_length": 0,
-          "agent_iterations": 0,
-          "agent_duration_seconds": 1.15315842628479,
-          "agent_exit_reason": "error",
-          "is_resolved": false,
-          "combined_reward": 39.07999297993934,
-          "rewards": {
-            "instance_id": "django__django-10914",
-            "attempt": 1,
-            "temperature": 0.0,
-            "collection_timestamp": "2026-01-08T05:41:12.020636",
-            "collection_duration_seconds": 88.6974287033081,
-            "rewards": {
-              "visual": 0.9999297993933675,
-              "semantic": {
-                "total": 1.0,
-                "role_distribution": 1.0,
-                "text_content": 1.0,
-                "interactive_elements": 1.0,
-                "landmark_coverage": 1.0,
-                "hierarchical_structure": 1.0,
-                "form_state": 1.0
-              },
-              "chromiumrl": {
-                "total": 0.2,
-                "layout_timing": 0.0,
-                "cls_attribution": 0.0,
-                "compositor": 0.0,
-                "touch_fidelity": 1.0
-              },
-              "patch_similarity": 0.0,
-              "test": {
-                "is_resolved": false,
-                "pass_rate": 97.0,
-                "passed": 97,
-                "total": 1
-              }
-            },
-            "combined_reward": 39.07999297993934,
-            "is_resolved": false,
-            "all_rewards_valid": true,
-            "validation_issues": []
-          }
-        }
-      ]
-    },
-    {
-      "instance_id": "django__django-10973",
-      "total_attempts": 1,
-      "valid_attempts": 1,
-      "failed_attempts": 0,
-      "any_resolved": true,
-      "pass_at_k": 1.0,
-      "best_reward": 0.6797706040407581,
-      "best_attempt_index": 1,
-      "attempts": [
-        {
-          "attempt": 1,
-          "temperature": 0.0,
-          "patch_length": 0,
-          "agent_iterations": 0,
-          "agent_duration_seconds": 1.0415253639221191,
-          "agent_exit_reason": "error",
-          "is_resolved": true,
-          "combined_reward": 0.6797706040407581,
-          "rewards": {
-            "instance_id": "django__django-10973",
-            "attempt": 1,
-            "temperature": 0.0,
-            "collection_timestamp": "2026-01-08T05:42:41.760557",
-            "collection_duration_seconds": 87.17452096939087,
-            "rewards": {
-              "visual": 0.99770604040758,
-              "semantic": {
-                "total": 1.0,
-                "role_distribution": 1.0,
-                "text_content": 1.0,
-                "interactive_elements": 1.0,
-                "landmark_coverage": 1.0,
-                "hierarchical_structure": 1.0,
-                "form_state": 1.0
-              },
-              "chromiumrl": {
-                "total": 0.2,
-                "layout_timing": 0.0,
-                "cls_attribution": 0.0,
-                "compositor": 0.0,
-                "touch_fidelity": 1.0
-              },
-              "patch_similarity": 0.0,
-              "test": {
-                "is_resolved": true,
-                "pass_rate": 1.0,
-                "passed": 5,
-                "total": 5
-              }
-            },
-            "combined_reward": 0.6797706040407581,
-            "is_resolved": true,
-            "all_rewards_valid": true,
-            "validation_issues": []
-          }
-        }
-      ]
-    },
-    {
-      "instance_id": "sphinx-doc__sphinx-9320",
-      "total_attempts": 1,
-      "valid_attempts": 1,
-      "failed_attempts": 0,
-      "any_resolved": false,
-      "pass_at_k": 0.0,
-      "best_reward": 0.272122700607349,
-      "best_attempt_index": 1,
-      "attempts": [
-        {
-          "attempt": 1,
-          "temperature": 0.0,
-          "patch_length": 0,
-          "agent_iterations": 0,
-          "agent_duration_seconds": 1.7471075057983398,
-          "agent_exit_reason": "fallback_complete",
-          "is_resolved": false,
-          "combined_reward": 0.272122700607349,
-          "rewards": {
-            "instance_id": "sphinx-doc__sphinx-9320",
-            "attempt": 1,
-            "temperature": 0.0,
-            "collection_timestamp": "2026-01-08T05:44:10.683965",
-            "collection_duration_seconds": 85.60979008674622,
-            "rewards": {
-              "visual": 0.9962270060734898,
-              "semantic": {
-                "total": 0.9500000000000001,
-                "role_distribution": 1.0,
-                "text_content": 0.75,
-                "interactive_elements": 1.0,
-                "landmark_coverage": 1.0,
-                "hierarchical_structure": 1.0,
-                "form_state": 1.0
-              },
-              "chromiumrl": {
-                "total": 0.2,
-                "layout_timing": 0.0,
-                "cls_attribution": 0.0,
-                "compositor": 0.0,
-                "touch_fidelity": 1.0
-              },
-              "patch_similarity": 0.0,
-              "test": {
-                "is_resolved": false,
-                "pass_rate": 0.0,
-                "passed": 0,
-                "total": 1
-              }
-            },
-            "combined_reward": 0.272122700607349,
-            "is_resolved": false,
             "all_rewards_valid": true,
             "validation_issues": []
           }

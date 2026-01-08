@@ -327,6 +327,7 @@ class RewardCollector:
         docker_network: str = "openhands-swe-rl",
         android_container_name: str = "android-world",
         emulator_warmup_seconds: int = 60,
+        skip_visual: bool = False,
     ):
         """
         Initialize reward collector.
@@ -336,11 +337,13 @@ class RewardCollector:
             docker_network: Docker network for task containers
             android_container_name: Name of Android emulator container
             emulator_warmup_seconds: Time to wait after emulator restart
+            skip_visual: Skip visual/semantic/chromiumrl rewards (no Android needed)
         """
         self.cdp_url = cdp_url
         self.docker_network = docker_network
         self.android_container_name = android_container_name
         self.emulator_warmup_seconds = emulator_warmup_seconds
+        self.skip_visual = skip_visual
 
         # Docker client
         self.docker_client = docker.from_env()
@@ -350,7 +353,7 @@ class RewardCollector:
 
         logger.info(
             f"RewardCollector initialized: cdp={cdp_url}, "
-            f"android={android_container_name}"
+            f"android={android_container_name}, skip_visual={skip_visual}"
         )
 
     async def collect(
@@ -418,26 +421,36 @@ class RewardCollector:
                 attempt=attempt,
             )
 
-            # 3. Restart Android emulator (MANDATORY per CLAUDE.md)
-            logger.info("Step 3/5: Restarting Android emulator...")
-            await self._restart_android_emulator()
+            # 3-5. Visual rewards (skip if --skip-visual)
+            if self.skip_visual:
+                logger.info("Step 3/5: Skipping Android emulator restart (--skip-visual)")
+                logger.info("Step 4/5: Skipping visual rewards (--skip-visual)")
+                logger.info("Step 5/5: Skipping ChromiumRL (--skip-visual)")
+                # Set placeholder values for skipped rewards
+                bundle.visual = 0.0
+                bundle.semantic = SemanticReward()  # Empty/default
+                bundle.chromiumrl = ChromiumRLReward()  # Empty/default
+            else:
+                # 3. Restart Android emulator (MANDATORY per CLAUDE.md)
+                logger.info("Step 3/5: Restarting Android emulator...")
+                await self._restart_android_emulator()
 
-            # 4. Setup CDP and task container, collect visual/semantic/chromiumrl
-            logger.info("Step 4/5: Setting up CDP and task container...")
-            visual, semantic, chromiumrl = await self._collect_visual_rewards(
-                instance_id=instance_id,
-                patch=patch,
-                repo=repo,
-                serve_cmd=serve_cmd,
-                serve_port=serve_port,
-                attempt=attempt,
-            )
-            bundle.visual = visual
-            bundle.semantic = semantic
-            bundle.chromiumrl = chromiumrl
+                # 4. Setup CDP and task container, collect visual/semantic/chromiumrl
+                logger.info("Step 4/5: Setting up CDP and task container...")
+                visual, semantic, chromiumrl = await self._collect_visual_rewards(
+                    instance_id=instance_id,
+                    patch=patch,
+                    repo=repo,
+                    serve_cmd=serve_cmd,
+                    serve_port=serve_port,
+                    attempt=attempt,
+                )
+                bundle.visual = visual
+                bundle.semantic = semantic
+                bundle.chromiumrl = chromiumrl
 
-            # Log ChromiumRL details
-            self._log_chromiumrl_details(bundle.chromiumrl, instance_id, attempt)
+                # Log ChromiumRL details
+                self._log_chromiumrl_details(bundle.chromiumrl, instance_id, attempt)
 
         except Exception as e:
             logger.error(f"Reward collection error: {e}")
@@ -860,7 +873,16 @@ class RewardCollector:
     def close(self):
         """Clean up resources."""
         if self._cdp:
-            asyncio.get_event_loop().run_until_complete(self._cdp.close())
+            try:
+                asyncio.get_running_loop()
+                # If there's a running loop, we can't use run_until_complete
+                # Just mark for cleanup
+            except RuntimeError:
+                # No running loop, safe to create one
+                try:
+                    asyncio.run(self._cdp.close())
+                except Exception:
+                    pass  # Best effort cleanup
             self._cdp = None
         if self.docker_client:
             self.docker_client.close()

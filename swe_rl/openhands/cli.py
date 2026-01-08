@@ -1,15 +1,30 @@
 """
-Command-line interface for OpenHands SWE-bench evaluation.
+Command-line interface for SWE-RL with Build/Execute separation.
 
-Usage:
-    # Evaluate 10 instances with best-of-5
+Build Phase (create task directories):
+    # Build from SWE-bench
+    python -m swe_rl.openhands.cli build swebench --limit 10
+    python -m swe_rl.openhands.cli build swebench --task django__django-10097
+
+    # Build from GitHub
+    python -m swe_rl.openhands.cli build github --repo owner/name --ref main
+
+    # Build from custom Dockerfile
+    python -m swe_rl.openhands.cli build custom --dockerfile ./Dockerfile
+
+Execute Phase (run tasks source-agnostic):
+    # List available tasks
+    python -m swe_rl.openhands.cli execute --list
+
+    # Run specific task
+    python -m swe_rl.openhands.cli execute --task django__django-10097
+
+    # Run all available tasks
+    python -m swe_rl.openhands.cli execute --all --limit 10
+
+Legacy Commands:
+    # Evaluate (legacy, combines build+execute)
     python -m swe_rl.openhands.cli evaluate --limit 10 --best-of-k 5
-
-    # Evaluate single task
-    python -m swe_rl.openhands.cli evaluate --task django__django-10097
-
-    # With custom model
-    python -m swe_rl.openhands.cli evaluate --model gpt-4o --limit 5
 """
 
 import asyncio
@@ -518,6 +533,541 @@ def validate_setup():
     else:
         print("VALIDATION PASSED: Ready for evaluation")
         sys.exit(0)
+
+
+# =============================================================================
+# BUILD COMMANDS
+# =============================================================================
+
+@cli.group()
+def build():
+    """Build task directories from various sources."""
+    pass
+
+
+@build.command("swebench")
+@click.option("--task", "-t", help="Specific task ID to build")
+@click.option("--limit", "-n", type=int, default=10, help="Max tasks to build")
+@click.option("--repo", "-r", help="Filter by repository")
+@click.option("--dataset", "-d", default="verified", help="Dataset: verified or multimodal")
+@click.option("--force", "-f", is_flag=True, help="Force rebuild existing")
+def build_swebench(task, limit, repo, dataset, force):
+    """
+    Build task directories from SWE-bench dataset.
+
+    Examples:
+        # Build 10 tasks from SWE-bench Verified
+        python -m swe_rl.openhands.cli build swebench --limit 10
+
+        # Build specific task
+        python -m swe_rl.openhands.cli build swebench --task django__django-10097
+
+        # Build all Django tasks
+        python -m swe_rl.openhands.cli build swebench --repo django/django --limit 50
+    """
+    from swe_rl.tasks.builders import SWEBenchBuilder
+
+    builder = SWEBenchBuilder(dataset=dataset)
+    print(f"Building from {builder.source_name}")
+
+    if task:
+        # Build single task
+        try:
+            path = builder.build(task, force=force)
+            print(f"Built: {path}")
+        except Exception as e:
+            print(f"Failed to build {task}: {e}")
+            sys.exit(1)
+    else:
+        # Build batch
+        paths = builder.build_batch(limit=limit, repo=repo, force=force)
+        print(f"Built {len(paths)} task directories")
+        for path in paths:
+            print(f"  - {path.name}")
+
+
+@build.command("github")
+@click.option("--instance-id", "-i", required=True, help="Unique task identifier")
+@click.option("--repo", "-r", required=True, help="GitHub repo (owner/name)")
+@click.option("--ref", default="main", help="Git ref (branch, tag, commit)")
+@click.option("--problem", "-p", required=True, help="Problem statement")
+@click.option("--test-cmd", default="pytest", help="Test command")
+@click.option("--fail-to-pass", help="JSON array of tests that must pass")
+@click.option("--language", default="python", help="python or javascript")
+@click.option("--force", "-f", is_flag=True, help="Force rebuild")
+def build_github(instance_id, repo, ref, problem, test_cmd, fail_to_pass, language, force):
+    """
+    Build task directory from GitHub repository.
+
+    Examples:
+        # Create task from Flask repo
+        python -m swe_rl.openhands.cli build github \\
+            --instance-id flask-test \\
+            --repo pallets/flask \\
+            --ref 2.0.0 \\
+            --problem "Fix authentication bug" \\
+            --test-cmd "pytest tests/" \\
+            --fail-to-pass '["test_auth"]'
+    """
+    from swe_rl.tasks.builders import GitHubBuilder
+
+    builder = GitHubBuilder()
+
+    fail_tests = json.loads(fail_to_pass) if fail_to_pass else []
+
+    try:
+        path = builder.build(
+            instance_id=instance_id,
+            repo=repo,
+            ref=ref,
+            problem_statement=problem,
+            test_cmd=test_cmd,
+            fail_to_pass=fail_tests,
+            language=language,
+            force=force,
+        )
+        print(f"Built: {path}")
+    except Exception as e:
+        print(f"Failed: {e}")
+        sys.exit(1)
+
+
+@build.command("custom")
+@click.option("--instance-id", "-i", required=True, help="Unique task identifier")
+@click.option("--dockerfile", "-d", required=True, type=click.Path(exists=True), help="Path to Dockerfile")
+@click.option("--problem", "-p", required=True, help="Problem statement")
+@click.option("--test-cmd", default="pytest", help="Test command")
+@click.option("--fail-to-pass", help="JSON array of tests")
+@click.option("--context-dir", type=click.Path(exists=True), help="Build context directory")
+@click.option("--force", "-f", is_flag=True, help="Force rebuild")
+def build_custom(instance_id, dockerfile, problem, test_cmd, fail_to_pass, context_dir, force):
+    """
+    Build task directory from custom Dockerfile.
+
+    Examples:
+        # Create task from custom Dockerfile
+        python -m swe_rl.openhands.cli build custom \\
+            --instance-id my-task \\
+            --dockerfile ./my-project/Dockerfile \\
+            --problem "Fix the bug in main.py" \\
+            --test-cmd "pytest tests/"
+    """
+    from swe_rl.tasks.builders import CustomBuilder
+
+    builder = CustomBuilder()
+
+    fail_tests = json.loads(fail_to_pass) if fail_to_pass else []
+
+    try:
+        path = builder.build(
+            instance_id=instance_id,
+            dockerfile_path=Path(dockerfile),
+            problem_statement=problem,
+            test_cmd=test_cmd,
+            fail_to_pass=fail_tests,
+            context_dir=Path(context_dir) if context_dir else None,
+            force=force,
+        )
+        print(f"Built: {path}")
+    except Exception as e:
+        print(f"Failed: {e}")
+        sys.exit(1)
+
+
+# =============================================================================
+# EXECUTE COMMANDS
+# =============================================================================
+
+def _check_docker_environment():
+    """
+    Check if we're running in the correct Docker environment.
+    Returns (ok, error_message).
+    """
+    errors = []
+
+    # 1. Check if running inside Docker
+    if not Path("/.dockerenv").exists():
+        errors.append(
+            "NOT RUNNING IN DOCKER CONTAINER.\n"
+            "  This command must run inside the ray-worker container.\n"
+            "  Use: docker compose -f docker-compose.ray.yml --profile standalone run ray-worker swe-rl execute ..."
+        )
+
+    # 2. Check Docker socket access
+    docker_sock = Path("/var/run/docker.sock")
+    if not docker_sock.exists():
+        errors.append(
+            "Docker socket not found at /var/run/docker.sock\n"
+            "  The container needs Docker socket mounted to spawn task containers."
+        )
+
+    # 3. Check Docker client works
+    try:
+        import docker
+        client = docker.from_env()
+        client.ping()
+    except Exception as e:
+        errors.append(f"Cannot connect to Docker daemon: {e}")
+
+    return (len(errors) == 0, errors)
+
+
+def _check_cdp_endpoint(cdp_url: str, timeout: float = 5.0):
+    """Check if CDP endpoint is reachable."""
+    import urllib.request
+    import urllib.error
+
+    try:
+        # Chrome rejects non-localhost Host headers
+        req = urllib.request.Request(
+            f"{cdp_url}/json/version",
+            headers={"Host": "localhost"}
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read())
+            return True, data.get("Browser", "Unknown")
+    except urllib.error.URLError as e:
+        return False, f"Cannot reach {cdp_url}: {e.reason}"
+    except Exception as e:
+        return False, f"CDP check failed: {e}"
+
+
+def _check_android_container(container_name: str):
+    """Check if Android container is running and healthy."""
+    try:
+        import docker
+        client = docker.from_env()
+        container = client.containers.get(container_name)
+        status = container.status
+        health = container.attrs.get("State", {}).get("Health", {}).get("Status", "unknown")
+        if status != "running":
+            return False, f"Container '{container_name}' is {status}, not running"
+        if health not in ("healthy", "unknown"):
+            return False, f"Container '{container_name}' health is {health}"
+        return True, f"running (health: {health})"
+    except Exception as e:
+        return False, f"Cannot find container '{container_name}': {e}"
+
+
+def _build_task_image_if_needed(executor, task_id: str, force: bool = False):
+    """Build task Docker image if it doesn't exist."""
+    try:
+        spec = executor.load_task(task_id)
+    except Exception as e:
+        return False, f"Cannot load task: {e}"
+
+    if not force and executor.image_exists(spec):
+        return True, f"Image exists: {spec.image_name}"
+
+    print(f"  Building image for {task_id}...")
+    try:
+        image_name = executor.build_image(spec, force_rebuild=force)
+        return True, f"Built: {image_name}"
+    except Exception as e:
+        return False, f"Build failed: {e}"
+
+
+@cli.command("execute")
+@click.option("--task", "-t", help="Specific task to execute")
+@click.option("--all", "run_all", is_flag=True, help="Execute all available tasks")
+@click.option("--limit", "-n", type=int, default=10, help="Max tasks to execute")
+@click.option("--list", "list_tasks", is_flag=True, help="List available tasks")
+@click.option("--validate", "validate_tasks", is_flag=True, help="Validate task directories")
+@click.option("--check", "check_env", is_flag=True, help="Check environment without executing")
+@click.option("--build-images", is_flag=True, help="Build task images before executing")
+@click.option("--skip-visual", is_flag=True, help="Skip visual rewards (no Android needed)")
+@click.option("--best-of-k", "-k", type=int, default=1, help="Attempts per task")
+@click.option("--model", "-m", default="claude-sonnet-4-20250514", help="LLM model")
+@click.option("--output", "-o", default="output", help="Output directory")
+def execute(task, run_all, limit, list_tasks, validate_tasks, check_env, build_images, skip_visual, best_of_k, model, output):
+    """
+    Execute tasks from task directories (source-agnostic).
+
+    IMPORTANT: This command must run inside the ray-worker Docker container.
+
+    Usage:
+        # Start the stack first
+        docker compose -f docker-compose.ray.yml --profile standalone up -d android-world
+
+        # Then run tasks
+        docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \\
+            swe-rl execute --task django__django-10097
+
+    Examples:
+        swe-rl execute --list              # List available tasks
+        swe-rl execute --check             # Check environment is ready
+        swe-rl execute --validate          # Validate task directories
+        swe-rl execute --task X            # Execute single task
+        swe-rl execute --all --limit 10    # Execute multiple tasks
+    """
+    from swe_rl.tasks.executor import TaskExecutor
+
+    # Get environment settings
+    cdp_url = os.environ.get("CDP_URL", "http://android-world:9224")
+    android_container = os.environ.get("ANDROID_CONTAINER", "android-world")
+    docker_network = os.environ.get("DOCKER_NETWORK", "ray-swe-rl")
+    tasks_dir = os.environ.get("SWE_RL_TASKS_DIR")
+
+    executor = TaskExecutor(
+        tasks_dir=Path(tasks_dir) if tasks_dir else None,
+        network=docker_network,
+    )
+
+    # =================================================================
+    # LIST MODE - Just show available tasks
+    # =================================================================
+    if list_tasks:
+        task_ids = executor.list_tasks()
+        print(f"Available tasks ({len(task_ids)}):")
+        print(f"Tasks directory: {executor.tasks_dir}")
+        for tid in task_ids:
+            info = executor.get_task_info(tid)
+            status = "VALID" if info.get("is_valid") else "INVALID"
+            has_image = "img" if info.get("image_exists") else "   "
+            print(f"  [{status}] [{has_image}] {tid}")
+        return
+
+    # =================================================================
+    # VALIDATE MODE - Check task directories
+    # =================================================================
+    if validate_tasks:
+        results = executor.validate_all()
+        valid = sum(1 for issues in results.values() if not issues)
+        print(f"Validation Results: {valid}/{len(results)} valid")
+        for tid, issues in results.items():
+            if issues:
+                print(f"  {tid}:")
+                for issue in issues:
+                    print(f"    - {issue}")
+        return
+
+    # =================================================================
+    # CHECK MODE - Verify environment is ready
+    # =================================================================
+    if check_env:
+        print("=" * 60)
+        print("ENVIRONMENT CHECK")
+        print("=" * 60)
+        all_ok = True
+
+        # Docker environment
+        print("\n[1/4] Docker Environment...")
+        docker_ok, docker_errors = _check_docker_environment()
+        if docker_ok:
+            print("  OK: Running in Docker with socket access")
+        else:
+            all_ok = False
+            for err in docker_errors:
+                print(f"  FAIL: {err}")
+
+        # Tasks directory
+        print(f"\n[2/4] Tasks Directory ({executor.tasks_dir})...")
+        task_ids = executor.list_tasks()
+        if task_ids:
+            print(f"  OK: {len(task_ids)} tasks available")
+        else:
+            all_ok = False
+            print(f"  FAIL: No tasks found in {executor.tasks_dir}")
+
+        # Android container
+        print(f"\n[3/4] Android Container ({android_container})...")
+        if skip_visual:
+            print("  SKIP: --skip-visual flag set")
+        else:
+            android_ok, android_msg = _check_android_container(android_container)
+            if android_ok:
+                print(f"  OK: {android_msg}")
+            else:
+                all_ok = False
+                print(f"  FAIL: {android_msg}")
+
+        # CDP endpoint
+        print(f"\n[4/4] CDP Endpoint ({cdp_url})...")
+        if skip_visual:
+            print("  SKIP: --skip-visual flag set")
+        else:
+            cdp_ok, cdp_msg = _check_cdp_endpoint(cdp_url)
+            if cdp_ok:
+                print(f"  OK: Browser={cdp_msg}")
+            else:
+                all_ok = False
+                print(f"  FAIL: {cdp_msg}")
+
+        print("\n" + "=" * 60)
+        if all_ok:
+            print("READY: Environment is configured correctly")
+            sys.exit(0)
+        else:
+            print("NOT READY: Fix the issues above before executing")
+            sys.exit(1)
+
+    # =================================================================
+    # EXECUTION MODE - Actually run tasks
+    # =================================================================
+    if not task and not run_all:
+        print("Specify --task or --all to execute tasks")
+        print("Use --list to see available tasks")
+        print("Use --check to verify environment")
+        sys.exit(1)
+
+    # Pre-flight checks
+    print("=" * 60)
+    print("PRE-FLIGHT CHECKS")
+    print("=" * 60)
+
+    # Check Docker environment
+    print("\n[1/3] Checking Docker environment...")
+    docker_ok, docker_errors = _check_docker_environment()
+    if not docker_ok:
+        print("FATAL: Docker environment not ready:")
+        for err in docker_errors:
+            print(f"  - {err}")
+        sys.exit(1)
+    print("  OK")
+
+    # Check Android/CDP if visual rewards needed
+    if not skip_visual:
+        print(f"\n[2/3] Checking Android emulator ({android_container})...")
+        android_ok, android_msg = _check_android_container(android_container)
+        if not android_ok:
+            print(f"FATAL: {android_msg}")
+            print("\nTo start the Android emulator:")
+            print("  docker compose -f docker-compose.ray.yml --profile standalone up -d android-world")
+            print("\nOr use --skip-visual to skip visual rewards")
+            sys.exit(1)
+        print(f"  OK: {android_msg}")
+
+        print(f"\n[3/3] Checking CDP endpoint ({cdp_url})...")
+        cdp_ok, cdp_msg = _check_cdp_endpoint(cdp_url)
+        if not cdp_ok:
+            print(f"FATAL: {cdp_msg}")
+            print("\nThe Android emulator may still be starting up.")
+            print("Wait for it to be healthy, or use --skip-visual")
+            sys.exit(1)
+        print(f"  OK: Browser={cdp_msg}")
+    else:
+        print("\n[2/3] Skipping Android check (--skip-visual)")
+        print("[3/3] Skipping CDP check (--skip-visual)")
+
+    # Get tasks to execute
+    if task:
+        task_ids = [task]
+    else:
+        task_ids = executor.list_tasks()[:limit]
+
+    if not task_ids:
+        print("\nFATAL: No tasks to execute.")
+        print(f"Tasks directory: {executor.tasks_dir}")
+        print("Run 'swe-rl build swebench --limit N' first to create task directories.")
+        sys.exit(1)
+
+    # Validate and optionally build images
+    print(f"\n{'=' * 60}")
+    print(f"PREPARING {len(task_ids)} TASKS")
+    print("=" * 60)
+
+    valid_tasks = []
+    for tid in task_ids:
+        print(f"\n[{tid}]")
+
+        # Check task exists and is valid
+        try:
+            spec = executor.load_task(tid)
+            issues = spec.validate()
+            if issues:
+                print(f"  SKIP: Invalid task - {issues}")
+                continue
+        except Exception as e:
+            print(f"  SKIP: Cannot load task - {e}")
+            continue
+
+        # Build image if needed
+        if build_images or not executor.image_exists(spec):
+            ok, msg = _build_task_image_if_needed(executor, tid, force=build_images)
+            if not ok:
+                print(f"  SKIP: {msg}")
+                continue
+            print(f"  Image: {msg}")
+        else:
+            print(f"  Image: {spec.image_name} (exists)")
+
+        valid_tasks.append(spec)
+        print(f"  Ready")
+
+    if not valid_tasks:
+        print("\nFATAL: No valid tasks to execute")
+        sys.exit(1)
+
+    print(f"\n{'=' * 60}")
+    print(f"EXECUTING {len(valid_tasks)} TASKS (best-of-{best_of_k})")
+    print("=" * 60)
+
+    # Setup logging
+    log_dir = setup_detailed_logging(output)
+
+    # Convert specs to dicts for evaluator
+    instances = [spec.to_dict() for spec in valid_tasks]
+
+    # Create components
+    from .agent import OpenHandsAgent
+    from .evaluator import OpenHandsEvaluator, BestOfKConfig
+    from .reward_collector import RewardCollector
+
+    agent = OpenHandsAgent(model=model, docker_network=docker_network)
+    reward_collector = RewardCollector(
+        cdp_url=cdp_url,
+        docker_network=docker_network,
+        android_container_name=android_container,
+        skip_visual=skip_visual,
+    )
+
+    config = BestOfKConfig(k=best_of_k)
+    evaluator = OpenHandsEvaluator(
+        agent=agent,
+        reward_collector=reward_collector,
+        best_of_k_config=config,
+        output_dir=output,
+    )
+
+    try:
+        summary = asyncio.run(evaluator.evaluate_dataset(instances))
+        print("\n" + summary.print_report())
+    except KeyboardInterrupt:
+        print("\nInterrupted by user")
+        sys.exit(130)
+    except Exception as e:
+        logger.error(f"Execution failed: {e}")
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)
+    finally:
+        evaluator.close()
+
+
+@cli.command("tasks")
+@click.option("--verbose", "-v", is_flag=True, help="Show detailed info")
+def show_tasks(verbose):
+    """Show summary of available task directories."""
+    from swe_rl.tasks.executor import TaskExecutor
+
+    executor = TaskExecutor()
+    summary = executor.summary()
+
+    print(f"Tasks Directory: {summary['tasks_dir']}")
+    print(f"Total Tasks: {summary['total_tasks']}")
+    print(f"Valid Tasks: {summary['valid_tasks']}")
+    print(f"With Images: {summary['with_images']}")
+
+    if verbose and summary['task_ids']:
+        print("\nTasks:")
+        for tid in summary['task_ids']:
+            info = executor.get_task_info(tid)
+            status = "VALID" if info.get("is_valid") else "INVALID"
+            img = "Y" if info.get("image_exists") else "N"
+            visual = "Y" if info.get("has_visual_component") else "N"
+            ftp = info.get("fail_to_pass_count", 0)
+            print(f"  {tid}")
+            print(f"    Status: {status}, Image: {img}, Visual: {visual}, Tests: {ftp}")
 
 
 def main():
