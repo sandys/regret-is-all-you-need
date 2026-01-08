@@ -269,24 +269,42 @@ def evaluate(
     if available_tasks:
         logger.info(f"Local tasks: {available_tasks}")
 
-    # If local_only mode and no specific task, use local tasks directly
-    if local_only and not task:
+    # Helper to load metadata from local task directory
+    def load_local_metadata(task_id: str) -> Optional[Dict[str, Any]]:
+        from swe_rl.tasks.docker_builder import get_tasks_dir
+        task_dir = get_tasks_dir() / task_id
+        metadata_path = task_dir / "metadata.json"
+        if metadata_path.exists():
+            with open(metadata_path) as f:
+                return json.load(f)
+        return None
+
+    # If specific task requested, try local metadata first
+    if task:
+        metadata = load_local_metadata(task)
+        if metadata:
+            logger.info(f"Loaded task {task} from local metadata")
+            instances = [metadata]
+        else:
+            # Fall back to HuggingFace
+            logger.info(f"No local metadata for {task}, using HuggingFace")
+            instances = load_swebench_dataset(
+                dataset=dataset,
+                split=split,
+                limit=1,
+                task=task,
+            )
+    elif local_only:
+        # Load from local tasks
         if not available_tasks:
             logger.error("No local task directories found. Run './run build N' first.")
             sys.exit(1)
 
-        # Load from local tasks instead of HuggingFace
         logger.info(f"Local-only mode: using {len(available_tasks)} local task directories")
         instances = []
         for task_id in available_tasks[:limit] if limit else available_tasks:
-            # Load metadata from task directory
-            from swe_rl.tasks.docker_builder import get_tasks_dir
-            task_dir = get_tasks_dir() / task_id
-            metadata_path = task_dir / "metadata.json"
-
-            if metadata_path.exists():
-                with open(metadata_path) as f:
-                    metadata = json.load(f)
+            metadata = load_local_metadata(task_id)
+            if metadata:
                 instances.append(metadata)
             else:
                 # Minimal instance for tasks without metadata
@@ -304,11 +322,11 @@ def evaluate(
             dataset=dataset,
             split=split,
             limit=limit,
-            task=task,
+            task=None,
         )
 
-        # Filter to local tasks if local_only
-        if local_only and instances:
+        # Filter to local tasks if needed
+        if instances:
             instances = filter_to_local_tasks(instances, available_tasks)
 
     if not instances:

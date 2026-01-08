@@ -4,8 +4,14 @@
 # with multi-signal rewards (visual, semantic, ChromiumRL, patch)
 #
 # Usage:
-#   docker compose -f docker-compose.ray.yml exec ray-head \
-#     python scripts/train_skyrl.py --config configs/skyrl/grpo_swebench.yaml
+#   # Sequential mode (default)
+#   docker compose -f docker-compose.skyrl.yml run skyrl-worker \
+#     python -m swe_rl.skyrl.train --config configs/skyrl/grpo_swebench.yaml
+#
+#   # Parallel mode (4 concurrent rollouts)
+#   ENV_LOCK_COUNT=4 docker compose -f docker-compose.skyrl.yml up -d
+#   docker compose -f docker-compose.skyrl.yml run skyrl-worker \
+#     python -m swe_rl.skyrl.train --config configs/skyrl/grpo_swebench.yaml
 
 # Model configuration
 model:
@@ -32,50 +38,72 @@ trainer:
 
 # Data configuration
 data:
+  # Auto-discovered from tasks/ directory
+  # Or specify parquet files:
   train_data: "data/swebench_train.parquet"
-  eval_data: "data/swebench_eval.parquet"  # Optional validation set
+  eval_data: "data/swebench_eval.parquet"
   prompt_column: "problem_statement"
   instance_id_column: "instance_id"
 
-# Evaluation configuration (SkyRL eval-only support)
-# Reference: https://skyrl.readthedocs.io/en/latest/api/entrypoint.html
+# Evaluation configuration
 eval:
   enabled: true
   eval_batch_size: 4
-  eval_before_train: true        # Run eval before starting training
-  eval_interval: 100             # Eval every N training steps
-  num_instances: 50              # Number of instances for full eval
-  smoke_test_instances: 5        # Quick smoke test count
-  determinism_check: true        # Rerun same instances to check flakiness
-  resource_cleanup_check: true   # Verify containers/processes cleaned up
+  eval_before_train: true
+  eval_interval: 100
+  num_instances: 50
+  smoke_test_instances: 5
+  determinism_check: true
+  resource_cleanup_check: true
 
 # Generator configuration
+# Uses GeneratorRegistry for per-task generators with env_lock control
 generator:
   type: "swebench"
+
+  # Generator actor settings
   max_turns: 30
   timeout_seconds: 600
-  cdp_url: "http://android-sidecar-0:9224"
-  android_container: "android-sidecar-0"
+
+  # Android emulator connection
+  cdp_url: "http://android-world:9224"
+  android_container: "android-world"
+  docker_network: "skyrl-net"
+
+  # Ray resource control for sequential/parallel toggle
+  # Each generator requires 1 unit of env_lock resource
+  # Sequential: ray-head advertises env_lock=1
+  # Parallel:   ray-head advertises env_lock=N
+  ray_resources:
+    env_lock: 1.0    # Requires 1 env_lock unit per rollout
+    num_cpus: 1.0
+    num_gpus: 0.0
+
+  # Multi-signal reward weights
+  # Total should sum to ~1.0
   reward_weights:
-    visual: 0.15
-    semantic_role_distribution: 0.02
-    semantic_text_content: 0.03
-    semantic_interactive: 0.02
-    semantic_landmarks: 0.02
-    semantic_hierarchical: 0.02
-    semantic_form_state: 0.02
-    cls: 0.05
-    lcp: 0.03
-    inp: 0.02
-    console_errors: 0.05
-    performance: 0.02
-    layout_similarity: 0.03
-    dom_structure: 0.02
-    chromiumrl_layout_timing: 0.05
-    chromiumrl_cls_attribution: 0.05
+    # Visual similarity (SSIM)
+    visual: 0.10
+
+    # Semantic accessibility tree comparison
+    semantic_role_distribution: 0.05
+    semantic_text_content: 0.05
+    semantic_interactive: 0.04
+    semantic_landmarks: 0.03
+    semantic_hierarchical: 0.03
+    semantic_form_state: 0.03
+
+    # ChromiumRL browser signals
+    chromiumrl_layout_timing: 0.04
+    chromiumrl_cls_attribution: 0.04
     chromiumrl_compositor: 0.03
-    chromiumrl_touch_fidelity: 0.02
-    patch_similarity: 0.20
+    chromiumrl_touch_fidelity: 0.03
+
+    # Code/patch similarity
+    patch_similarity: 0.28
+
+    # Test pass rate
+    test_pass_rate: 0.25
 
 # Logging configuration
 logging:
@@ -84,11 +112,21 @@ logging:
     project: "swe-rl-skyrl"
   tensorboard:
     log_dir: "logs/tensorboard"
+  output_dir: "output"
 
 # Ray configuration
 ray:
+  address: "ray-head:6379"
   num_workers: 1
   num_gpus_per_worker: 1
   resources:
     cpu: 4
     memory: 32000000000
+
+  # Custom resource definition
+  # Set this in ray start command, not in config
+  # ray start --head --resources='{"env_lock": 1}'
+  #
+  # For parallel: --resources='{"env_lock": N}'
+  custom_resources:
+    env_lock: 1  # Default: sequential execution

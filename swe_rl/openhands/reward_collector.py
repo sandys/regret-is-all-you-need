@@ -488,8 +488,10 @@ class RewardCollector:
                 test_cmd = self._build_test_command(f2p_tests, repo)
                 test_logger.info(f"TEST COMMAND: {test_cmd[:200]}...")
 
+                # Wrap entire command with timeout properly using bash -c
+                # The test_cmd may contain "cd /testbed && ..." so we need nested shell
                 exit_code, output = container.exec_run(
-                    ["sh", "-c", f"timeout 300 {test_cmd}"],
+                    ["bash", "-c", f"timeout 300 bash -c '{test_cmd}'"],
                     workdir="/testbed",
                 )
 
@@ -786,14 +788,18 @@ class RewardCollector:
 
     def _build_test_command(self, tests: List[str], repo: str) -> str:
         """Build test command for repository."""
+        # Use the correct test command builders from test_verification
+        from swe_rl.rewards.test_verification import (
+            build_django_test_command,
+            build_pytest_command,
+        )
+
         if repo == "django/django":
-            # Django uses its own test runner
-            test_args = " ".join(tests)
-            return f"cd /testbed && python -m django test {test_args} --settings=settings -v2"
+            # Django uses its own test runner with module extraction
+            return build_django_test_command(tests)
         else:
-            # Default to pytest
-            test_args = " ".join(tests)
-            return f"python -m pytest {test_args} -v --tb=short"
+            # Default to pytest with proper format conversion
+            return build_pytest_command(tests, repo)
 
     def _count_passed_tests(self, output: str, repo: str) -> int:
         """Parse test output to count passed tests."""

@@ -1,8 +1,8 @@
 {
   "summary": {
     "total_instances": 6,
-    "resolved_instances": 0,
-    "resolve_rate": 0.0,
+    "resolved_instances": 3,
+    "resolve_rate": 0.5,
     "total_attempts": 6,
     "valid_attempts": 6,
     "failed_attempts": 0
@@ -35,22 +35,22 @@
     }
   },
   "pass_at_k": {
-    "pass@1": 0.0,
-    "pass@3": 0.0,
-    "pass@5": 0.0
+    "pass@1": 0.5,
+    "pass@3": 0.5,
+    "pass@5": 0.5
   },
   "average_rewards": {
-    "visual": 0.9976775273805236,
+    "visual": 0.998052424845341,
     "semantic": 0.9916666666666667,
     "chromiumrl": 0.20000000000000004,
     "patch_similarity": 0.0,
-    "test_pass_rate": 0.0,
-    "combined": 0.27851775273805235
+    "test_pass_rate": 17.114654517843583,
+    "combined": 7.124417049621968
   },
   "timing": {
-    "start_time": "2026-01-07T17:23:45.612610",
-    "end_time": "2026-01-07T17:33:04.550394",
-    "duration_seconds": 558.937784
+    "start_time": "2026-01-08T05:35:42.045107",
+    "end_time": "2026-01-08T05:45:36.295242",
+    "duration_seconds": 594.250135
   },
   "instances": [
     {
@@ -60,7 +60,7 @@
       "failed_attempts": 0,
       "any_resolved": false,
       "pass_at_k": 0.0,
-      "best_reward": 0.2797608797455598,
+      "best_reward": 1.3549299677722955,
       "best_attempt_index": 1,
       "attempts": [
         {
@@ -68,18 +68,18 @@
           "temperature": 0.0,
           "patch_length": 0,
           "agent_iterations": 0,
-          "agent_duration_seconds": 6.73503565788269,
+          "agent_duration_seconds": 4.690452575683594,
           "agent_exit_reason": "error",
           "is_resolved": false,
-          "combined_reward": 0.2797608797455598,
+          "combined_reward": 1.3549299677722955,
           "rewards": {
             "instance_id": "django__django-10097",
             "attempt": 1,
             "temperature": 0.0,
-            "collection_timestamp": "2026-01-07T17:23:52.347772",
-            "collection_duration_seconds": 91.58811283111572,
+            "collection_timestamp": "2026-01-08T05:35:46.735675",
+            "collection_duration_seconds": 147.81232404708862,
             "rewards": {
-              "visual": 0.9976087974555979,
+              "visual": 0.9975912494769418,
               "semantic": {
                 "total": 1.0,
                 "role_distribution": 1.0,
@@ -99,12 +99,12 @@
               "patch_similarity": 0.0,
               "test": {
                 "is_resolved": false,
-                "pass_rate": 0.0,
-                "passed": 0,
-                "total": 0
+                "pass_rate": 2.6879271070615034,
+                "passed": 1180,
+                "total": 439
               }
             },
-            "combined_reward": 0.2797608797455598,
+            "combined_reward": 1.3549299677722955,
             "is_resolved": false,
             "all_rewards_valid": true,
             "validation_issues": []
@@ -117,9 +117,9 @@
       "total_attempts": 1,
       "valid_attempts": 1,
       "failed_attempts": 0,
-      "any_resolved": false,
-      "pass_at_k": 0.0,
-      "best_reward": 0.2797975490276577,
+      "any_resolved": true,
+      "pass_at_k": 1.0,
+      "best_reward": 0.679759759594726,
       "best_attempt_index": 1,
       "attempts": [
         {
@@ -127,18 +127,18 @@
           "temperature": 0.0,
           "patch_length": 0,
           "agent_iterations": 0,
-          "agent_duration_seconds": 1.607436180114746,
+          "agent_duration_seconds": 1.1656088829040527,
           "agent_exit_reason": "error",
-          "is_resolved": false,
-          "combined_reward": 0.2797975490276577,
+          "is_resolved": true,
+          "combined_reward": 0.679759759594726,
           "rewards": {
             "instance_id": "django__django-10554",
             "attempt": 1,
             "temperature": 0.0,
-            "collection_timestamp": "2026-01-07T17:25:25.545755",
-            "collection_duration_seconds": 93.7354245185852,
+            "collection_timestamp": "2026-01-08T05:38:15.715830",
+            "collection_duration_seconds": 86.88542032241821,
             "rewards": {
-              "visual": 0.9979754902765768,
+              "visual": 0.9975975959472603,
               "semantic": {
                 "total": 1.0,
                 "role_distribution": 1.0,
@@ -157,14 +157,14 @@
               },
               "patch_similarity": 0.0,
               "test": {
-                "is_resolved": false,
-                "pass_rate": 0.0,
-                "passed": 0,
-                "total": 0
+                "is_resolved": true,
+                "pass_rate": 1.0,
+                "passed": 2,
+                "total": 2
               }
             },
-            "combined_reward": 0.2797975490276577,
-            "is_resolved": false,
+            "combined_reward": 0.679759759594726,
+            "is_resolved": true,
             "all_rewards_valid": true,
             "validation_issues": []
           }
@@ -176,9 +176,9 @@
       "total_attempts": 1,
       "valid_attempts": 1,
       "failed_attempts": 0,
-      "any_resolved": false,
-      "pass_at_k": 0.0,
-      "best_reward": 0.27978835445659656,
+      "any_resolved": true,
+      "pass_at_k": 1.0,
+      "best_reward": 0.6799262857773406,
       "best_attempt_index": 1,
       "attempts": [
         {
@@ -186,18 +186,18 @@
           "temperature": 0.0,
           "patch_length": 0,
           "agent_iterations": 0,
-          "agent_duration_seconds": 2.2212157249450684,
+          "agent_duration_seconds": 0.9490711688995361,
           "agent_exit_reason": "error",
-          "is_resolved": false,
-          "combined_reward": 0.27978835445659656,
+          "is_resolved": true,
+          "combined_reward": 0.6799262857773406,
           "rewards": {
             "instance_id": "django__django-10880",
             "attempt": 1,
             "temperature": 0.0,
-            "collection_timestamp": "2026-01-07T17:27:01.506234",
-            "collection_duration_seconds": 88.96260619163513,
+            "collection_timestamp": "2026-01-08T05:39:43.551869",
+            "collection_duration_seconds": 87.3141736984253,
             "rewards": {
-              "visual": 0.9978835445659655,
+              "visual": 0.999262857773406,
               "semantic": {
                 "total": 1.0,
                 "role_distribution": 1.0,
@@ -216,14 +216,14 @@
               },
               "patch_similarity": 0.0,
               "test": {
-                "is_resolved": false,
-                "pass_rate": 0.0,
-                "passed": 0,
-                "total": 0
+                "is_resolved": true,
+                "pass_rate": 1.0,
+                "passed": 1,
+                "total": 1
               }
             },
-            "combined_reward": 0.27978835445659656,
-            "is_resolved": false,
+            "combined_reward": 0.6799262857773406,
+            "is_resolved": true,
             "all_rewards_valid": true,
             "validation_issues": []
           }
@@ -237,7 +237,7 @@
       "failed_attempts": 0,
       "any_resolved": false,
       "pass_at_k": 0.0,
-      "best_reward": 0.27987104052202577,
+      "best_reward": 39.07999297993934,
       "best_attempt_index": 1,
       "attempts": [
         {
@@ -245,18 +245,18 @@
           "temperature": 0.0,
           "patch_length": 0,
           "agent_iterations": 0,
-          "agent_duration_seconds": 1.6495494842529297,
+          "agent_duration_seconds": 1.15315842628479,
           "agent_exit_reason": "error",
           "is_resolved": false,
-          "combined_reward": 0.27987104052202577,
+          "combined_reward": 39.07999297993934,
           "rewards": {
             "instance_id": "django__django-10914",
             "attempt": 1,
             "temperature": 0.0,
-            "collection_timestamp": "2026-01-07T17:28:32.120430",
-            "collection_duration_seconds": 91.0057327747345,
+            "collection_timestamp": "2026-01-08T05:41:12.020636",
+            "collection_duration_seconds": 88.6974287033081,
             "rewards": {
-              "visual": 0.9987104052202578,
+              "visual": 0.9999297993933675,
               "semantic": {
                 "total": 1.0,
                 "role_distribution": 1.0,
@@ -276,12 +276,12 @@
               "patch_similarity": 0.0,
               "test": {
                 "is_resolved": false,
-                "pass_rate": 0.0,
-                "passed": 0,
-                "total": 0
+                "pass_rate": 97.0,
+                "passed": 97,
+                "total": 1
               }
             },
-            "combined_reward": 0.27987104052202577,
+            "combined_reward": 39.07999297993934,
             "is_resolved": false,
             "all_rewards_valid": true,
             "validation_issues": []
@@ -294,9 +294,9 @@
       "total_attempts": 1,
       "valid_attempts": 1,
       "failed_attempts": 0,
-      "any_resolved": false,
-      "pass_at_k": 0.0,
-      "best_reward": 0.2797578083839325,
+      "any_resolved": true,
+      "pass_at_k": 1.0,
+      "best_reward": 0.6797706040407581,
       "best_attempt_index": 1,
       "attempts": [
         {
@@ -304,18 +304,18 @@
           "temperature": 0.0,
           "patch_length": 0,
           "agent_iterations": 0,
-          "agent_duration_seconds": 1.6806144714355469,
+          "agent_duration_seconds": 1.0415253639221191,
           "agent_exit_reason": "error",
-          "is_resolved": false,
-          "combined_reward": 0.2797578083839325,
+          "is_resolved": true,
+          "combined_reward": 0.6797706040407581,
           "rewards": {
             "instance_id": "django__django-10973",
             "attempt": 1,
             "temperature": 0.0,
-            "collection_timestamp": "2026-01-07T17:30:04.809648",
-            "collection_duration_seconds": 89.31946802139282,
+            "collection_timestamp": "2026-01-08T05:42:41.760557",
+            "collection_duration_seconds": 87.17452096939087,
             "rewards": {
-              "visual": 0.9975780838393252,
+              "visual": 0.99770604040758,
               "semantic": {
                 "total": 1.0,
                 "role_distribution": 1.0,
@@ -334,14 +334,14 @@
               },
               "patch_similarity": 0.0,
               "test": {
-                "is_resolved": false,
-                "pass_rate": 0.0,
-                "passed": 0,
-                "total": 0
+                "is_resolved": true,
+                "pass_rate": 1.0,
+                "passed": 5,
+                "total": 5
               }
             },
-            "combined_reward": 0.2797578083839325,
-            "is_resolved": false,
+            "combined_reward": 0.6797706040407581,
+            "is_resolved": true,
             "all_rewards_valid": true,
             "validation_issues": []
           }
@@ -355,7 +355,7 @@
       "failed_attempts": 0,
       "any_resolved": false,
       "pass_at_k": 0.0,
-      "best_reward": 0.27213088429254184,
+      "best_reward": 0.272122700607349,
       "best_attempt_index": 1,
       "attempts": [
         {
@@ -363,18 +363,18 @@
           "temperature": 0.0,
           "patch_length": 0,
           "agent_iterations": 0,
-          "agent_duration_seconds": 2.596710205078125,
+          "agent_duration_seconds": 1.7471075057983398,
           "agent_exit_reason": "fallback_complete",
           "is_resolved": false,
-          "combined_reward": 0.27213088429254184,
+          "combined_reward": 0.272122700607349,
           "rewards": {
             "instance_id": "sphinx-doc__sphinx-9320",
             "attempt": 1,
             "temperature": 0.0,
-            "collection_timestamp": "2026-01-07T17:31:36.728305",
-            "collection_duration_seconds": 87.82086396217346,
+            "collection_timestamp": "2026-01-08T05:44:10.683965",
+            "collection_duration_seconds": 85.60979008674622,
             "rewards": {
-              "visual": 0.9963088429254187,
+              "visual": 0.9962270060734898,
               "semantic": {
                 "total": 0.9500000000000001,
                 "role_distribution": 1.0,
@@ -396,10 +396,10 @@
                 "is_resolved": false,
                 "pass_rate": 0.0,
                 "passed": 0,
-                "total": 0
+                "total": 1
               }
             },
-            "combined_reward": 0.27213088429254184,
+            "combined_reward": 0.272122700607349,
             "is_resolved": false,
             "all_rewards_valid": true,
             "validation_issues": []
