@@ -46,17 +46,23 @@ RUN groupadd -f docker && usermod -aG docker ray
 RUN mkdir -p /home/ray/app
 WORKDIR /home/ray/app
 
-# Copy project files (as root)
+# Copy project files needed for pip install (as root)
+# Order matters for layer caching:
+# 1. pyproject.toml + swe_rl/ - needed for pip install
+# 2. pip install
+# 3. scripts/, configs/ - not needed for pip, copied last
 COPY pyproject.toml .
 COPY README.md .
 COPY swe_rl/ ./swe_rl/
-COPY scripts/ ./scripts/
-COPY configs/ ./configs/
 
 # Install Python dependencies using uv (as root, to system Python)
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --system -e . && \
     uv pip install --system wandb tensorboard
+
+# Copy scripts and configs AFTER pip install so changes don't invalidate pip cache
+COPY scripts/ ./scripts/
+COPY configs/ ./configs/
 
 # Change ownership of app directory to ray user
 # The group might be 'users' in some ray images

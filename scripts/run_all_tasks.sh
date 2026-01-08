@@ -28,7 +28,6 @@ PROFILE="standalone"
 EMULATOR_STARTUP_WAIT=120  # seconds to wait for emulator
 EMULATOR_HEALTH_TIMEOUT=180  # max seconds to wait for healthy
 SECRETS_FILE="secrets/gcp-service-account.json"
-BUILD_MARKER=".docker-build-marker"
 
 # Parse arguments
 LIMIT=""
@@ -132,56 +131,26 @@ check_docker() {
     log_success "Docker OK"
 }
 
-# Check if code has changed since last build
-code_changed_since_build() {
-    # If no marker exists, code has "changed"
-    if [ ! -f "$BUILD_MARKER" ]; then
-        return 0
-    fi
-
-    # Check if any Python files in swe_rl/ are newer than the marker
-    local newer_files=$(find swe_rl/ -name "*.py" -newer "$BUILD_MARKER" 2>/dev/null | head -1)
-    if [ -n "$newer_files" ]; then
-        return 0
-    fi
-
-    # Check if pyproject.toml is newer
-    if [ pyproject.toml -nt "$BUILD_MARKER" ]; then
-        return 0
-    fi
-
-    # Check if Dockerfile.ray-worker is newer
-    if [ Dockerfile.ray-worker -nt "$BUILD_MARKER" ]; then
-        return 0
-    fi
-
-    return 1
-}
-
-# Build ray-worker with smart cache invalidation
+# Build ray-worker - Docker handles layer caching automatically
+# Code changes in swe_rl/ will invalidate only the relevant layers
 build_ray_worker() {
     log_info "Building ray-worker container..."
 
     local build_args=""
 
-    # Force rebuild if requested or code changed
+    # Only use --no-cache if explicitly requested
     if [ -n "$FORCE_REBUILD" ]; then
-        log_warn "Force rebuild requested (--force-rebuild)"
+        log_warn "Force rebuild requested (--force-rebuild) - this will rebuild ALL layers"
         build_args="--no-cache"
-    elif code_changed_since_build; then
-        log_warn "Code changes detected since last build - rebuilding"
-        build_args="--no-cache"
-    else
-        log_info "No code changes detected - using cache"
     fi
 
+    # Docker automatically detects file changes and rebuilds affected layers
+    # The Dockerfile is structured so swe_rl/ is copied late, allowing
+    # base layers (apt-get, uv install) to be cached
     if ! docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" build $build_args ray-worker; then
         log_error "FATAL: Failed to build ray-worker container"
         exit 1
     fi
-
-    # Update build marker
-    touch "$BUILD_MARKER"
 
     log_success "ray-worker built"
 }
