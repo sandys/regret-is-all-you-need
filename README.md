@@ -289,6 +289,61 @@ async def _solve_fallback(self, ...):
 1. **Function existed**: Searching for "verify_gemini" found the function, creating false confidence it was being used.
 2. **No integration test**: I verified the function worked in isolation but didn't trace the call path from `main()`.
 
+### Bug 4: CDP Check Not Verifying WootzApp (HIGH) - Round 2
+
+**What happened:** After fixing Bug 3, the CDP pre-flight check only verified *connectivity* - it didn't verify that WootzApp (not standard Chrome) was responding.
+
+**The insufficient code:**
+```bash
+# Just checked if SOMETHING responds - not WHAT responds
+if docker exec android-world curl -s http://localhost:9224/json/version > /dev/null 2>&1; then
+    cdp_ok=true  # Could be Chrome, WebView, anything!
+fi
+```
+
+**Risk:** If standard Chrome was accidentally installed instead of WootzApp, the pre-flight would pass, but `ChromiumRL.enable` would fail at runtime - wasting time on a task that was doomed from the start.
+
+**Why the review missed it:**
+1. **Fixed the wrong layer**: I fixed "function not called" without examining what the function actually validated.
+2. **Shallow verification**: The check answered "is CDP responding?" not "is the RIGHT browser responding?"
+3. **Assumed Docker guarantees**: I assumed docker-compose would always start WootzApp, so verifying which browser seemed redundant.
+
+**The fix:** Parse `/json/version` JSON response and verify `Browser` field contains "Chrome/127" (WootzApp's version).
+
+### Bug 5: Gemini Pre-flight Only Imported Class (MEDIUM) - Round 2
+
+**What happened:** The Gemini verification only *imported* the `OpenHandsAgent` class - it didn't *instantiate* it.
+
+**The insufficient code:**
+```bash
+python3 -c "from swe_rl.openhands.agent import OpenHandsAgent; print('OK')"
+# This passes even if credentials are wrong or model doesn't exist!
+```
+
+**Risk:** Configuration errors (missing env vars, wrong model name, invalid credentials) wouldn't be caught until the first task started - after waiting 90+ seconds for the emulator.
+
+**Why the review missed it:**
+1. **Import ≠ validation**: I assumed importing the class would trigger validation. It doesn't - validation happens in `__init__`.
+2. **Green checkmark blindness**: The output said `[OK] Container using Gemini` - I trusted the message without questioning what "using" meant.
+3. **Fixed symptoms, not root cause**: After Bug 3, I added the function call but didn't improve what the function actually checked.
+
+**The fix:** Instantiate `OpenHandsAgent()` which triggers `_verify_gemini_credentials()` and `_init_vertex_ai()`.
+
+### Meta-Lesson: Fixing Bugs Can Create New Bugs
+
+Bugs 4 and 5 illustrate a pattern: **fixing one bug while missing the deeper issue.**
+
+- Bug 3 was "function not called" → I called it
+- But I didn't ask: "What does this function actually verify?"
+- Result: Bugs 4 and 5 - the function was called but verified the wrong things
+
+**The pattern:**
+1. Find bug: "X is not being done"
+2. Fix bug: "Now X is being done"
+3. Miss: "But X doesn't actually accomplish Y"
+
+**Prevention:** When fixing a bug, ask: "If this fix works perfectly, what could still go wrong?" Then verify the fix actually achieves the intended goal, not just the stated one.
+
 ### Lessons Learned
 
 | Failure Mode | Prevention |
@@ -298,6 +353,9 @@ async def _solve_fallback(self, ...):
 | Deceptive function names | **Read implementations, not just signatures.** Especially for fallback/error paths. |
 | Silent fake success | **Fail loudly.** Fallbacks should log warnings and set `success=False` if they can't do real work. |
 | Function defined but not called | **Trace call paths from main().** Don't assume code is wired up just because it exists. |
+| Shallow connectivity checks | **Verify identity, not just presence.** Check WHAT is responding, not just that something responds. |
+| Import ≠ instantiation | **Test the actual operation.** Importing a class doesn't validate its configuration. |
+| Fixing symptoms not causes | **Ask "what could still go wrong?"** after every fix. Verify the fix achieves the goal. |
 
 ### The Deeper Problem
 
