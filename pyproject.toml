@@ -26,7 +26,8 @@ classifiers = [
 
 dependencies = [
     # Core
-    "aiohttp>=3.9.0",
+    # NOTE: aiohttp>=3.10 required for ConnectionTimeoutError (used by litellm)
+    "aiohttp>=3.10.0",
     "docker>=7.0.0",
     "pyyaml>=6.0",
 

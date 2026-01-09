@@ -182,8 +182,12 @@ class OpenHandsAgent:
 
         try:
             # Import OpenHands components
-            from openhands.core.config import AppConfig, LLMConfig, SandboxConfig
-            from openhands.core.main import create_runtime, run_controller
+            from openhands.core.config import OpenHandsConfig, LLMConfig, SandboxConfig
+            from openhands.core.main import (
+                create_runtime,
+                run_controller,
+                create_registry_and_conversation_stats,
+            )
             from openhands.controller.state.state import State
             from openhands.events.action import MessageAction
             from openhands.events.observation import AgentStateChangedObservation
@@ -194,9 +198,14 @@ class OpenHandsAgent:
             # Get the SWE-bench Docker image name
             image_name = self._get_swebench_image(instance_id)
 
+            # Create LLM registry and conversation stats
+            llm_registry, conversation_stats, config = create_registry_and_conversation_stats(
+                config, sid=instance_id, user_id=None
+            )
+
             # Create runtime with SWE-bench image
             logger.info(f"Creating runtime with image: {image_name}")
-            runtime = await create_runtime(config, sid=instance_id)
+            runtime = await create_runtime(config, llm_registry=llm_registry, sid=instance_id)
 
             try:
                 # Initialize the runtime
@@ -267,9 +276,9 @@ class OpenHandsAgent:
         result.duration_seconds = time.time() - start_time
         return result
 
-    def _create_config(self, instance_id: str, temperature: float) -> "AppConfig":
+    def _create_config(self, instance_id: str, temperature: float) -> "OpenHandsConfig":
         """Create OpenHands configuration with Gemini."""
-        from openhands.core.config import AppConfig, LLMConfig, SandboxConfig
+        from openhands.core.config import OpenHandsConfig, LLMConfig, SandboxConfig
 
         # LLM configuration - Gemini via Vertex AI
         # OpenHands uses litellm which supports vertex_ai/gemini-* format
@@ -277,20 +286,21 @@ class OpenHandsAgent:
             model=f"vertex_ai/{self.model}",
             temperature=temperature,
             # Vertex AI uses service account, not API key
-            api_key="",
+            api_key=None,
             custom_llm_provider="vertex_ai",
         )
 
         # Sandbox configuration
         sandbox_config = SandboxConfig(
-            container_image=self._get_swebench_image(instance_id),
+            base_container_image=self._get_swebench_image(instance_id),
             timeout=self.timeout_seconds,
             use_host_network=False,
         )
 
-        # App configuration
-        config = AppConfig(
-            llm=llm_config,
+        # OpenHands configuration (replaces old AppConfig)
+        # llms is now a dict with named configs
+        config = OpenHandsConfig(
+            llms={"llm": llm_config},
             sandbox=sandbox_config,
             max_iterations=self.max_iterations,
             workspace_base=self.workspace_dir,

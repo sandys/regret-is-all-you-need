@@ -20,9 +20,9 @@ services:
       dockerfile: Dockerfile.ray-worker
     container_name: ray-head
     hostname: ray-head
-    # Add docker group for socket access (use host's docker GID)
+    # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
     group_add:
-      - "118"  # Docker socket GID on host
+      - "${DOCKER_GID:-998}"  # Docker socket GID on host (override with DOCKER_GID env var)
     command: >
       bash -c "
         ray start --head --port=6379 --dashboard-host=0.0.0.0 --dashboard-port=8265 --block
@@ -62,9 +62,9 @@ services:
       dockerfile: Dockerfile.ray-worker
     container_name: ray-worker
     hostname: ray-worker
-    # Add docker group for socket access (use host's docker GID)
+    # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
     group_add:
-      - "118"  # Docker socket GID on host
+      - "${DOCKER_GID:-998}"  # Docker socket GID on host (override with DOCKER_GID env var)
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./tasks:/home/ray/app/tasks
@@ -91,9 +91,9 @@ services:
       dockerfile: Dockerfile.ray-worker
     container_name: ray-worker-0
     hostname: ray-worker-0
-    # Add docker group for socket access (use host's docker GID)
+    # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
     group_add:
-      - "118"  # Docker socket GID on host
+      - "${DOCKER_GID:-998}"  # Docker socket GID on host (override with DOCKER_GID env var)
     command: >
       bash -c "
         ray start --address=ray-head:6379 --block
@@ -154,9 +154,9 @@ services:
       dockerfile: Dockerfile.ray-worker
     container_name: ray-worker-1
     hostname: ray-worker-1
-    # Add docker group for socket access (use host's docker GID)
+    # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
     group_add:
-      - "118"  # Docker socket GID on host
+      - "${DOCKER_GID:-998}"  # Docker socket GID on host (override with DOCKER_GID env var)
     command: >
       bash -c "
         ray start --address=ray-head:6379 --block

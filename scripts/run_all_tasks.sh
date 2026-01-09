@@ -29,6 +29,16 @@ EMULATOR_STARTUP_WAIT=120  # seconds to wait for emulator
 EMULATOR_HEALTH_TIMEOUT=180  # max seconds to wait for healthy
 SECRETS_FILE="secrets/gcp-service-account.json"
 
+# Enable BuildKit for faster Docker builds
+export DOCKER_BUILDKIT=1
+
+# Detect Docker socket GID dynamically (varies by system: 118, 998, 999, etc.)
+if [ -S /var/run/docker.sock ]; then
+    export DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)
+else
+    export DOCKER_GID=998  # fallback
+fi
+
 # Parse arguments
 LIMIT=""
 SKIP_VISUAL=""
