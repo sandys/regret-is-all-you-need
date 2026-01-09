@@ -440,6 +440,7 @@ class RewardCollector:
                 visual, semantic, chromiumrl = await self._collect_visual_rewards(
                     instance_id=instance_id,
                     patch=patch,
+                    gold_patch=gold_patch,
                     repo=repo,
                     serve_cmd=serve_cmd,
                     serve_port=serve_port,
@@ -564,6 +565,7 @@ class RewardCollector:
         self,
         instance_id: str,
         patch: str,
+        gold_patch: str,
         repo: str,
         serve_cmd: Optional[str],
         serve_port: int,
@@ -589,7 +591,7 @@ class RewardCollector:
                 return 1.0, SemanticReward(), ChromiumRLReward()
 
             # Create task containers (gold and patched)
-            gold_container = await self._create_gold_container(instance_id, repo, serve_cmd, serve_port)
+            gold_container = await self._create_gold_container(instance_id, gold_patch, repo, serve_cmd, serve_port)
             patched_container = await self._create_patched_container(instance_id, patch)
 
             try:
@@ -704,10 +706,8 @@ class RewardCollector:
 
         return container
 
-    async def _create_gold_container(self, instance_id: str, repo: str, serve_cmd: str, serve_port: int):
-        """Create container with gold (fixed) version."""
-        # For gold, we use the same image but don't apply agent patch
-        # The SWE-bench images should have the fix already applied
+    async def _create_gold_container(self, instance_id: str, gold_patch: str, repo: str, serve_cmd: str, serve_port: int):
+        """Create container with gold (fixed) version by applying gold_patch."""
         image_name = self._get_swebench_image(instance_id)
 
         container = self.docker_client.containers.run(
@@ -716,6 +716,16 @@ class RewardCollector:
             detach=True,
             network=self.docker_network,
         )
+
+        # Apply gold patch to get the fixed version
+        # NOTE: SWE-bench images start at base_commit (buggy), NOT the fixed version
+        if gold_patch.strip():
+            import base64
+            encoded = base64.b64encode(gold_patch.encode()).decode()
+            container.exec_run(
+                ["sh", "-c", f"echo '{encoded}' | base64 -d | git apply -"],
+                workdir="/testbed",
+            )
 
         return container
 

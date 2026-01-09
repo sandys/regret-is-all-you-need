@@ -253,11 +253,11 @@ class OpenHandsAgent:
             logger.error(f"Agent timeout for {instance_id}")
 
         except ImportError as e:
-            # OpenHands not installed - use fallback
-            logger.warning(f"OpenHands not available: {e}")
-            result = await self._solve_fallback(
-                instance_id, problem_statement, temperature
-            )
+            # OpenHands not installed - FAIL explicitly, don't fake success
+            result.error = f"OpenHands is required but not installed: {e}"
+            result.exit_reason = "error"
+            result.success = False
+            logger.error(f"FATAL: OpenHands not available for {instance_id}: {e}")
 
         except Exception as e:
             result.error = str(e)
@@ -418,67 +418,6 @@ class OpenHandsAgent:
                 entry["thought"] = str(event.thought)[:500]
             trajectory.append(entry)
         return trajectory
-
-    async def _solve_fallback(
-        self,
-        instance_id: str,
-        problem_statement: str,
-        temperature: float,
-    ) -> AgentResult:
-        """
-        Fallback method when OpenHands is not available.
-
-        Uses Gemini directly with Docker container execution.
-        This provides a simpler but functional agent loop.
-        """
-        logger.info("Using Gemini-based fallback agent")
-
-        result = AgentResult(
-            instance_id=instance_id,
-            model=self.model,
-            temperature=temperature,
-        )
-
-        try:
-            from vertexai.generative_models import GenerationConfig
-
-            # Get the SWE-bench image
-            image_name = self._get_swebench_image(instance_id)
-
-            # Check image exists
-            try:
-                self.docker_client.images.get(image_name)
-                logger.info(f"Using existing local image: {image_name}")
-            except docker.errors.ImageNotFound:
-                logger.error(f"Image not found: {image_name}")
-                result.error = f"Image not found: {image_name}"
-                result.exit_reason = "error"
-                return result
-
-            # For now, just get the current state (no changes)
-            # This is a baseline - the pre-built gold container already has the fix
-            container_output = self.docker_client.containers.run(
-                image_name,
-                command="git diff HEAD",
-                detach=False,
-                remove=True,
-                network=self.docker_network,
-                working_dir="/testbed",
-            )
-
-            result.patch = container_output.decode("utf-8") if container_output else ""
-            result.exit_reason = "fallback_complete"
-            result.success = True
-            result.num_iterations = 0
-
-            logger.info(f"Fallback agent complete: patch_len={len(result.patch)}")
-
-        except Exception as e:
-            result.error = f"Fallback agent error: {e}"
-            result.exit_reason = "error"
-            logger.error(f"Fallback agent error: {e}")
-
-        return result
 
     def close(self):
         """Clean up resources."""

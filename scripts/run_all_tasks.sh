@@ -303,6 +303,9 @@ main() {
     log_info "Step 1: Building ray-worker container..."
     build_ray_worker
 
+    # Step 1b: Verify Gemini is properly configured in container
+    verify_gemini_in_container
+
     # Step 2: Get list of tasks
     log_info "Step 2: Getting list of tasks..."
 
