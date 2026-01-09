@@ -155,21 +155,35 @@ build_ray_worker() {
     log_success "ray-worker built"
 }
 
-# Verify the built container uses Gemini (not Claude)
+# Verify the built container uses Gemini by instantiating the agent
+# This catches configuration errors (missing credentials, wrong model) before task execution
 verify_gemini_in_container() {
     log_info "Verifying Gemini configuration in container..."
 
-    # Run a quick check inside the container
+    # Instantiate the agent to validate credentials and model configuration
+    # This catches errors that a simple import would miss
     local model_check=$(docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm ray-worker \
-        python3 -c "from swe_rl.openhands.agent import OpenHandsAgent; print('OK')" 2>&1 || echo "FAILED")
+        python3 -c "
+from swe_rl.openhands.agent import OpenHandsAgent
+agent = OpenHandsAgent()  # Validates credentials and model
+print(f'OK: model={agent.model}, project={agent.gcp_project}')
+agent.close()
+" 2>&1)
 
-    if [[ "$model_check" == *"FAILED"* ]] || [[ "$model_check" == *"FATAL"* ]]; then
-        log_error "FATAL: Container verification failed"
+    # Check for any error indicators
+    if [[ "$model_check" == *"FATAL"* ]] || [[ "$model_check" == *"Error"* ]] || [[ "$model_check" == *"Traceback"* ]]; then
+        log_error "FATAL: Gemini verification failed"
         log_error "$model_check"
         exit 1
     fi
 
-    log_success "Container using Gemini"
+    # Extract and display the success message
+    local ok_line=$(echo "$model_check" | grep "^OK:" | tail -1)
+    if [ -n "$ok_line" ]; then
+        log_success "Gemini verified: $ok_line"
+    else
+        log_success "Container using Gemini"
+    fi
 }
 
 # Cleanup function
@@ -230,21 +244,30 @@ start_emulator() {
         log_info "Waiting for CDP endpoint..."
         sleep 10
 
-        # Verify CDP is accessible
+        # Verify CDP is accessible AND it's WootzApp (not standard Chrome)
         local cdp_ok=false
         for i in {1..10}; do
-            if docker exec android-world curl -s http://localhost:9224/json/version > /dev/null 2>&1; then
-                cdp_ok=true
-                break
+            local browser_info=$(docker exec android-world curl -s http://localhost:9224/json/version 2>/dev/null)
+            if [ -n "$browser_info" ]; then
+                # Check for WootzApp (Chrome/127.x) - WootzApp is based on Chrome 127
+                if echo "$browser_info" | grep -q "Chrome/127"; then
+                    cdp_ok=true
+                    local browser_version=$(echo "$browser_info" | python3 -c "import sys,json; print(json.load(sys.stdin).get('Browser','unknown'))" 2>/dev/null || echo "unknown")
+                    log_success "CDP endpoint ready (WootzApp: $browser_version)"
+                    break
+                else
+                    log_warn "CDP responding but unexpected browser (not WootzApp/Chrome 127)"
+                    log_warn "Response: $browser_info"
+                fi
             fi
             sleep 2
         done
 
         if [ "$cdp_ok" = true ]; then
-            log_success "CDP endpoint is ready"
             return 0
         else
-            log_error "CDP endpoint not responding"
+            log_error "CDP endpoint not responding or wrong browser"
+            log_error "Expected WootzApp (Chrome/127.x), check android-world container"
             return 1
         fi
     else
