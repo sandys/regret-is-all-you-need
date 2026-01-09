@@ -198,17 +198,91 @@ cp /path/to/gcp-service-account.json secrets/
 cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/
 ```
 
-### Execution
+### Running SWE-bench Tasks
+
+SWE-bench tasks are real GitHub issues from Python projects (Django, Flask, Sphinx, etc.). The agent must understand the bug, navigate the codebase, and produce a working patch.
 
 ```bash
-# Run all tasks
-./scripts/run_all_tasks.sh
+# Build SWE-bench task directories (first time only)
+docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
+    swe-rl build swebench --limit 10
 
-# Run single task
-./scripts/run_all_tasks.sh --task django__django-10880
+# Run a single SWE-bench task
+./scripts/run_all_tasks.sh --task django__django-10914
 
-# Force full rebuild (after Dockerfile changes)
-./scripts/run_all_tasks.sh --force-rebuild
+# Run multiple SWE-bench tasks
+./scripts/run_all_tasks.sh --limit 5
+```
+
+**Rewards collected for SWE-bench:**
+- Visual (SSIM): Screenshot comparison
+- Semantic: Accessibility tree diff
+- ChromiumRL: Browser performance metrics
+- Patch Similarity: Code diff to gold patch
+- Test: FAIL_TO_PASS test results (primary signal)
+
+---
+
+### Running Design2Code Tasks
+
+Design2Code tasks require the agent to generate HTML/CSS from a webpage screenshot. No tests are involved - rewards are based on visual similarity to the reference.
+
+```bash
+# Build Design2Code task directories (first time only)
+docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
+    swe-rl build design2code --limit 10
+
+# Run a single Design2Code task
+./scripts/run_all_tasks.sh --task design2code_0001
+
+# Run with official Design2Code evaluation (requires reference HTML)
+./scripts/run_all_tasks.sh --task design2code_0001 --design2code-official
+```
+
+**Rewards collected for Design2Code:**
+- Visual (SSIM): Screenshot comparison to reference
+- Semantic: Accessibility tree structure
+- ChromiumRL: Browser performance metrics
+- Ground Truth: CLIP similarity, text/block/color matching (primary signal)
+
+---
+
+### Both Task Types: Same Infrastructure
+
+Both SWE-bench and Design2Code use the **same infrastructure**:
+- Same `run_all_tasks.sh` script
+- Same Android emulator (android-world with WootzApp)
+- Same ray-worker container
+- Same reward collection pipeline
+
+The routing happens automatically based on task type:
+
+| Aspect | SWE-bench | Design2Code |
+|--------|-----------|-------------|
+| Task ID pattern | `django__django-10914` | `design2code_0001` |
+| Agent method | `agent.solve()` (OpenHands) | `agent.solve_design2code()` (Gemini Vision) |
+| Reward collector | `collect()` | `collect_design2code()` |
+| Primary reward | Test pass rate (40%) | Ground truth metrics (40%) |
+| Requires tests | Yes (FAIL_TO_PASS) | No |
+| Requires reference image | No | Yes |
+
+---
+
+### Quick Reference
+
+```bash
+# SWE-bench workflow
+swe-rl build swebench --limit N          # Create task directories
+./scripts/run_all_tasks.sh --task <id>   # Run single task
+
+# Design2Code workflow
+swe-rl build design2code --limit N       # Create task directories
+./scripts/run_all_tasks.sh --task <id>   # Run single task
+
+# Common options
+./scripts/run_all_tasks.sh --force-rebuild      # Rebuild container
+./scripts/run_all_tasks.sh --skip-visual        # Skip visual rewards (no emulator)
+./scripts/run_all_tasks.sh --design2code-official  # Run official D2C eval
 ```
 
 ### Pre-Flight Checks
