@@ -26,6 +26,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     vim \
     ca-certificates \
+    # OCR for text matching in Design2Code evaluation
+    tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
 
 # Install docker buildx plugin for BuildKit support

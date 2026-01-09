@@ -107,18 +107,23 @@ def resize_to_match(
 def compute_ssim(
     reference: Union[str, Path, bytes, Image.Image],
     generated: Union[str, Path, bytes, Image.Image],
-    target_size: Tuple[int, int] = (1280, 720),
+    target_width: int = 1280,
+    viewport_height: int = 720,
 ) -> float:
     """
     Compute SSIM between reference and generated images.
 
-    Both images are resized to target_size (default 1280x720) to match the
-    official Design2Code evaluation viewport and ensure fair comparison.
+    Handles variable-height reference images properly:
+    1. Resize both to target_width (preserving aspect ratio for reference)
+    2. Crop both to viewport_height from top (compare visible portion)
+
+    This avoids distorting tall reference images by squishing them.
 
     Args:
         reference: Reference image (ground truth)
         generated: Generated image (from rendered HTML)
-        target_size: Target viewport size (width, height), default (1280, 720)
+        target_width: Target width in pixels (default 1280)
+        viewport_height: Viewport height to compare (default 720)
 
     Returns:
         SSIM score from 0.0 to 1.0
@@ -135,10 +140,38 @@ def compute_ssim(
         else:
             gen_img = load_image(generated)
 
-        # Resize both to target viewport for fair comparison
-        # This matches official Design2Code evaluation
-        ref_img = ref_img.resize(target_size, Image.LANCZOS)
-        gen_img = gen_img.resize(target_size, Image.LANCZOS)
+        # Get original dimensions
+        ref_w, ref_h = ref_img.size
+        gen_w, gen_h = gen_img.size
+
+        logger.debug(f"Reference: {ref_w}x{ref_h}, Generated: {gen_w}x{gen_h}")
+
+        # Resize reference to target width (preserve aspect ratio)
+        if ref_w != target_width:
+            scale = target_width / ref_w
+            new_ref_h = int(ref_h * scale)
+            ref_img = ref_img.resize((target_width, new_ref_h), Image.LANCZOS)
+            logger.debug(f"Resized reference to {target_width}x{new_ref_h}")
+
+        # Resize generated to target width (preserve aspect ratio)
+        if gen_w != target_width:
+            scale = target_width / gen_w
+            new_gen_h = int(gen_h * scale)
+            gen_img = gen_img.resize((target_width, new_gen_h), Image.LANCZOS)
+            logger.debug(f"Resized generated to {target_width}x{new_gen_h}")
+
+        # Get heights after resize
+        _, ref_h = ref_img.size
+        _, gen_h = gen_img.size
+
+        # Determine comparison height (minimum of reference, generated, and viewport)
+        compare_height = min(ref_h, gen_h, viewport_height)
+
+        # Crop both to comparison height from top
+        ref_img = ref_img.crop((0, 0, target_width, compare_height))
+        gen_img = gen_img.crop((0, 0, target_width, compare_height))
+
+        logger.debug(f"Comparing at {target_width}x{compare_height}")
 
         # Convert to numpy
         ref_arr = np.array(ref_img)
@@ -148,7 +181,7 @@ def compute_ssim(
         score = ssim(ref_arr, gen_arr, channel_axis=2, data_range=255)
 
         final_score = max(0.0, float(score))
-        logger.info(f"[Ground Truth] SSIM at {target_size[0]}x{target_size[1]}: {final_score:.4f}")
+        logger.info(f"[Ground Truth] SSIM at {target_width}x{compare_height}: {final_score:.4f}")
         return final_score
 
     except Exception as e:

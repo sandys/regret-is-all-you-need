@@ -514,7 +514,7 @@ class OpenHandsEvaluator:
                     # Design2Code specific
                     task_type=instance.get("task_type"),
                     reference_image_path=instance.get("reference_image_path"),
-                    reference_html_path=instance.get("reference_html"),  # For official eval
+                    reference_html_path=instance.get("reference_html_path"),  # For official eval
                 )
                 summary.results.append(result)
 

@@ -236,6 +236,293 @@ All 5 reward signals collecting successfully. Model: `gemini-2.0-flash` via Vert
 
 ---
 
+## Design2Code Integration
+
+### What is Design2Code?
+
+Design2Code is a benchmark for evaluating vision-language models on **screenshot-to-code generation**. Given a webpage screenshot, the model must generate HTML/CSS that recreates the visual appearance.
+
+**Dataset**: [SALT-NLP/Design2Code](https://huggingface.co/datasets/SALT-NLP/Design2Code) on HuggingFace (484 webpages)
+
+**Why integrate with SkyRL?** Design2Code provides a clean testbed for validating that our CDP-based ChromiumRL rewards correlate with (and potentially outperform) traditional visual-only metrics like CLIP and SSIM. This is the proof point for model labs.
+
+### How It Works
+
+```
+1. Build Phase: Download screenshots from HuggingFace
+   └── swe-rl build design2code --limit 10
+   └── Creates tasks/design2code_XXXX/ directories
+
+2. Execute Phase: Generate HTML and collect rewards
+   └── ./scripts/run_all_tasks.sh --task design2code_0001
+   └── Agent (Gemini) generates HTML from screenshot
+   └── HTML rendered in WootzApp at 1280x720 viewport
+   └── CDP signals collected (ChromiumRL)
+   └── Compare to reference screenshot (SSIM, CLIP)
+
+3. Analysis Phase: Compare ChromiumRL vs baseline metrics
+   └── python scripts/compare_chromiumrl_versions.py --baseline v1 --current-dir output/
+```
+
+### Code Structure
+
+| File | Purpose |
+|------|---------|
+| `swe_rl/tasks/builders/design2code.py` | Loads HuggingFace dataset, creates task directories |
+| `swe_rl/rewards/ground_truth.py` | SSIM, CLIP, block/text/color matching |
+| `swe_rl/rewards/design2code_eval.py` | Official Design2Code eval via Docker container |
+| `swe_rl/rewards/chromiumrl.py` | CDP signal extraction and scoring |
+| `swe_rl/openhands/reward_collector.py` | Orchestrates all reward collection |
+| `docker/design2code-eval/` | Docker image for official D2C metrics |
+| `baselines/chromiumrl_v1_baseline.json` | Baseline metrics for comparison |
+| `scripts/compare_chromiumrl_versions.py` | Compare ChromiumRL versions |
+| `CHROMIUMRL_BENCHMARK_REPORT.md` | Detailed benchmark analysis |
+
+### ChromiumRL Signals (10 Total)
+
+The ChromiumRL reward combines multiple browser-engine signals:
+
+**Original Signals (4):**
+| Signal | What It Measures | Typical Range |
+|--------|------------------|---------------|
+| `layout_timing` | Layout computation time | 0.8-1.0 (often saturated) |
+| `cls_attribution` | Cumulative Layout Shift | 0.9-1.0 (often saturated) |
+| `compositor` | GPU compositing efficiency | 0.5-1.0 (discriminative) |
+| `touch_fidelity` | Touch target responsiveness | 1.0 (often saturated) |
+
+**NEW Granular Signals (5, added 2026-01-09):**
+| Signal | What It Measures | Threshold Range | Why Added |
+|--------|------------------|-----------------|-----------|
+| `paint_time` | Paint efficiency | 0-100ms | Finer granularity than layout_timing |
+| `style_recalc` | Style recalc cost | 0-50ms | Captures CSS complexity |
+| `layer_count` | Compositor layers | 5-30 layers | Detects over-compositing |
+| `gpu_memory` | GPU memory usage | 10-100MB | **Highly discriminative** |
+| `lcp` | Largest Contentful Paint | 1-4s | Google Core Web Vital |
+
+**Key Finding**: `gpu_memory` is the most discriminative signal, showing high variance (0.27-1.0) where visual-only metrics provide no gradient.
+
+### Running Design2Code Tasks
+
+```bash
+# Build tasks from HuggingFace (first time only)
+docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
+    swe-rl build design2code --limit 10
+
+# Run single task with official comparison
+./scripts/run_all_tasks.sh --task design2code_0001 --design2code-official
+
+# Run benchmark and compare to baseline
+./scripts/run_chromiumrl_benchmark.sh --samples 5
+```
+
+### Sample Output
+
+```
+================================================================================
+INSTANCE: design2code_0001 | Attempt 1 | Temperature: 0.0
+================================================================================
+
+REWARD BREAKDOWN:
+-----------------
+[OK] Visual (SSIM):           0.8406
+[OK] ChromiumRL:
+      layout_timing:         1.0000
+      cls_attribution:       1.0000
+      compositor:            1.0000
+      touch_fidelity:        1.0000
+      paint_time:            1.0000 (raw: 0.0ms)
+      style_recalc:          1.0000 (raw: 0.0ms)
+      layer_count:           0.9600 (raw: 6)
+      gpu_memory:            0.2775 (raw: 75MB)    <-- HIGH VARIANCE
+      lcp:                   1.0000 (raw: 0ms)
+      TOTAL:                 0.9237
+[OK] Ground Truth:
+      ssim:                  0.8406
+      clip:                  0.8688
+      COMBINED:              0.7971
+
+COMBINED REWARD:             0.8617
+STATUS:                      ALL REWARDS GENERATED OK
+```
+
+---
+
+## Design2Code: Gotchas and Fixes
+
+This section documents issues encountered during Design2Code integration and their solutions. Written for AI assistants working on this codebase.
+
+### Gotcha 1: CLIP Score Was Placeholder (0.5)
+
+**Symptom**: All tasks showed CLIP = 0.5 regardless of visual similarity.
+
+**Root Cause**: The `compute_clip_similarity()` function used `transformers` library which wasn't installed, falling back to returning 0.5.
+
+**Fix**: Replaced with `open-clip-torch` which is lighter and more reliable:
+```python
+# Before (broken)
+from transformers import CLIPProcessor, CLIPModel  # ImportError
+
+# After (working)
+import open_clip
+model, _, preprocess = open_clip.create_model_and_transforms("ViT-B-32", pretrained="openai")
+```
+
+**File**: `swe_rl/rewards/ground_truth.py`
+
+**Lesson**: Always check fallback return values. A function returning a constant is suspicious.
+
+---
+
+### Gotcha 2: SSIM Mismatch with Official Design2Code
+
+**Symptom**: Our SSIM was consistently ~7% lower than official Design2Code SSIM.
+
+**Root Cause**: Different viewport sizes. Official D2C uses 1280x720; we were using the Android emulator's native resolution.
+
+**Fix**:
+1. Set viewport to 1280x720 before screenshot capture via CDP
+2. Resize reference image to 1280x720 for fair comparison
+
+```python
+# In reward_collector.py
+await self._cdp.set_desktop_mode(width=1280, height=720)
+
+# In ground_truth.py
+ref_img = ref_img.resize((1280, 720), Image.LANCZOS)
+gen_img = gen_img.resize((1280, 720), Image.LANCZOS)
+```
+
+**Lesson**: When comparing to external benchmarks, match their exact methodology (viewport, resize algorithm, etc.).
+
+---
+
+### Gotcha 3: ChromiumRL Signals Saturated at 1.0
+
+**Symptom**: 3 of 4 original ChromiumRL signals showed no variance (always 1.0).
+
+**Root Cause**: Threshold values were too lenient. Simple HTML pages easily passed all thresholds.
+
+**Fix**: Added 5 new granular signals with finer thresholds:
+- `paint_time`: 0-100ms range (was combined in layout_timing)
+- `style_recalc`: 0-50ms range
+- `layer_count`: 5-30 layers (linear scoring)
+- `gpu_memory`: 10-100MB range (most discriminative)
+- `lcp`: 1-4s range (Google Core Web Vital thresholds)
+
+**File**: `swe_rl/rewards/chromiumrl.py` - `compute_chromiumrl_absolute_quality()`
+
+**Lesson**: For RL training, you need signal variance. Saturated signals provide no gradient.
+
+---
+
+### Gotcha 4: Sibling Container Volume Mount Paths
+
+**Symptom**: Design2Code official eval container failed with "file not found" errors.
+
+**Root Cause**: When ray-worker spawns a sibling container via Docker socket, the volume mount paths must be **host paths**, not container paths.
+
+```python
+# WRONG: Using container path (ray-worker sees /home/ray/app/output)
+volumes = {"/home/ray/app/output/eval": {"bind": "/data", "mode": "rw"}}
+
+# RIGHT: Using host path (Docker daemon sees host filesystem)
+host_path = os.environ.get("HOST_PROJECT_DIR", "") + "/output/eval"
+volumes = {host_path: {"bind": "/data", "mode": "rw"}}
+```
+
+**Fix**: Added `HOST_PROJECT_DIR=${PWD}` environment variable in docker-compose.ray.yml, then convert paths in code.
+
+**File**: `swe_rl/rewards/design2code_eval.py`
+
+**Lesson**: Sibling containers share the host Docker daemon, not the spawning container's filesystem. Think about paths from the host's perspective.
+
+---
+
+### Gotcha 5: HTML Content Treated as File Path
+
+**Symptom**: `OSError: [Errno 36] File name too long`
+
+**Root Cause**: HTML content (a long string) was passed to `Path().exists()`, which tried to interpret it as a file path.
+
+**Fix**: Check if input is HTML content vs file path before filesystem operations:
+```python
+is_file_path = (
+    len(generated_html) < 500 and
+    not generated_html.strip().startswith("<") and
+    Path(generated_html).exists()
+)
+```
+
+**File**: `swe_rl/rewards/design2code_eval.py`
+
+**Lesson**: When functions accept "path or content", validate input type explicitly.
+
+---
+
+### Gotcha 6: pip Install with Multiple --index-url
+
+**Symptom**: Docker build failed with pip syntax error.
+
+**Root Cause**: pip doesn't support multiple `--index-url` flags in one command.
+
+```dockerfile
+# WRONG
+RUN pip install torch --index-url https://pytorch.org/whl/cpu \
+    transformers --index-url https://huggingface.co/
+
+# RIGHT
+RUN pip install torch --index-url https://download.pytorch.org/whl/cpu
+RUN pip install transformers pillow opencv-python-headless
+```
+
+**Fix**: Split into separate RUN commands, each with its own index URL.
+
+**File**: `docker/design2code-eval/Dockerfile`
+
+**Lesson**: Read pip error messages carefully. Some flags can't be combined.
+
+---
+
+### Gotcha 7: Official D2C Metrics Require Reference HTML
+
+**Symptom**: Official Design2Code block_match, text, position, color all returned 0.
+
+**Root Cause**: These metrics use element-level comparison (Hungarian matching) which requires the original HTML, not just the screenshot.
+
+**What Works Without Reference HTML**:
+- CLIP similarity
+- SSIM
+- Pixel similarity
+- Color histogram
+
+**What Requires Reference HTML**:
+- Block match (element bounding boxes)
+- Text match (character-level)
+- Position match (element positions)
+- Color match (per-element colors)
+
+**Current Status**: We only compute simple metrics. Full metrics would require extracting HTML from the Design2Code dataset (available in `html` field).
+
+**Lesson**: Understand what inputs each metric requires before expecting results.
+
+---
+
+### Architecture Decision: Absolute vs Relative Quality
+
+For SWE-bench tasks, we compute **relative** ChromiumRL rewards (before vs after patch). For Design2Code, we compute **absolute** quality scores because there's no "before" state.
+
+```python
+# SWE-bench: Compare patched to gold
+chromiumrl = compute_chromiumrl_reward(gold_signals, patched_signals)
+
+# Design2Code: Absolute quality of rendered HTML
+chromiumrl = compute_chromiumrl_absolute_quality(rendered_signals)
+```
+
+This distinction is handled in `reward_collector.py` based on `task_spec.is_design2code`.
+
+---
+
 ## Post-Mortem: Critical Bugs Found (January 2026)
 
 Three serious bugs were discovered during a code review. This section documents what went wrong, why, and how to prevent similar issues.
