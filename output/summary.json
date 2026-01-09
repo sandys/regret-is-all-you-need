@@ -24,14 +24,14 @@
       "rate": 1.0
     },
     "patch_similarity": {
-      "generated": 0,
+      "generated": 1,
       "total": 1,
-      "rate": 0.0
+      "rate": 1.0
     },
     "test": {
-      "generated": 0,
+      "generated": 1,
       "total": 1,
-      "rate": 0.0
+      "rate": 1.0
     }
   },
   "pass_at_k": {
@@ -40,49 +40,49 @@
     "pass@5": 0.0
   },
   "average_rewards": {
-    "visual": 0.8406262178015993,
-    "semantic": 0.9500000000000001,
-    "chromiumrl": 0.923747344970703,
+    "visual": 0.9984803544688265,
+    "semantic": 1.0,
+    "chromiumrl": 0.2,
     "patch_similarity": 0.0,
-    "test_pass_rate": 0.0,
-    "combined": 0.861720192725211
+    "test_pass_rate": 97.0,
+    "combined": 39.07984803544689
   },
   "timing": {
-    "start_time": "2026-01-09T05:39:10.354121",
-    "end_time": "2026-01-09T05:41:37.685661",
-    "duration_seconds": 147.33154
+    "start_time": "2026-01-09T10:19:10.390163",
+    "end_time": "2026-01-09T10:21:24.184724",
+    "duration_seconds": 133.794561
   },
   "instances": [
     {
-      "instance_id": "design2code_0001",
+      "instance_id": "django__django-10914",
       "total_attempts": 1,
       "valid_attempts": 1,
       "failed_attempts": 0,
       "any_resolved": false,
       "pass_at_k": 0.0,
-      "best_reward": 0.861720192725211,
+      "best_reward": 39.07984803544689,
       "best_attempt_index": 1,
       "attempts": [
         {
           "attempt": 1,
           "temperature": 0.0,
-          "patch_length": 1493,
-          "agent_iterations": 1,
-          "agent_duration_seconds": 5.2660980224609375,
-          "agent_exit_reason": "agent_finished",
+          "patch_length": 0,
+          "agent_iterations": 0,
+          "agent_duration_seconds": 12.432575702667236,
+          "agent_exit_reason": "error",
           "is_resolved": false,
-          "combined_reward": 0.861720192725211,
+          "combined_reward": 39.07984803544689,
           "rewards": {
-            "instance_id": "design2code_0001",
+            "instance_id": "django__django-10914",
             "attempt": 1,
             "temperature": 0.0,
-            "collection_timestamp": "2026-01-09T05:39:15.621260",
-            "collection_duration_seconds": 142.06335425376892,
-            "is_design2code": true,
+            "collection_timestamp": "2026-01-09T10:19:22.823060",
+            "collection_duration_seconds": 121.36057186126709,
+            "is_design2code": false,
             "rewards": {
-              "visual": 0.8406262178015993,
+              "visual": 0.9984803544688265,
               "semantic": {
-                "total": 0.9500000000000001,
+                "total": 1.0,
                 "role_distribution": 1.0,
                 "text_content": 1.0,
                 "interactive_elements": 1.0,
@@ -91,49 +91,34 @@
                 "form_state": 1.0
               },
               "chromiumrl": {
-                "total": 0.923747344970703,
-                "layout_timing": 1.0,
-                "cls_attribution": 1.0,
-                "compositor": 1.0,
+                "total": 0.2,
+                "layout_timing": 0.0,
+                "cls_attribution": 0.0,
+                "compositor": 0.0,
                 "touch_fidelity": 1.0,
                 "paint_time": 1.0,
                 "style_recalc": 1.0,
-                "layer_count": 0.96,
-                "gpu_memory": 0.27747344970703125,
+                "layer_count": 1.0,
+                "gpu_memory": 1.0,
                 "lcp": 1.0,
-                "raw_paint_time_ms": 0,
-                "raw_style_recalc_ms": 0,
-                "raw_layer_count": 6,
-                "raw_gpu_memory_kb": 76828.046875,
-                "raw_lcp_ms": 0
+                "raw_paint_time_ms": 0.0,
+                "raw_style_recalc_ms": 0.0,
+                "raw_layer_count": 0,
+                "raw_gpu_memory_kb": 0.0,
+                "raw_lcp_ms": 0.0
               },
-              "patch_similarity": null,
-              "test": null,
-              "ground_truth": {
-                "ssim": 0.8406262178015993,
-                "clip": 0.8687518239021301,
-                "block_match": 0.8602272727272727,
-                "text_match": 0.5,
-                "color_match": 0.9631745515046296,
-                "combined": 0.7971137004268765
+              "patch_similarity": 0.0,
+              "test": {
+                "is_resolved": false,
+                "pass_rate": 97.0,
+                "passed": 97,
+                "total": 1
               }
             },
-            "combined_reward": 0.861720192725211,
+            "combined_reward": 39.07984803544689,
             "is_resolved": false,
             "all_rewards_valid": true,
-            "validation_issues": [],
-            "design2code_official": {
-              "block_match": 0.0,
-              "text": 0.0,
-              "position": 0.0,
-              "color": 0.0,
-              "clip": 0.7988396883010864,
-              "final_score": 0.0,
-              "ssim": 0.8419175672110765,
-              "color_histogram": 0.9630240885416667,
-              "pixel_similarity": 0.9391909651302651,
-              "error": null
-            }
+            "validation_issues": []
           }
         }
       ]
