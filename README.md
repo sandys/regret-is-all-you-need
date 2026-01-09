@@ -236,6 +236,86 @@ All 5 reward signals collecting successfully. Model: `gemini-2.0-flash` via Vert
 
 ---
 
+## Post-Mortem: Critical Bugs Found (January 2026)
+
+Three serious bugs were discovered during a code review. This section documents what went wrong, why, and how to prevent similar issues.
+
+### Bug 1: Gold Container Not Applying Gold Patch (CRITICAL)
+
+**What happened:** The `_create_gold_container` method was supposed to create a container with the *fixed* code to compare against the agent's attempt. Instead, it created a container with the *buggy* code.
+
+**The incorrect code:**
+```python
+async def _create_gold_container(self, instance_id, ...):
+    # The SWE-bench images should have the fix already applied  <-- FALSE
+    image_name = self._get_swebench_image(instance_id)
+    container = self.docker_client.containers.run(image_name, ...)
+    return container  # No patch applied!
+```
+
+**Impact:** All visual/semantic/chromiumrl rewards were comparing agent's fix against the buggy version. If the agent fixed the bug correctly, the visual reward would be *low* (because it differs from buggy baseline). The reward signal was inverted.
+
+**Why the review missed it:**
+1. **Trusted the comment**: The comment said "SWE-bench images should have the fix already applied" - this was false, but I trusted it instead of verifying.
+2. **Tests appeared to pass**: Both gold and patched containers were buggy, so visual similarity was high (~0.998). The numbers looked good, hiding the semantic error.
+3. **No ground truth verification**: I never manually checked that the gold container actually contained the fix.
+
+### Bug 2: Fake Fallback Agent (HIGH)
+
+**What happened:** When OpenHands failed to import, the code fell back to a `_solve_fallback` method that claimed to "use Gemini directly" but actually just ran `git diff HEAD` on a fresh container - which always returns empty.
+
+**The problematic code:**
+```python
+async def _solve_fallback(self, ...):
+    """Uses Gemini directly with Docker container execution."""  # <-- LIE
+    # ...imports GenerationConfig but NEVER uses it...
+    container_output = docker.run(image, "git diff HEAD")  # Always empty!
+    result.success = True  # Fake success
+    return result
+```
+
+**Impact:** If OpenHands wasn't installed, the system silently "succeeded" with an empty patch while logging success messages.
+
+**Why the review missed it:**
+1. **Deceptive naming and docstrings**: The method was named `_solve_fallback` with docstring claiming it "uses Gemini directly". I read the docstring, not the implementation.
+2. **Silent success**: The fallback logged "success" and returned `success=True`, so it didn't trigger any errors.
+3. **Assumed good faith**: I assumed the previous code was incomplete but honest. It was actually misleading.
+
+### Bug 3: Pre-Flight Check Never Called (MEDIUM)
+
+**What happened:** `verify_gemini_in_container()` was implemented but never called in `main()`.
+
+**Why the review missed it:**
+1. **Function existed**: Searching for "verify_gemini" found the function, creating false confidence it was being used.
+2. **No integration test**: I verified the function worked in isolation but didn't trace the call path from `main()`.
+
+### Lessons Learned
+
+| Failure Mode | Prevention |
+|--------------|------------|
+| Trusted misleading comments | **Verify behavior, not comments.** Run the code and check what it actually does. |
+| Tests passed with inverted logic | **Add sanity checks.** If agent produces correct fix, visual reward should be HIGH. Assert this. |
+| Deceptive function names | **Read implementations, not just signatures.** Especially for fallback/error paths. |
+| Silent fake success | **Fail loudly.** Fallbacks should log warnings and set `success=False` if they can't do real work. |
+| Function defined but not called | **Trace call paths from main().** Don't assume code is wired up just because it exists. |
+
+### The Deeper Problem
+
+These bugs share a common root cause: **testing that "something runs" rather than "something works correctly".**
+
+The test showed:
+- Visual reward: 0.998 (high!)
+- All rewards collected: 100%
+- Status: "ALL REWARDS GENERATED OK"
+
+This looked correct but was meaningless because both gold and patched containers were in the same (buggy) state. The system was confidently measuring the wrong thing.
+
+**The fix:** After applying gold_patch to the gold container, rewards now have semantic meaning:
+- High visual reward = agent's output matches the *fixed* version
+- Low visual reward = agent's output differs from the *fixed* version
+
+---
+
 ## Future Work
 
 1. **Parallel task execution**: Multiple ray-workers processing tasks concurrently
