@@ -419,6 +419,115 @@ class OpenHandsAgent:
             trajectory.append(entry)
         return trajectory
 
+    async def solve_design2code(
+        self,
+        instance_id: str,
+        reference_image_path: str,
+        problem_statement: str,
+        temperature: float = 0.0,
+    ) -> AgentResult:
+        """
+        Solve a Design2Code task using Gemini's vision capabilities.
+
+        Args:
+            instance_id: Design2Code instance ID
+            reference_image_path: Path to the reference screenshot
+            problem_statement: The problem description
+            temperature: LLM temperature
+
+        Returns:
+            AgentResult with generated HTML as the patch
+        """
+        import base64
+        from vertexai.generative_models import Part, GenerationConfig
+
+        start_time = time.time()
+        result = AgentResult(
+            instance_id=instance_id,
+            model=self.model,
+            temperature=temperature,
+        )
+
+        logger.info(f"Starting Design2Code generation for {instance_id}")
+
+        try:
+            # Load the reference image
+            image_path = Path(reference_image_path)
+            if not image_path.exists():
+                raise FileNotFoundError(f"Reference image not found: {reference_image_path}")
+
+            # Read and encode image
+            with open(image_path, "rb") as f:
+                image_data = f.read()
+            image_base64 = base64.b64encode(image_data).decode("utf-8")
+
+            # Determine image MIME type
+            suffix = image_path.suffix.lower()
+            mime_type = {
+                ".png": "image/png",
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".gif": "image/gif",
+                ".webp": "image/webp",
+            }.get(suffix, "image/png")
+
+            # Create the image part for Gemini
+            image_part = Part.from_data(data=image_data, mime_type=mime_type)
+
+            # Build the prompt
+            prompt = """You are an expert frontend developer. Your task is to recreate the webpage shown in the image as HTML and CSS code.
+
+Requirements:
+1. Create a complete, self-contained HTML file
+2. Include all CSS inline within <style> tags
+3. Match the layout, colors, fonts, and spacing as closely as possible
+4. Use semantic HTML elements where appropriate
+5. Do not use JavaScript unless absolutely necessary for layout
+6. Make sure the page looks identical to the screenshot
+
+Output ONLY the HTML code, nothing else. Start with <!DOCTYPE html> and end with </html>.
+Do not include any explanations or markdown code blocks - just the raw HTML."""
+
+            # Generate with Gemini
+            generation_config = GenerationConfig(
+                temperature=temperature,
+                max_output_tokens=8192,
+            )
+
+            logger.info("Sending image to Gemini for HTML generation...")
+            response = self.gemini_model.generate_content(
+                [image_part, prompt],
+                generation_config=generation_config,
+            )
+
+            # Extract the HTML from the response
+            generated_html = response.text.strip()
+
+            # Clean up if wrapped in markdown code blocks
+            if generated_html.startswith("```html"):
+                generated_html = generated_html[7:]
+            if generated_html.startswith("```"):
+                generated_html = generated_html[3:]
+            if generated_html.endswith("```"):
+                generated_html = generated_html[:-3]
+            generated_html = generated_html.strip()
+
+            result.patch = generated_html
+            result.success = True
+            result.exit_reason = "agent_finished"
+            result.num_iterations = 1
+
+            logger.info(f"Design2Code generation complete: {len(generated_html)} chars")
+
+        except Exception as e:
+            result.error = str(e)
+            result.exit_reason = "error"
+            result.success = False
+            logger.error(f"Design2Code generation failed for {instance_id}: {e}")
+
+        result.duration_seconds = time.time() - start_time
+        return result
+
     def close(self):
         """Clean up resources."""
         # Close Docker client

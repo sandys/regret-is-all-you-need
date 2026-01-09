@@ -1,0 +1,133 @@
+{
+  "version": "v1",
+  "date": "2026-01-09",
+  "description": "Initial ChromiumRL baseline with 5 Design2Code samples",
+  "samples": 5,
+  "dataset": "Design2Code",
+  "metrics": {
+    "chromiumrl": {
+      "total": {"mean": 0.948, "std": 0.036, "min": 0.900, "max": 1.000},
+      "compositor": {"mean": 0.739, "std": 0.184, "min": 0.500, "max": 1.000},
+      "layout_timing": {"mean": 1.000, "std": 0.000, "min": 1.000, "max": 1.000},
+      "cls_attribution": {"mean": 1.000, "std": 0.000, "min": 1.000, "max": 1.000},
+      "touch_fidelity": {"mean": 1.000, "std": 0.000, "min": 1.000, "max": 1.000}
+    },
+    "visual": {
+      "ssim": {"mean": 0.717, "std": 0.089, "min": 0.568, "max": 0.818},
+      "clip": {"mean": 0.500, "std": 0.000, "min": 0.500, "max": 0.500, "note": "placeholder - not implemented"}
+    },
+    "semantic": {
+      "total": {"mean": 0.950, "std": 0.000, "min": 0.950, "max": 0.950}
+    },
+    "combined_reward": {"mean": 0.760, "std": 0.036, "min": 0.712, "max": 0.812}
+  },
+  "official_d2c": {
+    "ssim": {"mean": 0.790, "std": 0.043, "min": 0.724, "max": 0.842},
+    "clip": {"mean": 0.746, "std": 0.076, "min": 0.652, "max": 0.816},
+    "pixel_similarity": {"mean": 0.935, "std": 0.016, "min": 0.912, "max": 0.954},
+    "color_histogram": {"mean": 0.565, "std": 0.335, "min": 0.038, "max": 0.963}
+  },
+  "gaps": {
+    "ssim_vs_official": -0.073,
+    "clip_implemented": false,
+    "saturated_signals": ["layout_timing", "cls_attribution", "touch_fidelity"],
+    "discriminative_signals": ["compositor"]
+  },
+  "per_instance": [
+    {
+      "id": "design2code_0000",
+      "our_metrics": {
+        "ssim": 0.775,
+        "chromiumrl_total": 0.938,
+        "compositor": 0.688,
+        "layout_timing": 1.000,
+        "cls_attribution": 1.000,
+        "touch_fidelity": 1.000,
+        "semantic": 0.950,
+        "combined": 0.783
+      },
+      "official_metrics": {
+        "ssim": 0.815,
+        "clip": 0.661,
+        "pixel_similarity": 0.954,
+        "color_histogram": 0.626
+      }
+    },
+    {
+      "id": "design2code_0001",
+      "our_metrics": {
+        "ssim": 0.818,
+        "chromiumrl_total": 0.950,
+        "compositor": 0.749,
+        "layout_timing": 1.000,
+        "cls_attribution": 1.000,
+        "touch_fidelity": 1.000,
+        "semantic": 0.950,
+        "combined": 0.812
+      },
+      "official_metrics": {
+        "ssim": 0.842,
+        "clip": 0.799,
+        "pixel_similarity": 0.939,
+        "color_histogram": 0.963
+      }
+    },
+    {
+      "id": "design2code_0002",
+      "our_metrics": {
+        "ssim": 0.568,
+        "chromiumrl_total": 0.952,
+        "compositor": 0.759,
+        "layout_timing": 1.000,
+        "cls_attribution": 1.000,
+        "touch_fidelity": 1.000,
+        "semantic": 0.950,
+        "combined": 0.712
+      },
+      "official_metrics": {
+        "ssim": 0.724,
+        "clip": 0.816,
+        "pixel_similarity": 0.929,
+        "color_histogram": 0.699
+      }
+    },
+    {
+      "id": "design2code_0003",
+      "our_metrics": {
+        "ssim": 0.710,
+        "chromiumrl_total": 0.900,
+        "compositor": 0.500,
+        "layout_timing": 1.000,
+        "cls_attribution": 1.000,
+        "touch_fidelity": 1.000,
+        "semantic": 0.950,
+        "combined": 0.746
+      },
+      "official_metrics": {
+        "ssim": 0.790,
+        "clip": 0.652,
+        "pixel_similarity": 0.941,
+        "color_histogram": 0.501
+      }
+    },
+    {
+      "id": "design2code_0004",
+      "our_metrics": {
+        "ssim": 0.715,
+        "chromiumrl_total": 1.000,
+        "compositor": 1.000,
+        "layout_timing": 1.000,
+        "cls_attribution": 1.000,
+        "touch_fidelity": 1.000,
+        "semantic": 0.950,
+        "combined": 0.749
+      },
+      "official_metrics": {
+        "ssim": 0.780,
+        "clip": 0.804,
+        "pixel_similarity": 0.912,
+        "color_histogram": 0.038
+      }
+    }
+  ]
+}

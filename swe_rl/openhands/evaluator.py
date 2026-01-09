@@ -312,6 +312,7 @@ class OpenHandsEvaluator:
         reward_collector: RewardCollector,
         best_of_k_config: Optional[BestOfKConfig] = None,
         output_dir: str = "output",
+        run_design2code_official: bool = False,
     ):
         """
         Initialize evaluator.
@@ -321,11 +322,13 @@ class OpenHandsEvaluator:
             reward_collector: Multi-signal reward collector
             best_of_k_config: Best-of-K configuration (default: K=5)
             output_dir: Directory for output files
+            run_design2code_official: If True, also run official Design2Code evaluation
         """
         self.agent = agent
         self.reward_collector = reward_collector
         self.config = best_of_k_config or BestOfKConfig()
         self.output_dir = Path(output_dir)
+        self.run_design2code_official = run_design2code_official
 
         # Create output directory
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -347,6 +350,9 @@ class OpenHandsEvaluator:
         serve_cmd: Optional[str] = None,
         serve_port: int = 8000,
         hints_text: Optional[str] = None,
+        task_type: Optional[str] = None,
+        reference_image_path: Optional[str] = None,
+        reference_html_path: Optional[str] = None,
     ) -> BestOfKResult:
         """
         Evaluate a single instance with best-of-K sampling.
@@ -374,36 +380,65 @@ class OpenHandsEvaluator:
         result = BestOfKResult(instance_id=instance_id)
         result.total_attempts = self.config.k
 
-        logger.info(f"Evaluating {instance_id} with K={self.config.k}")
+        # Detect Design2Code tasks
+        is_design2code = (
+            task_type == "design2code" or
+            instance_id.startswith("design2code_")
+        )
+
+        logger.info(f"Evaluating {instance_id} with K={self.config.k} (design2code={is_design2code})")
 
         for k in range(self.config.k):
             temperature = self.config.get_temperature(k)
             logger.info(f"Attempt {k+1}/{self.config.k} (temp={temperature})")
 
-            # 1. Run agent to get patch
-            agent_result = await self.agent.solve(
-                instance_id=instance_id,
-                problem_statement=problem_statement,
-                base_commit=base_commit,
-                repo=repo,
-                temperature=temperature,
-                hints_text=hints_text,
-            )
+            # 1. Run agent to get output
+            if is_design2code and reference_image_path:
+                # Design2Code: Use Gemini vision to generate HTML
+                agent_result = await self.agent.solve_design2code(
+                    instance_id=instance_id,
+                    reference_image_path=reference_image_path,
+                    problem_statement=problem_statement,
+                    temperature=temperature,
+                )
+            else:
+                # SWE-bench: Use OpenHands to generate patch
+                agent_result = await self.agent.solve(
+                    instance_id=instance_id,
+                    problem_statement=problem_statement,
+                    base_commit=base_commit,
+                    repo=repo,
+                    temperature=temperature,
+                    hints_text=hints_text,
+                )
 
-            # 2. Collect all rewards
-            rewards = await self.reward_collector.collect(
-                instance_id=instance_id,
-                problem_statement=problem_statement,
-                patch=agent_result.patch,
-                gold_patch=gold_patch,
-                fail_to_pass=fail_to_pass,
-                pass_to_pass=pass_to_pass,
-                repo=repo,
-                serve_cmd=serve_cmd,
-                serve_port=serve_port,
-                attempt=k + 1,
-                temperature=temperature,
-            )
+            # 2. Collect rewards
+            if is_design2code and reference_image_path:
+                # Design2Code: Visual comparison rewards
+                rewards = await self.reward_collector.collect_design2code(
+                    instance_id=instance_id,
+                    generated_html=agent_result.patch,
+                    reference_image_path=reference_image_path,
+                    attempt=k + 1,
+                    temperature=temperature,
+                    run_official_eval=self.run_design2code_official,
+                    reference_html_path=reference_html_path,
+                )
+            else:
+                # SWE-bench: Standard rewards
+                rewards = await self.reward_collector.collect(
+                    instance_id=instance_id,
+                    problem_statement=problem_statement,
+                    patch=agent_result.patch,
+                    gold_patch=gold_patch,
+                    fail_to_pass=fail_to_pass,
+                    pass_to_pass=pass_to_pass,
+                    repo=repo,
+                    serve_cmd=serve_cmd,
+                    serve_port=serve_port,
+                    attempt=k + 1,
+                    temperature=temperature,
+                )
 
             # 3. Create sample result
             sample = SampleResult(
@@ -476,6 +511,10 @@ class OpenHandsEvaluator:
                     serve_cmd=instance.get("serve_cmd"),
                     serve_port=instance.get("serve_port", 8000),
                     hints_text=instance.get("hints_text"),
+                    # Design2Code specific
+                    task_type=instance.get("task_type"),
+                    reference_image_path=instance.get("reference_image_path"),
+                    reference_html_path=instance.get("reference_html"),  # For official eval
                 )
                 summary.results.append(result)
 

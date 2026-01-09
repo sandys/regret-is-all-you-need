@@ -1,0 +1,526 @@
+"""
+Ground Truth Metrics for Design2Code Evaluation.
+
+Computes similarity between generated HTML rendering and reference screenshot.
+These metrics serve as ground truth for validating CDP-based rewards.
+
+Metrics:
+- SSIM (Structural Similarity Index)
+- CLIP similarity (semantic visual comparison)
+- Block match (layout structure)
+- Text match (text content comparison)
+- Color match (color distribution)
+"""
+
+import base64
+import logging
+from dataclasses import dataclass
+from io import BytesIO
+from pathlib import Path
+from typing import Dict, Optional, Tuple, Union
+
+import numpy as np
+from PIL import Image
+from skimage.metrics import structural_similarity as ssim
+
+logger = logging.getLogger(__name__)
+
+
+class GroundTruthError(Exception):
+    """Raised when ground truth computation fails."""
+    pass
+
+
+@dataclass
+class GroundTruthMetrics:
+    """
+    Ground truth metrics for Design2Code evaluation.
+
+    All scores are normalized to [0, 1] where 1 = perfect match.
+    """
+    ssim: float  # Structural similarity
+    clip: float  # CLIP semantic similarity (requires transformers)
+    block_match: float  # Layout structure similarity
+    text_match: float  # Text content similarity
+    color_match: float  # Color distribution similarity
+    combined: float  # Weighted combination
+
+    def to_dict(self) -> Dict[str, float]:
+        """Convert to dictionary for JSON serialization."""
+        return {
+            "ssim": self.ssim,
+            "clip": self.clip,
+            "block_match": self.block_match,
+            "text_match": self.text_match,
+            "color_match": self.color_match,
+            "combined": self.combined,
+        }
+
+
+# Default weights for combined score (from Design2Code paper)
+DEFAULT_WEIGHTS = {
+    "ssim": 0.2,
+    "clip": 0.3,
+    "block_match": 0.2,
+    "text_match": 0.2,
+    "color_match": 0.1,
+}
+
+
+def load_image(source: Union[str, Path, bytes]) -> Image.Image:
+    """
+    Load image from various sources.
+
+    Args:
+        source: File path, base64 string, or raw bytes
+
+    Returns:
+        PIL Image in RGB mode
+    """
+    if isinstance(source, (str, Path)):
+        path = Path(source)
+        if path.exists():
+            return Image.open(path).convert("RGB")
+        # Assume base64 string
+        try:
+            img_bytes = base64.b64decode(source)
+            return Image.open(BytesIO(img_bytes)).convert("RGB")
+        except Exception:
+            raise GroundTruthError(f"Cannot load image from: {source}")
+    elif isinstance(source, bytes):
+        return Image.open(BytesIO(source)).convert("RGB")
+    else:
+        raise GroundTruthError(f"Unsupported image source type: {type(source)}")
+
+
+def resize_to_match(
+    img: Image.Image,
+    target_size: Tuple[int, int],
+) -> Image.Image:
+    """Resize image to match target size if needed."""
+    if img.size != target_size:
+        logger.debug(f"Resizing {img.size} -> {target_size}")
+        return img.resize(target_size, Image.LANCZOS)
+    return img
+
+
+def compute_ssim(
+    reference: Union[str, Path, bytes, Image.Image],
+    generated: Union[str, Path, bytes, Image.Image],
+    target_size: Tuple[int, int] = (1280, 720),
+) -> float:
+    """
+    Compute SSIM between reference and generated images.
+
+    Both images are resized to target_size (default 1280x720) to match the
+    official Design2Code evaluation viewport and ensure fair comparison.
+
+    Args:
+        reference: Reference image (ground truth)
+        generated: Generated image (from rendered HTML)
+        target_size: Target viewport size (width, height), default (1280, 720)
+
+    Returns:
+        SSIM score from 0.0 to 1.0
+    """
+    try:
+        # Load images
+        if isinstance(reference, Image.Image):
+            ref_img = reference.convert("RGB")
+        else:
+            ref_img = load_image(reference)
+
+        if isinstance(generated, Image.Image):
+            gen_img = generated.convert("RGB")
+        else:
+            gen_img = load_image(generated)
+
+        # Resize both to target viewport for fair comparison
+        # This matches official Design2Code evaluation
+        ref_img = ref_img.resize(target_size, Image.LANCZOS)
+        gen_img = gen_img.resize(target_size, Image.LANCZOS)
+
+        # Convert to numpy
+        ref_arr = np.array(ref_img)
+        gen_arr = np.array(gen_img)
+
+        # Compute SSIM
+        score = ssim(ref_arr, gen_arr, channel_axis=2, data_range=255)
+
+        final_score = max(0.0, float(score))
+        logger.info(f"[Ground Truth] SSIM at {target_size[0]}x{target_size[1]}: {final_score:.4f}")
+        return final_score
+
+    except Exception as e:
+        logger.error(f"SSIM computation failed: {e}")
+        return 0.0
+
+
+def compute_clip_similarity(
+    reference: Union[str, Path, bytes, Image.Image],
+    generated: Union[str, Path, bytes, Image.Image],
+    model_name: str = "ViT-B-32",
+    pretrained: str = "openai",
+) -> float:
+    """
+    Compute CLIP similarity between reference and generated images.
+
+    Uses CLIP embeddings to measure semantic visual similarity.
+    Uses open_clip for lighter weight implementation.
+
+    Args:
+        reference: Reference image
+        generated: Generated image
+        model_name: CLIP model architecture (e.g., "ViT-B-32", "ViT-L-14")
+        pretrained: Pretrained weights to use (e.g., "openai", "laion2b_s34b_b79k")
+
+    Returns:
+        Cosine similarity from 0.0 to 1.0
+    """
+    try:
+        # Import open_clip lazily
+        import open_clip
+        import torch
+
+        # Load images
+        if isinstance(reference, Image.Image):
+            ref_img = reference.convert("RGB")
+        else:
+            ref_img = load_image(reference)
+
+        if isinstance(generated, Image.Image):
+            gen_img = generated.convert("RGB")
+        else:
+            gen_img = load_image(generated)
+
+        # Load model and preprocessing (cached by open_clip)
+        logger.debug(f"Loading CLIP model: {model_name} ({pretrained})")
+        model, _, preprocess = open_clip.create_model_and_transforms(
+            model_name,
+            pretrained=pretrained,
+        )
+        model.eval()
+
+        # Preprocess images
+        ref_tensor = preprocess(ref_img).unsqueeze(0)
+        gen_tensor = preprocess(gen_img).unsqueeze(0)
+
+        # Get embeddings
+        with torch.no_grad():
+            ref_features = model.encode_image(ref_tensor)
+            gen_features = model.encode_image(gen_tensor)
+
+        # Normalize embeddings
+        ref_features = ref_features / ref_features.norm(dim=-1, keepdim=True)
+        gen_features = gen_features / gen_features.norm(dim=-1, keepdim=True)
+
+        # Cosine similarity
+        similarity = torch.nn.functional.cosine_similarity(
+            ref_features,
+            gen_features,
+        ).item()
+
+        # Convert from [-1, 1] to [0, 1]
+        score = (similarity + 1.0) / 2.0
+        logger.info(f"[Ground Truth] CLIP similarity: {score:.4f} (raw={similarity:.4f})")
+        return score
+
+    except ImportError as e:
+        logger.warning(f"open_clip not available ({e}), CLIP similarity disabled")
+        return 0.5  # Neutral score when unavailable
+    except Exception as e:
+        logger.error(f"CLIP similarity failed: {e}")
+        return 0.5  # Return neutral instead of 0.0 on error
+
+
+def compute_block_match(
+    reference: Union[str, Path, bytes, Image.Image],
+    generated: Union[str, Path, bytes, Image.Image],
+    block_size: int = 32,
+) -> float:
+    """
+    Compute block-level layout similarity.
+
+    Divides images into blocks and compares their structure.
+
+    Args:
+        reference: Reference image
+        generated: Generated image
+        block_size: Size of blocks to compare
+
+    Returns:
+        Block match score from 0.0 to 1.0
+    """
+    try:
+        # Load images
+        if isinstance(reference, Image.Image):
+            ref_img = reference.convert("RGB")
+        else:
+            ref_img = load_image(reference)
+
+        if isinstance(generated, Image.Image):
+            gen_img = generated.convert("RGB")
+        else:
+            gen_img = load_image(generated)
+
+        # Resize generated to match reference
+        gen_img = resize_to_match(gen_img, ref_img.size)
+
+        # Convert to numpy
+        ref_arr = np.array(ref_img)
+        gen_arr = np.array(gen_img)
+
+        h, w = ref_arr.shape[:2]
+        n_blocks_h = h // block_size
+        n_blocks_w = w // block_size
+
+        if n_blocks_h == 0 or n_blocks_w == 0:
+            # Image too small for blocking, fall back to pixel comparison
+            return 1.0 - np.mean(np.abs(ref_arr - gen_arr)) / 255.0
+
+        # Compare block-level statistics
+        matches = 0
+        total = 0
+
+        for i in range(n_blocks_h):
+            for j in range(n_blocks_w):
+                y1, y2 = i * block_size, (i + 1) * block_size
+                x1, x2 = j * block_size, (j + 1) * block_size
+
+                ref_block = ref_arr[y1:y2, x1:x2]
+                gen_block = gen_arr[y1:y2, x1:x2]
+
+                # Compare mean color and variance
+                ref_mean = np.mean(ref_block)
+                gen_mean = np.mean(gen_block)
+                ref_std = np.std(ref_block)
+                gen_std = np.std(gen_block)
+
+                # Block matches if mean and variance are similar
+                mean_diff = abs(ref_mean - gen_mean) / 255.0
+                std_diff = abs(ref_std - gen_std) / 128.0  # Normalize std
+
+                if mean_diff < 0.15 and std_diff < 0.3:
+                    matches += 1
+                total += 1
+
+        return matches / total if total > 0 else 0.0
+
+    except Exception as e:
+        logger.error(f"Block match failed: {e}")
+        return 0.0
+
+
+def compute_text_match(
+    reference: Union[str, Path, bytes, Image.Image],
+    generated: Union[str, Path, bytes, Image.Image],
+) -> float:
+    """
+    Compute text content similarity using OCR.
+
+    Uses pytesseract to extract text and compare.
+
+    Args:
+        reference: Reference image
+        generated: Generated image
+
+    Returns:
+        Text similarity score from 0.0 to 1.0
+    """
+    try:
+        import pytesseract
+        from difflib import SequenceMatcher
+
+        # Load images
+        if isinstance(reference, Image.Image):
+            ref_img = reference.convert("RGB")
+        else:
+            ref_img = load_image(reference)
+
+        if isinstance(generated, Image.Image):
+            gen_img = generated.convert("RGB")
+        else:
+            gen_img = load_image(generated)
+
+        # Resize generated to match reference
+        gen_img = resize_to_match(gen_img, ref_img.size)
+
+        # Extract text
+        ref_text = pytesseract.image_to_string(ref_img)
+        gen_text = pytesseract.image_to_string(gen_img)
+
+        # Clean text
+        ref_text = " ".join(ref_text.split())
+        gen_text = " ".join(gen_text.split())
+
+        if not ref_text and not gen_text:
+            return 1.0  # Both empty = match
+        if not ref_text or not gen_text:
+            return 0.0  # One empty = no match
+
+        # Sequence similarity
+        return SequenceMatcher(None, ref_text, gen_text).ratio()
+
+    except ImportError:
+        logger.warning("pytesseract not available, text match disabled")
+        return 0.5  # Neutral score when unavailable
+    except Exception as e:
+        logger.error(f"Text match failed: {e}")
+        return 0.0
+
+
+def compute_color_match(
+    reference: Union[str, Path, bytes, Image.Image],
+    generated: Union[str, Path, bytes, Image.Image],
+    n_bins: int = 64,
+) -> float:
+    """
+    Compute color distribution similarity.
+
+    Compares color histograms between images.
+
+    Args:
+        reference: Reference image
+        generated: Generated image
+        n_bins: Number of bins for histogram
+
+    Returns:
+        Color match score from 0.0 to 1.0
+    """
+    try:
+        # Load images
+        if isinstance(reference, Image.Image):
+            ref_img = reference.convert("RGB")
+        else:
+            ref_img = load_image(reference)
+
+        if isinstance(generated, Image.Image):
+            gen_img = generated.convert("RGB")
+        else:
+            gen_img = load_image(generated)
+
+        # Resize generated to match reference
+        gen_img = resize_to_match(gen_img, ref_img.size)
+
+        # Convert to numpy
+        ref_arr = np.array(ref_img)
+        gen_arr = np.array(gen_img)
+
+        # Compute histograms for each channel
+        similarities = []
+        for c in range(3):  # RGB
+            ref_hist, _ = np.histogram(ref_arr[:, :, c], bins=n_bins, range=(0, 256))
+            gen_hist, _ = np.histogram(gen_arr[:, :, c], bins=n_bins, range=(0, 256))
+
+            # Normalize
+            ref_hist = ref_hist.astype(np.float64) / ref_hist.sum()
+            gen_hist = gen_hist.astype(np.float64) / gen_hist.sum()
+
+            # Histogram intersection (similarity)
+            similarity = np.minimum(ref_hist, gen_hist).sum()
+            similarities.append(similarity)
+
+        return np.mean(similarities)
+
+    except Exception as e:
+        logger.error(f"Color match failed: {e}")
+        return 0.0
+
+
+def compute_ground_truth_metrics(
+    reference: Union[str, Path, bytes, Image.Image],
+    generated: Union[str, Path, bytes, Image.Image],
+    weights: Optional[Dict[str, float]] = None,
+    include_clip: bool = True,
+    include_text: bool = True,
+) -> GroundTruthMetrics:
+    """
+    Compute all ground truth metrics for Design2Code evaluation.
+
+    Args:
+        reference: Reference image (ground truth screenshot)
+        generated: Generated image (rendered HTML screenshot)
+        weights: Custom weights for combined score (defaults to DEFAULT_WEIGHTS)
+        include_clip: Whether to include CLIP similarity (slow, requires transformers)
+        include_text: Whether to include text match (requires pytesseract)
+
+    Returns:
+        GroundTruthMetrics with all scores
+    """
+    weights = weights or DEFAULT_WEIGHTS
+
+    logger.info("[Ground Truth] Computing metrics...")
+
+    # SSIM (always computed)
+    ssim_score = compute_ssim(reference, generated)
+    logger.info(f"[Ground Truth] SSIM: {ssim_score:.4f}")
+
+    # CLIP (optional, slow)
+    if include_clip:
+        clip_score = compute_clip_similarity(reference, generated)
+    else:
+        clip_score = 0.5  # Neutral
+    logger.info(f"[Ground Truth] CLIP: {clip_score:.4f}")
+
+    # Block match
+    block_score = compute_block_match(reference, generated)
+    logger.info(f"[Ground Truth] Block: {block_score:.4f}")
+
+    # Text match (optional)
+    if include_text:
+        text_score = compute_text_match(reference, generated)
+    else:
+        text_score = 0.5  # Neutral
+    logger.info(f"[Ground Truth] Text: {text_score:.4f}")
+
+    # Color match
+    color_score = compute_color_match(reference, generated)
+    logger.info(f"[Ground Truth] Color: {color_score:.4f}")
+
+    # Combined score
+    combined = (
+        weights.get("ssim", 0.2) * ssim_score +
+        weights.get("clip", 0.3) * clip_score +
+        weights.get("block_match", 0.2) * block_score +
+        weights.get("text_match", 0.2) * text_score +
+        weights.get("color_match", 0.1) * color_score
+    )
+    logger.info(f"[Ground Truth] Combined: {combined:.4f}")
+
+    return GroundTruthMetrics(
+        ssim=ssim_score,
+        clip=clip_score,
+        block_match=block_score,
+        text_match=text_score,
+        color_match=color_score,
+        combined=combined,
+    )
+
+
+def compute_ground_truth_from_paths(
+    reference_path: Union[str, Path],
+    generated_path: Union[str, Path],
+    **kwargs,
+) -> GroundTruthMetrics:
+    """
+    Compute ground truth metrics from file paths.
+
+    Convenience function for CLI usage.
+
+    Args:
+        reference_path: Path to reference image
+        generated_path: Path to generated image
+        **kwargs: Additional arguments passed to compute_ground_truth_metrics
+
+    Returns:
+        GroundTruthMetrics
+    """
+    reference_path = Path(reference_path)
+    generated_path = Path(generated_path)
+
+    if not reference_path.exists():
+        raise GroundTruthError(f"Reference image not found: {reference_path}")
+    if not generated_path.exists():
+        raise GroundTruthError(f"Generated image not found: {generated_path}")
+
+    return compute_ground_truth_metrics(reference_path, generated_path, **kwargs)

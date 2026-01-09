@@ -63,6 +63,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Copy scripts and configs AFTER pip install so changes don't invalidate pip cache
 COPY scripts/ ./scripts/
 COPY configs/ ./configs/
+COPY docker/ ./docker/
 
 # Change ownership of app directory to ray user
 # The group might be 'users' in some ray images

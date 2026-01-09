@@ -12,12 +12,18 @@ Build Phase (create task directories):
     # Build from custom Dockerfile
     python -m swe_rl.openhands.cli build custom --dockerfile ./Dockerfile
 
+    # Build from Design2Code dataset (screenshot-to-code)
+    python -m swe_rl.openhands.cli build design2code --limit 10
+
 Execute Phase (run tasks source-agnostic):
     # List available tasks
     python -m swe_rl.openhands.cli execute --list
 
     # Run specific task
     python -m swe_rl.openhands.cli execute --task django__django-10097
+
+    # Run Design2Code task
+    python -m swe_rl.openhands.cli execute --task design2code_0001
 
     # Run all available tasks
     python -m swe_rl.openhands.cli execute --all --limit 10
@@ -674,6 +680,79 @@ def build_custom(instance_id, dockerfile, problem, test_cmd, fail_to_pass, conte
         sys.exit(1)
 
 
+@build.command("design2code-eval")
+@click.option("--force", "-f", is_flag=True, help="Force rebuild even if image exists")
+def build_design2code_eval(force):
+    """
+    Build the Design2Code evaluation Docker image.
+
+    This image contains the official Design2Code metrics for ground truth comparison.
+    Metrics: block_match, text, position, color, clip, final_score
+
+    Examples:
+        # Build the evaluation image
+        python -m swe_rl.openhands.cli build design2code-eval
+
+        # Force rebuild
+        python -m swe_rl.openhands.cli build design2code-eval --force
+    """
+    from swe_rl.rewards.design2code_eval import build_design2code_image, check_design2code_image
+
+    if not force and check_design2code_image():
+        print("Design2Code evaluation image already exists.")
+        print("Use --force to rebuild.")
+        return
+
+    print("Building Design2Code evaluation image...")
+    print("This may take several minutes (downloading models and dependencies)")
+
+    if build_design2code_image(force=force):
+        print("SUCCESS: Design2Code evaluation image built")
+        print("Image: design2code-eval:latest")
+    else:
+        print("FAILED: Could not build Design2Code evaluation image")
+        print("Check that docker/design2code-eval/Dockerfile exists")
+        sys.exit(1)
+
+
+@build.command("design2code")
+@click.option("--limit", "-n", type=int, default=10, help="Number of webpages to build")
+@click.option("--split", "-s", default="train", help="Dataset split (default: train)")
+@click.option("--force", "-f", is_flag=True, help="Force rebuild existing")
+def build_design2code(limit, split, force):
+    """
+    Build task directories from Design2Code dataset.
+
+    Creates task directories for Design2Code (screenshot-to-code) evaluation.
+    Each task contains a reference screenshot that the agent must recreate as HTML.
+
+    Examples:
+        # Build 10 Design2Code tasks
+        python -m swe_rl.openhands.cli build design2code --limit 10
+
+        # Build 100 tasks, force rebuild
+        python -m swe_rl.openhands.cli build design2code -n 100 -f
+    """
+    from swe_rl.tasks.builders import Design2CodeBuilder
+
+    builder = Design2CodeBuilder(dataset_split=split)
+    print(f"Building from {builder.source_name}")
+    print(f"Limit: {limit}, Split: {split}")
+
+    try:
+        paths = builder.build_batch(limit=limit, force=force)
+        print(f"Built {len(paths)} Design2Code task directories:")
+        for path in paths[:10]:  # Show first 10
+            print(f"  - {path.name}")
+        if len(paths) > 10:
+            print(f"  ... and {len(paths) - 10} more")
+    except Exception as e:
+        print(f"Failed to build Design2Code tasks: {e}")
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)
+
+
 # =============================================================================
 # EXECUTE COMMANDS
 # =============================================================================
@@ -776,10 +855,11 @@ def _build_task_image_if_needed(executor, task_id: str, force: bool = False):
 @click.option("--check", "check_env", is_flag=True, help="Check environment without executing")
 @click.option("--build-images", is_flag=True, help="Build task images before executing")
 @click.option("--skip-visual", is_flag=True, help="Skip visual rewards (no Android needed)")
+@click.option("--design2code-official", is_flag=True, help="Also run official Design2Code evaluation (requires image)")
 @click.option("--best-of-k", "-k", type=int, default=1, help="Attempts per task")
 @click.option("--model", "-m", default="gemini-2.0-flash", help="Gemini model (gemini-2.0-flash or gemini-2.5-pro)")
 @click.option("--output", "-o", default="output", help="Output directory")
-def execute(task, run_all, limit, list_tasks, validate_tasks, check_env, build_images, skip_visual, best_of_k, model, output):
+def execute(task, run_all, limit, list_tasks, validate_tasks, check_env, build_images, skip_visual, design2code_official, best_of_k, model, output):
     """
     Execute tasks from task directories (source-agnostic).
 
@@ -1027,6 +1107,7 @@ def execute(task, run_all, limit, list_tasks, validate_tasks, check_env, build_i
         reward_collector=reward_collector,
         best_of_k_config=config,
         output_dir=output,
+        run_design2code_official=design2code_official,
     )
 
     try:

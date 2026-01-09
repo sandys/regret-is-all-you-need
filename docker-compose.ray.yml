@@ -78,6 +78,8 @@ services:
       - SWE_RL_TASKS_DIR=/home/ray/app/tasks
       - DOCKER_BUILDKIT=1
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
+      # Host project directory for sibling container mounts
+      - HOST_PROJECT_DIR=${PWD}
     networks:
       - ray-swe-rl
     profiles:
@@ -206,6 +208,20 @@ services:
       start_period: 120s
     profiles:
       - multi-worker
+
+  # ============================================
+  # Design2Code Ground Truth Evaluation
+  # ============================================
+  design2code-eval:
+    build:
+      context: ./docker/design2code-eval
+      dockerfile: Dockerfile
+    image: design2code-eval:latest
+    container_name: design2code-eval
+    networks:
+      - ray-swe-rl
+    profiles:
+      - eval  # Build with: docker compose --profile eval build design2code-eval
 
   # ============================================
   # Android Emulator for standalone testing

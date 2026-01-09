@@ -34,6 +34,7 @@ LIMIT=""
 SKIP_VISUAL=""
 TASKS=""
 FORCE_REBUILD=""
+DESIGN2CODE_OFFICIAL=""
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -53,9 +54,13 @@ while [[ $# -gt 0 ]]; do
             FORCE_REBUILD="1"
             shift
             ;;
+        --design2code-official)
+            DESIGN2CODE_OFFICIAL="--design2code-official"
+            shift
+            ;;
         *)
             echo "Unknown option: $1"
-            echo "Usage: $0 [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild]"
+            echo "Usage: $0 [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild] [--design2code-official]"
             exit 1
             ;;
     esac
@@ -295,7 +300,7 @@ run_task() {
 
     # Run in ray-worker container
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm ray-worker \
-        swe-rl execute --task "$task_id" $SKIP_VISUAL --output /home/ray/app/output
+        swe-rl execute --task "$task_id" $SKIP_VISUAL $DESIGN2CODE_OFFICIAL --output /home/ray/app/output
 
     local exit_code=$?
 

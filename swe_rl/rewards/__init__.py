@@ -69,6 +69,19 @@ from .patch_similarity import (
     get_patch_issues,
 )
 
+# Ground truth metrics (Design2Code)
+from .ground_truth import (
+    GroundTruthError,
+    GroundTruthMetrics,
+    compute_ssim,
+    compute_clip_similarity,
+    compute_block_match,
+    compute_text_match,
+    compute_color_match,
+    compute_ground_truth_metrics,
+    compute_ground_truth_from_paths,
+)
+
 __all__ = [
     # Visual
     "VisualRewardError",
@@ -116,4 +129,14 @@ __all__ = [
     "compute_patch_similarity",
     "compute_file_overlap",
     "get_patch_issues",
+    # Ground truth (Design2Code)
+    "GroundTruthError",
+    "GroundTruthMetrics",
+    "compute_ssim",
+    "compute_clip_similarity",
+    "compute_block_match",
+    "compute_text_match",
+    "compute_color_match",
+    "compute_ground_truth_metrics",
+    "compute_ground_truth_from_paths",
 ]

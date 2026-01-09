@@ -498,12 +498,21 @@ async def collect_all_chromiumrl_signals(
 
 @dataclass
 class ChromiumRLReward:
-    """ChromiumRL reward breakdown."""
+    """ChromiumRL reward breakdown with granular signals."""
+    # Original signals (for backwards compatibility)
     layout_timing: float = 0.0       # Layout performance improvement
     cls_attribution: float = 1.0     # CLS improvement
     compositor: float = 1.0          # GPU efficiency improvement
     touch_fidelity: float = 1.0      # Touch event handling
     total: float = 0.0               # Weighted combination
+
+    # NEW: Granular signals for more variance (added 2026-01-09)
+    paint_time: float = 1.0          # Paint time efficiency (0-1, lower paint time = higher score)
+    style_recalc: float = 1.0        # Style recalc efficiency (0-1, lower recalc = higher score)
+    layer_count: float = 1.0         # Layer count efficiency (0-1, fewer layers = higher score)
+    gpu_memory: float = 1.0          # GPU memory efficiency (0-1, lower memory = higher score)
+    dom_depth: float = 1.0           # DOM depth efficiency (0-1, shallower = higher score)
+    lcp: float = 1.0                 # Largest Contentful Paint (0-1, faster = higher score)
 
     # Frame metrics for debugging
     frame_metrics_before: Dict[str, Any] = field(default_factory=dict)
@@ -514,6 +523,13 @@ class ChromiumRLReward:
     total_cls_after: float = 0.0
     gpu_memory_before: int = 0
     gpu_memory_after: int = 0
+
+    # NEW: Raw metric values for analysis
+    raw_paint_time_ms: float = 0.0
+    raw_style_recalc_ms: float = 0.0
+    raw_layer_count: int = 0
+    raw_gpu_memory_kb: float = 0.0
+    raw_lcp_ms: float = 0.0
 
 
 def compute_layout_timing_reward(
@@ -722,6 +738,177 @@ def compute_chromiumrl_reward(
         total_cls_after=after_signals.get("total_cls", 0.0),
         gpu_memory_before=before_signals.get("total_gpu_memory", 0),
         gpu_memory_after=after_signals.get("total_gpu_memory", 0),
+    )
+
+
+def compute_chromiumrl_absolute_quality(
+    signals: Dict[str, Any],
+    layout_weight: float = 0.15,
+    cls_weight: float = 0.15,
+    compositor_weight: float = 0.10,
+    touch_weight: float = 0.10,
+    # NEW: Weights for granular signals
+    paint_weight: float = 0.10,
+    style_weight: float = 0.10,
+    layer_weight: float = 0.10,
+    gpu_weight: float = 0.10,
+    lcp_weight: float = 0.10,
+) -> ChromiumRLReward:
+    """
+    Compute absolute quality score for ChromiumRL signals (not improvement).
+
+    Used for Design2Code where there's no "before" state to compare against.
+    Scores are based on absolute thresholds for good performance.
+
+    NEW (2026-01-09): Added granular signals with finer thresholds to create
+    more variance for RL training:
+    - paint_time: Paint efficiency with 10-100ms range
+    - style_recalc: Style recalc with 5-50ms range
+    - layer_count: Compositor layers with 5-30 range
+    - gpu_memory: GPU memory with 10-100MB range
+    - lcp: Largest Contentful Paint with 1-4s range
+
+    Args:
+        signals: ChromiumRL signals from the rendered page
+        *_weight: Weights for each signal component
+
+    Returns:
+        ChromiumRLReward with individual and combined scores
+    """
+    logger.info("[ChromiumRL Absolute Quality] Computing quality metrics with granular signals...")
+
+    frame_metrics = signals.get("frame_metrics", {})
+    layers = signals.get("compositor_layers", [])
+    gpu_memory_kb = signals.get("total_gpu_memory", 0) / 1024
+    num_layers = len(layers)
+    total_cls = signals.get("total_cls", 0.0)
+    touch_traces = signals.get("touch_traces", [])
+
+    # === ORIGINAL SIGNALS (with adjusted thresholds for more variance) ===
+
+    # Layout timing: Combined timing with finer thresholds
+    total_layout_time = (
+        frame_metrics.get("totalLayoutTimeMs", 0) +
+        frame_metrics.get("totalStyleRecalcTimeMs", 0) +
+        frame_metrics.get("totalPaintTimeMs", 0)
+    )
+    # Score: Linear from 1.0 at 0ms to 0.0 at 200ms
+    layout_reward = max(0.0, 1.0 - total_layout_time / 200.0)
+    logger.info(f"[ChromiumRL] Layout timing: {total_layout_time:.1f}ms -> {layout_reward:.4f}")
+
+    # CLS: Finer thresholds
+    # Score: 1.0 at 0, linear to 0.0 at 0.25
+    cls_reward = max(0.0, 1.0 - total_cls / 0.25)
+    logger.info(f"[ChromiumRL] CLS: {total_cls:.4f} -> {cls_reward:.4f}")
+
+    # Compositor: Combine layer efficiency and expensive compositing
+    expensive_reasons = {'transform3D', 'video', 'canvas', 'filter', 'backdrop_filter'}
+    expensive_count = sum(
+        1 for layer in layers
+        for reason in layer.get("compositingReasons", [])
+        if reason in expensive_reasons
+    )
+    # Score based on expensive layer ratio
+    compositor_reward = max(0.0, 1.0 - (expensive_count / max(num_layers, 1)) * 2)
+    logger.info(f"[ChromiumRL] Compositor: {expensive_count} expensive of {num_layers} layers -> {compositor_reward:.4f}")
+
+    # Touch fidelity
+    if not touch_traces:
+        touch_reward = 1.0
+    else:
+        handled_count = sum(1 for t in touch_traces if t.get("wasHandled", False))
+        total = len(touch_traces)
+        touch_reward = handled_count / total if total > 0 else 1.0
+    logger.info(f"[ChromiumRL] Touch: {len(touch_traces)} traces -> {touch_reward:.4f}")
+
+    # === NEW GRANULAR SIGNALS (for more variance) ===
+
+    # Paint time: Finer granularity, 0-100ms range
+    paint_time_ms = frame_metrics.get("totalPaintTimeMs", 0)
+    # Score: 1.0 at 0ms, linear to 0.0 at 100ms
+    paint_reward = max(0.0, 1.0 - paint_time_ms / 100.0)
+    logger.info(f"[ChromiumRL] Paint time: {paint_time_ms:.1f}ms -> {paint_reward:.4f}")
+
+    # Style recalc: Finer granularity, 0-50ms range
+    style_recalc_ms = frame_metrics.get("totalStyleRecalcTimeMs", 0)
+    # Score: 1.0 at 0ms, linear to 0.0 at 50ms
+    style_reward = max(0.0, 1.0 - style_recalc_ms / 50.0)
+    logger.info(f"[ChromiumRL] Style recalc: {style_recalc_ms:.1f}ms -> {style_reward:.4f}")
+
+    # Layer count: 5-30 range for variance
+    # Score: 1.0 at <=5 layers, linear to 0.0 at 30 layers
+    if num_layers <= 5:
+        layer_reward = 1.0
+    elif num_layers >= 30:
+        layer_reward = 0.0
+    else:
+        layer_reward = 1.0 - (num_layers - 5) / 25.0
+    logger.info(f"[ChromiumRL] Layer count: {num_layers} -> {layer_reward:.4f}")
+
+    # GPU memory: 10-100MB range for variance
+    gpu_memory_mb = gpu_memory_kb / 1024
+    # Score: 1.0 at <=10MB, linear to 0.0 at 100MB
+    if gpu_memory_mb <= 10:
+        gpu_reward = 1.0
+    elif gpu_memory_mb >= 100:
+        gpu_reward = 0.0
+    else:
+        gpu_reward = 1.0 - (gpu_memory_mb - 10) / 90.0
+    logger.info(f"[ChromiumRL] GPU memory: {gpu_memory_mb:.1f}MB -> {gpu_reward:.4f}")
+
+    # LCP: Largest Contentful Paint, 1-4s range (Google thresholds)
+    lcp_ms = frame_metrics.get("largestContentfulPaint", 0)
+    # Score: 1.0 at <=1000ms (good), linear to 0.0 at 4000ms (poor)
+    if lcp_ms <= 1000:
+        lcp_reward = 1.0
+    elif lcp_ms >= 4000:
+        lcp_reward = 0.0
+    else:
+        lcp_reward = 1.0 - (lcp_ms - 1000) / 3000.0
+    logger.info(f"[ChromiumRL] LCP: {lcp_ms:.0f}ms -> {lcp_reward:.4f}")
+
+    # Compute weighted total with all signals
+    total = (
+        layout_weight * layout_reward +
+        cls_weight * cls_reward +
+        compositor_weight * compositor_reward +
+        touch_weight * touch_reward +
+        paint_weight * paint_reward +
+        style_weight * style_reward +
+        layer_weight * layer_reward +
+        gpu_weight * gpu_reward +
+        lcp_weight * lcp_reward
+    )
+
+    logger.info(f"[ChromiumRL] Weighted total: {total:.4f}")
+
+    return ChromiumRLReward(
+        # Original signals
+        layout_timing=layout_reward,
+        cls_attribution=cls_reward,
+        compositor=compositor_reward,
+        touch_fidelity=touch_reward,
+        total=total,
+        # NEW granular signals
+        paint_time=paint_reward,
+        style_recalc=style_reward,
+        layer_count=layer_reward,
+        gpu_memory=gpu_reward,
+        lcp=lcp_reward,
+        dom_depth=1.0,  # TODO: Implement DOM depth extraction
+        # Frame metrics for debugging
+        frame_metrics_before={},
+        frame_metrics_after=frame_metrics,
+        total_cls_before=0.0,
+        total_cls_after=total_cls,
+        gpu_memory_before=0,
+        gpu_memory_after=signals.get("total_gpu_memory", 0),
+        # Raw values for analysis
+        raw_paint_time_ms=paint_time_ms,
+        raw_style_recalc_ms=style_recalc_ms,
+        raw_layer_count=num_layers,
+        raw_gpu_memory_kb=gpu_memory_kb,
+        raw_lcp_ms=lcp_ms,
     )
 
 

@@ -83,6 +83,12 @@ class TaskSpec:
     fix_complexity: Optional[str] = None
     golden_reasoning_trace: Optional[str] = None
 
+    # Design2Code specific (for screenshot-to-code tasks)
+    task_type: Optional[str] = None  # "design2code" or None for SWE-bench
+    reference_image_path: Optional[str] = None
+    reference_html: Optional[str] = None
+    category: Optional[str] = None
+
     # =========================================================================
     # PROPERTIES
     # =========================================================================
@@ -126,6 +132,23 @@ class TaskSpec:
         return self.patch is not None or (self.fix_patch_path is not None and self.fix_patch_path.exists())
 
     @property
+    def is_design2code(self) -> bool:
+        """Whether this is a Design2Code task (screenshot-to-code)."""
+        return (
+            self.task_type == "design2code"
+            or self.instance_id.startswith("design2code_")
+        )
+
+    @property
+    def reference_image(self) -> Optional[Path]:
+        """Path to reference image for Design2Code tasks."""
+        if self.reference_image_path:
+            return Path(self.reference_image_path)
+        # Try default location
+        ref_path = self.task_dir / "reference.png"
+        return ref_path if ref_path.exists() else None
+
+    @property
     def image_name(self) -> str:
         """Docker image name for this task."""
         # Normalize instance_id for Docker image naming
@@ -156,7 +179,8 @@ class TaskSpec:
             issues.append("Missing required field: instance_id")
         if not self.problem_statement:
             issues.append("Missing required field: problem_statement")
-        if not self.test_cmd:
+        # test_cmd is required for SWE-bench but not for Design2Code
+        if not self.is_design2code and not self.test_cmd:
             issues.append("Missing required field: test_cmd")
 
         # Task directory checks
@@ -165,9 +189,15 @@ class TaskSpec:
         elif not self.dockerfile_path.exists():
             issues.append(f"Dockerfile not found: {self.dockerfile_path}")
 
-        # Test list validation
-        if not self.fail_to_pass and not self.pass_to_pass:
-            issues.append("No tests defined (both fail_to_pass and pass_to_pass are empty)")
+        # Test list validation (skip for Design2Code tasks)
+        if not self.is_design2code:
+            if not self.fail_to_pass and not self.pass_to_pass:
+                issues.append("No tests defined (both fail_to_pass and pass_to_pass are empty)")
+
+        # Design2Code specific validation
+        if self.is_design2code:
+            if not self.reference_image or not self.reference_image.exists():
+                issues.append("Design2Code task missing reference image")
 
         return issues
 
@@ -206,6 +236,11 @@ class TaskSpec:
             "bug_type": self.bug_type,
             "fix_complexity": self.fix_complexity,
             "golden_reasoning_trace": self.golden_reasoning_trace,
+            # Design2Code
+            "task_type": self.task_type,
+            "reference_image_path": self.reference_image_path,
+            "reference_html": self.reference_html,
+            "category": self.category,
         }
 
     @classmethod
@@ -263,6 +298,12 @@ class TaskSpec:
             bug_type=data.get("bug_type"),
             fix_complexity=data.get("fix_complexity"),
             golden_reasoning_trace=data.get("golden_reasoning_trace"),
+
+            # Optional - Design2Code
+            task_type=data.get("task_type"),
+            reference_image_path=data.get("reference_image_path"),
+            reference_html=data.get("reference_html"),
+            category=data.get("category"),
         )
 
     @classmethod
