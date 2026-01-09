@@ -86,7 +86,7 @@ class TaskSpec:
     # Design2Code specific (for screenshot-to-code tasks)
     task_type: Optional[str] = None  # "design2code" or None for SWE-bench
     reference_image_path: Optional[str] = None
-    reference_html: Optional[str] = None
+    reference_html_path: Optional[str] = None  # Path to reference HTML file
     category: Optional[str] = None
 
     # =========================================================================
@@ -239,7 +239,7 @@ class TaskSpec:
             # Design2Code
             "task_type": self.task_type,
             "reference_image_path": self.reference_image_path,
-            "reference_html": self.reference_html,
+            "reference_html_path": self.reference_html_path,
             "category": self.category,
         }
 
@@ -302,7 +302,7 @@ class TaskSpec:
             # Optional - Design2Code
             task_type=data.get("task_type"),
             reference_image_path=data.get("reference_image_path"),
-            reference_html=data.get("reference_html"),
+            reference_html_path=data.get("reference_html_path"),
             category=data.get("category"),
         )
 

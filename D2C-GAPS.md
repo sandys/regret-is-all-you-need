@@ -1,35 +1,65 @@
 # Design2Code Gaps and Issues Status
 
-## Resolved Critical Issues
+## All Critical Issues RESOLVED
 
-The following critical issues identified in previous reviews have been **RESOLVED**:
+### 1. [FIXED] Broken Data Flow for Reference HTML
+**Previous Status:** CRITICAL REGRESSION
+**Resolution:** Field name mismatch fixed in `swe_rl/tasks/spec.py`
 
-1.  **[FIXED] Missing Reference HTML**
-    *   **Resolution:** `swe_rl/tasks/builders/design2code.py` now implements a robust mechanism to fetch ground truth HTML. It builds a webpage ID mapping from the HuggingFace repository and uses `hf_hub_download` to retrieve the corresponding `.html` files.
-    *   **Impact:** This enables the system to compute advanced Design2Code metrics (Block Match, Text, Position, Color) which require element-level comparison against the reference DOM.
+The issue was:
+- Builder wrote `reference_html_path` to metadata.json
+- TaskSpec read `reference_html` (wrong field name)
+- Evaluator expected `reference_html_path`
+- Result: reference HTML path was `None` at evaluation time
 
-2.  **[FIXED] Missing OCR Dependencies**
-    *   **Resolution:** `tesseract-ocr` has been added to `Dockerfile.ray-worker`, and `pytesseract` has been added to `pyproject.toml`.
-    *   **Impact:** The text matching metric (`compute_text_match`) is now fully functional, allowing evaluation of text content preservation.
+**Fix Applied:**
+- Changed `reference_html` to `reference_html_path` throughout TaskSpec:
+  - Field declaration (line 89)
+  - `to_dict()` output (line 242)
+  - `from_dict()` input (line 305)
 
-3.  **[FIXED] Destructive Image Resizing (SSIM Distortion)**
-    *   **Resolution:** `swe_rl/rewards/ground_truth.py` `compute_ssim` logic has been updated to respect aspect ratios. Instead of forcing a fixed 1280x720 size, it now:
-        1.  Resizes images to target width (1280px) while maintaining aspect ratio.
-        2.  Crops both reference and generated images to the visible viewport height (top 720px or minimum common height).
-    *   **Impact:** This eliminates the vertical distortion ("squishing") of long webpages, ensuring that SSIM scores accurately reflect visual similarity in the viewport.
+**Verification:** Tests added in `tests/test_design2code_dataflow.py`
 
-## Current Status
+### 2. [DOCUMENTED] Task vs TaskSpec Architecture
+**Status:** Architectural debt (not a bug)
 
-The Design2Code integration is now technically complete and aligns with the project's evaluation goals.
+Two task classes exist for different purposes:
+- `Task` (task.py) - HuggingFace data loading during build phase
+- `TaskSpec` (spec.py) - Runtime execution from task directories
 
-*   **Data Loading:** Correctly fetches both visual (PNG) and structural (HTML) ground truth.
-*   **Dependencies:** All necessary system and Python packages are declared and installed.
-*   **Metrics:** Ground truth metrics (SSIM, CLIP, Block/Text/Color/Position match) are implemented with correct methodology.
-*   **Architecture:** Adheres to the documented sibling-container architecture for evaluation.
+This separation is intentional (Build/Execute pattern) and not causing issues.
 
-## Remaining Minor Notes
+### 3. [FIXED] Missing OCR Dependencies
+- `tesseract-ocr` added to Dockerfile.ray-worker
+- `pytesseract` added to pyproject.toml
 
-*   **Volume Mounts:** The system still requires `HOST_PROJECT_DIR` environment variable for sibling container volume mounts. This is a documented architectural constraint ("Gotcha 4" in `CLAUDE.md`) and functions as designed.
-*   **Static Analysis:** Minor type hinting warnings may persist but do not affect runtime behavior.
+### 4. [FIXED] SSIM Resizing Distortion
+- `compute_ssim` now crops to viewport height instead of squishing
+- Preserves aspect ratio for accurate visual comparison
 
-**No critical gaps requiring immediate intervention remain.**
+### 5. [FIXED] Builder HTML Download
+- Builder now downloads HTML via `hf_hub_download()`
+- Saves to `reference.html` in task directory
+
+### 6. [DOCUMENTED] Volume Mounts
+- `HOST_PROJECT_DIR` required for sibling container mounts
+- Documented in CLAUDE.md as "Gotcha 4"
+
+## Validation Tests
+
+Tests are in `tests/test_design2code_dataflow.py`:
+- `test_reference_html_path_field_exists` - Verify field name is correct
+- `test_from_dict_loads_reference_html_path` - Verify loading from metadata
+- `test_to_dict_includes_reference_html_path` - Verify dict output
+- `test_roundtrip_preserves_reference_html_path` - Full data flow test
+- `test_loads_real_design2code_metadata_format` - Exact builder format test
+
+Run tests:
+```bash
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    pytest tests/test_design2code_dataflow.py -v
+```
+
+## No Critical Gaps Remaining
+
+All identified issues have been resolved or documented.
