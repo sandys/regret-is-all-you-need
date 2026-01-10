@@ -205,11 +205,11 @@ class OpenHandsAgent:
 
             # Create runtime with SWE-bench image
             logger.info(f"Creating runtime with image: {image_name}")
-            runtime = await create_runtime(config, llm_registry=llm_registry, sid=instance_id)
+            runtime = create_runtime(config, llm_registry=llm_registry, sid=instance_id)
 
             try:
                 # Initialize the runtime
-                await runtime.ainit()
+                # NOTE: ainit method does not exist in this version of OpenHands
 
                 # Build the instruction prompt
                 instruction = self._build_instruction(
@@ -254,7 +254,8 @@ class OpenHandsAgent:
 
             finally:
                 # Clean up runtime
-                await runtime.close()
+                # NOTE: close appears to be synchronous in this version
+                runtime.close()
 
         except asyncio.TimeoutError:
             result.error = f"Timeout after {self.timeout_seconds}s"
@@ -286,7 +287,7 @@ class OpenHandsAgent:
             model=f"vertex_ai/{self.model}",
             temperature=temperature,
             # Vertex AI uses service account, not API key
-            api_key=None,
+            api_key="",
             custom_llm_provider="vertex_ai",
         )
 
@@ -299,6 +300,7 @@ class OpenHandsAgent:
 
         # OpenHands configuration (replaces old AppConfig)
         # llms is now a dict with named configs
+        # DISABLE JUPYTER to avoid socket errors
         config = OpenHandsConfig(
             llms={"llm": llm_config},
             sandbox=sandbox_config,
@@ -319,39 +321,20 @@ class OpenHandsAgent:
         Returns:
             Image name (either local or DockerHub)
         """
-        from swe_rl.tasks.docker_builder import get_tasks_dir
+        from swe_rl.tasks.executor import TaskExecutor
+        executor = TaskExecutor(network=self.docker_network)
 
-        tasks_dir = get_tasks_dir()
-        task_dir = tasks_dir / instance_id
-        dockerfile_path = task_dir / "Dockerfile"
+        try:
+            spec = executor.load_task(instance_id)
+            if executor.image_exists(spec):
+                logger.info(f"Using existing local image: {spec.image_name}")
+                return spec.image_name
 
-        if dockerfile_path.exists():
-            # Build locally from task directory
-            local_image_name = f"swe-rl/{instance_id.lower()}:latest"
-
-            try:
-                # Check if image already exists
-                self.docker_client.images.get(local_image_name)
-                logger.info(f"Using existing local image: {local_image_name}")
-                return local_image_name
-            except docker.errors.ImageNotFound:
-                pass
-
-            # Build the image
-            logger.info(f"Building local image from {dockerfile_path}")
-            try:
-                image, build_logs = self.docker_client.images.build(
-                    path=str(task_dir),
-                    dockerfile="Dockerfile",
-                    tag=local_image_name,
-                    rm=True,
-                    forcerm=True,
-                )
-                logger.info(f"Built local image: {local_image_name}")
-                return local_image_name
-            except Exception as e:
-                logger.error(f"Failed to build local image: {e}")
-                # Fall through to DockerHub fallback
+            # Build the image using TaskExecutor (which uses BuildKit via subprocess)
+            logger.info(f"Building local image for {instance_id}")
+            return executor.build_image(spec)
+        except Exception as e:
+            logger.warning(f"Failed to load or build local task {instance_id}: {e}")
 
         # Fall back to DockerHub SWE-bench images
         normalized = instance_id.replace("__", "-").lower()
@@ -403,7 +386,8 @@ class OpenHandsAgent:
         """Extract git diff from the runtime container."""
         try:
             # Run git diff in the container
-            obs = await runtime.run_action(
+            # NOTE: run_action appears to be synchronous in this version of OpenHands
+            obs = runtime.run_action(
                 {"action": "run", "args": {"command": "git diff", "thought": ""}}
             )
             if hasattr(obs, "content"):

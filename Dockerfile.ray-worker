@@ -58,9 +58,9 @@ COPY README.md .
 COPY swe_rl/ ./swe_rl/
 
 # Install Python dependencies using uv (as root, to system Python)
-# Install with [openhands] extra for SWE-bench task execution
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system -e ".[openhands]" && \
+    uv pip install --system -e . && \
+    pip install --no-cache-dir "openhands-ai>=0.14.0" && \
     uv pip install --system wandb tensorboard
 
 # Copy scripts and configs AFTER pip install so changes don't invalidate pip cache

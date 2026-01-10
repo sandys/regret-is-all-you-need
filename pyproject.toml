@@ -26,8 +26,7 @@ classifiers = [
 
 dependencies = [
     # Core
-    # NOTE: aiohttp>=3.10 required for ConnectionTimeoutError (used by litellm)
-    "aiohttp>=3.10.0",
+    "aiohttp>=3.9.0,<3.10",
     "docker>=7.0.0",
     "pyyaml>=6.0",
 
@@ -43,13 +42,6 @@ dependencies = [
     "pillow>=10.0.0",
     "numpy>=1.24.0",
     "scikit-image>=0.21.0",
-
-    # CLIP for semantic visual similarity
-    "torch>=2.0.0",
-    "open-clip-torch>=2.24.0",
-
-    # OCR for text matching (requires tesseract-ocr system package)
-    "pytesseract>=0.3.10",
 
     # Utilities
     "tenacity>=8.0.0",
@@ -87,6 +79,7 @@ dev = [
 ]
 openhands = [
     "openhands-ai>=0.14.0",
+    "litellm>=1.55.0",  # Fix aiohttp.ConnectionTimeoutError issue (upgraded litellm)
 ]
 
 [project.urls]
