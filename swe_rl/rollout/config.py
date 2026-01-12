@@ -90,6 +90,17 @@ class RolloutConfig:
     screenshot_max_height: int = 720
     screenshot_quality: int = 80
 
+    # Operation queue settings (per ROLLOUT.md v8 - prevents GPU starvation)
+    navigate_queue_size: int = 2
+    screenshot_queue_size: int = 4  # Higher for GPU pipelining
+    execute_queue_size: int = 2
+    eval_queue_size: int = 2
+
+    # NodeManager settings (infrastructure observability)
+    node_manager_enabled: bool = True
+    node_manager_health_check_interval_s: float = 30.0
+    node_manager_log_tail_lines: int = 100
+
     # Output paths
     output_dir: str = "/home/ray/app/output"
     trajectory_subdir: str = "trajectories"
@@ -170,6 +181,32 @@ class RolloutConfig:
         if not 1 <= self.screenshot_quality <= 100:
             raise ValueError(
                 f"screenshot_quality must be 1-100, got {self.screenshot_quality}"
+            )
+        # Queue size validation
+        if self.navigate_queue_size <= 0:
+            raise ValueError(
+                f"navigate_queue_size must be > 0, got {self.navigate_queue_size}"
+            )
+        if self.screenshot_queue_size <= 0:
+            raise ValueError(
+                f"screenshot_queue_size must be > 0, got {self.screenshot_queue_size}"
+            )
+        if self.execute_queue_size <= 0:
+            raise ValueError(
+                f"execute_queue_size must be > 0, got {self.execute_queue_size}"
+            )
+        if self.eval_queue_size <= 0:
+            raise ValueError(
+                f"eval_queue_size must be > 0, got {self.eval_queue_size}"
+            )
+        # NodeManager validation
+        if self.node_manager_health_check_interval_s <= 0:
+            raise ValueError(
+                f"node_manager_health_check_interval_s must be > 0, got {self.node_manager_health_check_interval_s}"
+            )
+        if self.node_manager_log_tail_lines < 0:
+            raise ValueError(
+                f"node_manager_log_tail_lines must be >= 0, got {self.node_manager_log_tail_lines}"
             )
 
     @classmethod
@@ -302,6 +339,52 @@ class RolloutConfig:
             help="WebP quality (1-100)",
         )
 
+        # Operation queues
+        parser.add_argument(
+            "--navigate-queue-size",
+            type=int,
+            default=2,
+            help="Navigate operation queue size",
+        )
+        parser.add_argument(
+            "--screenshot-queue-size",
+            type=int,
+            default=4,
+            help="Screenshot operation queue size (higher for GPU pipelining)",
+        )
+        parser.add_argument(
+            "--execute-queue-size",
+            type=int,
+            default=2,
+            help="Execute operation queue size",
+        )
+        parser.add_argument(
+            "--eval-queue-size",
+            type=int,
+            default=2,
+            help="Eval operation queue size",
+        )
+
+        # NodeManager
+        parser.add_argument(
+            "--node-manager-enabled",
+            type=bool,
+            default=True,
+            help="Enable NodeManager for infrastructure observability",
+        )
+        parser.add_argument(
+            "--node-manager-health-check-interval-s",
+            type=float,
+            default=30.0,
+            help="Health check interval for NodeManager",
+        )
+        parser.add_argument(
+            "--node-manager-log-tail-lines",
+            type=int,
+            default=100,
+            help="Number of log lines to tail from containers",
+        )
+
         # Output
         parser.add_argument(
             "--output-dir",
@@ -393,6 +476,13 @@ class RolloutConfig:
             screenshot_max_width=ns.screenshot_max_width,
             screenshot_max_height=ns.screenshot_max_height,
             screenshot_quality=ns.screenshot_quality,
+            navigate_queue_size=ns.navigate_queue_size,
+            screenshot_queue_size=ns.screenshot_queue_size,
+            execute_queue_size=ns.execute_queue_size,
+            eval_queue_size=ns.eval_queue_size,
+            node_manager_enabled=ns.node_manager_enabled,
+            node_manager_health_check_interval_s=ns.node_manager_health_check_interval_s,
+            node_manager_log_tail_lines=ns.node_manager_log_tail_lines,
             output_dir=ns.output_dir,
             vllm_url=ns.vllm_url,
             cdp_url=ns.cdp_url,
@@ -421,6 +511,13 @@ class RolloutConfig:
             "screenshot_max_width": self.screenshot_max_width,
             "screenshot_max_height": self.screenshot_max_height,
             "screenshot_quality": self.screenshot_quality,
+            "navigate_queue_size": self.navigate_queue_size,
+            "screenshot_queue_size": self.screenshot_queue_size,
+            "execute_queue_size": self.execute_queue_size,
+            "eval_queue_size": self.eval_queue_size,
+            "node_manager_enabled": self.node_manager_enabled,
+            "node_manager_health_check_interval_s": self.node_manager_health_check_interval_s,
+            "node_manager_log_tail_lines": self.node_manager_log_tail_lines,
             "output_dir": self.output_dir,
             "trajectory_subdir": self.trajectory_subdir,
             "vllm_url": self.vllm_url,

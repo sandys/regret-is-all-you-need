@@ -37,6 +37,12 @@ from PIL import Image
 
 from swe_rl.rollout.config import RolloutConfig
 from swe_rl.browser.cdp_client import CDPClient, CDPConnectionError
+from swe_rl.rollout.operation_queues import (
+    OperationType,
+    Operation,
+    QueueConfig,
+    OperationDispatcher,
+)
 from swe_rl.rollout.messages import (
     ActionReady,
     ActionSpec,
@@ -167,9 +173,18 @@ class EnvActor:
         self.epoch = 0
         self.step_id = 0
 
-        # Action handling
+        # Action handling (external actions from InferenceRouter)
         self.action_queue: asyncio.Queue = asyncio.Queue()
         self.action_received_for_step = False
+
+        # Operation dispatcher for internal CDP operations (prevents GPU starvation)
+        # Per ROLLOUT.md v8: separate queues for navigate, screenshot, execute, eval
+        self._op_dispatcher = OperationDispatcher(QueueConfig(
+            navigate_max_size=config.navigate_queue_size,
+            screenshot_max_size=config.screenshot_queue_size,
+            execute_max_size=config.execute_queue_size,
+            eval_max_size=config.eval_queue_size,
+        ))
 
         # Current task
         self.current_task_id: Optional[str] = None
@@ -223,6 +238,9 @@ class EnvActor:
             # - Launch browser
             # - Establish CDP connection
             await self._connect_cdp()
+
+            # Start operation dispatcher for concurrent CDP operations
+            self._op_dispatcher.start(self._execute_dispatched_operation)
 
             self.state = EnvState.READY
             logger.info(f"Env {self.env_id} ready")
@@ -788,8 +806,58 @@ class EnvActor:
 
         return result
 
+    async def _execute_dispatched_operation(self, operation: Operation) -> Any:
+        """
+        Execute a dispatched CDP operation.
+
+        Routes operations to appropriate CDP methods based on type.
+        Called by OperationDispatcher workers.
+
+        Args:
+            operation: The operation to execute
+
+        Returns:
+            Operation result
+        """
+        payload = operation.payload
+
+        if operation.op_type == OperationType.NAVIGATE:
+            url = payload.get("url", "")
+            wait_time = payload.get("wait_time", 5.0)
+            if self._cdp:
+                await self._cdp.navigate(url, wait_time=wait_time)
+            return {"url": url}
+
+        elif operation.op_type == OperationType.SCREENSHOT:
+            if self._cdp:
+                screenshot_b64 = await self._cdp.capture_screenshot(format="png")
+                return {"screenshot_b64": screenshot_b64}
+            return {}
+
+        elif operation.op_type == OperationType.EXECUTE:
+            js_code = payload.get("js", "")
+            if self._cdp:
+                result = await self._cdp.evaluate(js_code)
+                return {"result": result}
+            return {}
+
+        elif operation.op_type == OperationType.EVAL:
+            # Eval operations for reward computation
+            if self._cdp:
+                from swe_rl.rewards.chromiumrl import collect_all_chromiumrl_signals
+                signals = await collect_all_chromiumrl_signals(self._cdp)
+                return {"signals": signals}
+            return {}
+
+        else:
+            logger.warning(f"Unknown operation type: {operation.op_type}")
+            return {}
+
     async def cleanup(self) -> None:
         """Clean up resources."""
+        # Stop operation dispatcher
+        self._op_dispatcher.stop()
+
         if self._cdp is not None:
             try:
                 await self._cdp.close()
@@ -826,6 +894,7 @@ class EnvActor:
             "cdp_disconnects": self.metrics.cdp_disconnects,
             "action_timeouts": self.metrics.action_timeouts,
             "avg_step_time_ms": self.metrics.get_avg_step_time_ms(),
+            "op_dispatcher": self._op_dispatcher.get_stats(),
         }
 
     # =========================================================================
