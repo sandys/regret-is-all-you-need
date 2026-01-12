@@ -102,6 +102,61 @@ The `run_all_tasks.sh` script handles this automatically.
 
 ---
 
+## CRITICAL: Docker Cleanup to Prevent WSL2 Crashes
+
+**Docker images accumulate and can fill your disk, causing WSL2 to crash and become unbootable.**
+
+### Root Cause (2026-01-12)
+WSL2 crashed 4 times because Docker accumulated 428GB of images, filling the Windows C: drive. WSL2's virtual disk grows but doesn't auto-shrink.
+
+### After Every Development Session
+
+```bash
+# Remove dangling resources
+docker system prune -f
+docker volume prune -f
+```
+
+### Weekly Maintenance
+
+```bash
+# Remove ALL unused images (aggressive)
+docker system prune -af --volumes
+docker builder prune -af
+
+# Check disk usage (should be < 50GB)
+docker system df
+```
+
+### If WSL2 Crashes or Won't Boot
+
+From Windows PowerShell (as Administrator):
+```powershell
+wsl --shutdown
+Optimize-VHD -Path "$env:LOCALAPPDATA\Packages\CanonicalGroupLimited.Ubuntu*\LocalState\ext4.vhdx" -Mode Full
+```
+
+Or via diskpart:
+```cmd
+wsl --shutdown
+diskpart
+select vdisk file="C:\Users\<USERNAME>\AppData\Local\Packages\CanonicalGroupLimited.Ubuntu22.04onWindows_*\LocalState\ext4.vhdx"
+compact vdisk
+exit
+```
+
+### Monitoring
+
+```bash
+# Check Windows disk from WSL
+df -h /mnt/c
+
+# Check Docker disk usage
+docker system df
+```
+
+---
+
 ## CRITICAL: Git Push Restrictions
 
 **NEVER run `git push` under any circumstances.**

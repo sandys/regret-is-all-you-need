@@ -195,7 +195,7 @@ services:
       - "9224:9224"      # CDP port
       - "5554:5554"      # ADB port
     environment:
-      - BROWSER=chrome
+      - BROWSER=wootzapp
       - CDP_PORT=9224
       - CDP_SOCKET_NAME=wootzapp_world_devtools
     networks:
@@ -259,7 +259,7 @@ services:
       - "9225:9224"      # CDP port (different host port)
       - "5555:5554"      # ADB port (different host port)
     environment:
-      - BROWSER=chrome
+      - BROWSER=wootzapp
       - CDP_PORT=9224
       - CDP_SOCKET_NAME=wootzapp_world_devtools
     networks:
@@ -303,7 +303,7 @@ services:
       - "9224:9224"      # CDP port
       - "5554:5554"      # ADB port
     environment:
-      - BROWSER=chrome
+      - BROWSER=wootzapp
       - CDP_PORT=9224
       - CDP_SOCKET_NAME=wootzapp_world_devtools
     networks:
