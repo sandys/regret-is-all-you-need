@@ -52,16 +52,16 @@ class Operation:
     callback: Optional[Callable] = None
     priority: int = 0
     created_at: float = field(default_factory=time.time)
-    result_future: asyncio.Future = field(default_factory=lambda: asyncio.get_event_loop().create_future())
+    result_future: Optional[asyncio.Future] = None
 
     def __post_init__(self):
-        # Ensure result_future is created if None
+        # Create result_future lazily when there's a running loop
         if self.result_future is None:
             try:
                 loop = asyncio.get_running_loop()
                 self.result_future = loop.create_future()
             except RuntimeError:
-                # No running loop - will be set later
+                # No running loop yet - will be set in submit_and_wait
                 pass
 
 
@@ -157,21 +157,8 @@ class OperationDispatcher:
         """
         self.config = config or QueueConfig()
 
-        # Per-operation-type queues with configured max sizes
-        self._queues: Dict[OperationType, asyncio.Queue] = {
-            OperationType.NAVIGATE: asyncio.Queue(
-                maxsize=self.config.navigate_max_size
-            ),
-            OperationType.SCREENSHOT: asyncio.Queue(
-                maxsize=self.config.screenshot_max_size
-            ),
-            OperationType.EXECUTE: asyncio.Queue(
-                maxsize=self.config.execute_max_size
-            ),
-            OperationType.EVAL: asyncio.Queue(
-                maxsize=self.config.eval_max_size
-            ),
-        }
+        # Queues are created lazily in start() to avoid asyncio issues
+        self._queues: Dict[OperationType, asyncio.Queue] = {}
 
         # Metrics
         self.metrics = DispatcherMetrics()
@@ -297,6 +284,14 @@ class OperationDispatcher:
 
         self._running = True
         self._execute_func = execute_func
+
+        # Create queues now (when event loop is running)
+        self._queues = {
+            OperationType.NAVIGATE: asyncio.Queue(maxsize=self.config.navigate_max_size),
+            OperationType.SCREENSHOT: asyncio.Queue(maxsize=self.config.screenshot_max_size),
+            OperationType.EXECUTE: asyncio.Queue(maxsize=self.config.execute_max_size),
+            OperationType.EVAL: asyncio.Queue(maxsize=self.config.eval_max_size),
+        }
 
         # Create worker for each operation type
         for op_type in OperationType:

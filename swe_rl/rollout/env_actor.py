@@ -114,7 +114,7 @@ class EarlyTerminationSignal(Exception):
         super().__init__(reason)
 
 
-@ray.remote(num_cpus=0.5, max_restarts=3, max_task_retries=2)
+@ray.remote(num_cpus=0.5, max_restarts=3, max_task_retries=2, max_concurrency=10)
 class EnvActor:
     """
     Ray Actor for environment interaction with 8-state machine.
@@ -174,7 +174,8 @@ class EnvActor:
         self.step_id = 0
 
         # Action handling (external actions from InferenceRouter)
-        self.action_queue: asyncio.Queue = asyncio.Queue()
+        # Created lazily in boot() when event loop is running
+        self.action_queue: Optional[asyncio.Queue] = None
         self.action_received_for_step = False
 
         # Operation dispatcher for internal CDP operations (prevents GPU starvation)
@@ -233,6 +234,9 @@ class EnvActor:
         logger.info(f"Env {self.env_id} booting")
 
         try:
+            # Create action queue now (event loop is running)
+            self.action_queue = asyncio.Queue()
+
             # In real implementation, this would:
             # - Connect to emulator
             # - Launch browser
@@ -673,7 +677,7 @@ class EnvActor:
         await self._connect_cdp()
 
     async def _load_task(self, task_payload: Dict[str, Any]) -> None:
-        """Load task by navigating to dev server URL."""
+        """Load task by navigating to dev server URL via dispatcher."""
         if self._cdp is None:
             raise CDPDisconnectError("CDP not connected")
 
@@ -689,15 +693,29 @@ class EnvActor:
                 serve_url = "http://localhost:8000"
 
         logger.info(f"Env {self.env_id} navigating to {serve_url}")
-        await self._cdp.navigate(serve_url, wait_time=5.0)
+
+        # Route through dispatcher for queue separation
+        op = Operation(
+            op_type=OperationType.NAVIGATE,
+            payload={"url": serve_url, "wait_time": 5.0},
+        )
+        await self._op_dispatcher.submit_and_wait(op, timeout=60.0)
 
     async def _capture_obs(self) -> ObsRef:
-        """Capture screenshot and return observation reference."""
+        """Capture screenshot via dispatcher and return observation reference."""
         if self._cdp is None:
             raise CDPDisconnectError("CDP not connected")
 
-        # Capture screenshot via CDP (returns base64 PNG)
-        screenshot_b64 = await self._cdp.capture_screenshot(format="png")
+        # Route screenshot capture through dispatcher (high-priority queue)
+        op = Operation(
+            op_type=OperationType.SCREENSHOT,
+            payload={},
+        )
+        result = await self._op_dispatcher.submit_and_wait(op, timeout=10.0)
+        screenshot_b64 = result.get("screenshot_b64", "")
+
+        if not screenshot_b64:
+            raise CDPDisconnectError("Screenshot capture failed")
 
         # Save to local path (WebP for compression)
         screenshot_dir = Path(f"/tmp/rollout/screenshots/{self.env_id}")
@@ -732,30 +750,42 @@ class EnvActor:
         )
 
     async def _apply_action(self, action: ActionSpec) -> Dict[str, Any]:
-        """Execute action via CDP and collect signals."""
+        """Execute action via dispatcher and collect signals."""
         if self._cdp is None:
             raise CDPDisconnectError("CDP not connected")
 
         result: Dict[str, Any] = {"reward": 0.0, "signals": {}, "info": {}}
 
         try:
-            # Execute action based on type
+            # Route action execution through dispatcher (EXECUTE queue)
             if action.type == ActionType.CLICK:
                 x, y = action.x or 0, action.y or 0
-                await self._cdp.evaluate(
-                    f"document.elementFromPoint({x}, {y})?.click()"
+                op = Operation(
+                    op_type=OperationType.EXECUTE,
+                    payload={"js": f"document.elementFromPoint({x}, {y})?.click()"},
                 )
+                await self._op_dispatcher.submit_and_wait(op, timeout=30.0)
             elif action.type == ActionType.TYPE:
                 text = (action.text or "").replace("'", "\\'")
-                await self._cdp.evaluate(
-                    f"document.activeElement.value = '{text}'"
+                op = Operation(
+                    op_type=OperationType.EXECUTE,
+                    payload={"js": f"document.activeElement.value = '{text}'"},
                 )
+                await self._op_dispatcher.submit_and_wait(op, timeout=30.0)
             elif action.type == ActionType.SCROLL:
                 x, y = action.x or 0, action.y or 0
-                await self._cdp.evaluate(f"window.scrollBy({x}, {y})")
+                op = Operation(
+                    op_type=OperationType.EXECUTE,
+                    payload={"js": f"window.scrollBy({x}, {y})"},
+                )
+                await self._op_dispatcher.submit_and_wait(op, timeout=30.0)
             elif action.type == ActionType.NAVIGATE:
                 if action.url:
-                    await self._cdp.navigate(action.url, wait_time=3.0)
+                    op = Operation(
+                        op_type=OperationType.NAVIGATE,
+                        payload={"url": action.url, "wait_time": 3.0},
+                    )
+                    await self._op_dispatcher.submit_and_wait(op, timeout=60.0)
             elif action.type == ActionType.NOOP:
                 await asyncio.sleep(0.5)
             # FINISH and ABORT handled by caller
@@ -763,16 +793,18 @@ class EnvActor:
             # Wait for page to settle
             await asyncio.sleep(0.5)
 
-            # Collect ChromiumRL signals and compute reward
+            # Collect ChromiumRL signals via EVAL queue
             try:
-                from swe_rl.rewards.chromiumrl import (
-                    collect_all_chromiumrl_signals,
-                    compute_chromiumrl_absolute_quality,
+                op = Operation(
+                    op_type=OperationType.EVAL,
+                    payload={},
                 )
-                signals = await collect_all_chromiumrl_signals(self._cdp)
+                eval_result = await self._op_dispatcher.submit_and_wait(op, timeout=60.0)
+                signals = eval_result.get("signals", {})
                 result["signals"] = signals
 
                 # Compute reward from signals (absolute quality of current state)
+                from swe_rl.rewards.chromiumrl import compute_chromiumrl_absolute_quality
                 chromiumrl_reward = compute_chromiumrl_absolute_quality(signals)
                 result["reward"] = chromiumrl_reward.total
                 result["reward_breakdown"] = {
@@ -793,7 +825,7 @@ class EnvActor:
             except Exception as e:
                 logger.warning(f"Env {self.env_id} ChromiumRL reward computation failed: {e}")
 
-            # Capture post-action screenshot for reward computation
+            # Capture post-action screenshot via dispatcher (already uses SCREENSHOT queue)
             obs_ref = await self._capture_obs()
             result["screenshot_path"] = obs_ref.screenshot_path
             result["url"] = obs_ref.url

@@ -1,8 +1,9 @@
 # GAPS-ROLLOUT.md: Analysis of v8.3 Implementation
 
-> **Status:** ✅ ALL GAPS FIXED
+> **Status:** ✅ ALL GAPS FIXED + TESTED
 > **Date:** 2026-01-12
 > **Reviewer:** Opencode Systems Analysis
+> **Last Verified:** 2026-01-12 (All 10 actors ALIVE in Ray Dashboard)
 
 This document details the discrepancies between the architectural specification in `ROLLOUT.md` and the actual codebase found in `swe_rl/rollout/`.
 
@@ -28,12 +29,14 @@ This document details the discrepancies between the architectural specification 
 *   **Integration:** `EnvActor` now initializes and uses `OperationDispatcher` for internal CDP operations:
     ```python
     # env_actor.py line 180-187
-    self._op_dispatcher = OperationDispatcher(QueueConfig(
-        navigate_max_size=config.navigate_queue_size,
-        screenshot_max_size=config.screenshot_queue_size,
-        execute_max_size=config.execute_queue_size,
-        eval_max_size=config.eval_queue_size,
-    ))
+    self._op_dispatcher = OperationDispatcher(QueueConfig(...))
+    
+    # Example usage (env_actor.py line 697):
+    op = Operation(
+        op_type=OperationType.NAVIGATE,
+        payload={"url": serve_url, "wait_time": 5.0},
+    )
+    await self._op_dispatcher.submit_and_wait(op, timeout=60.0)
     ```
 
 *   **Configuration:** Queue sizes configurable via `RolloutConfig`:
@@ -85,7 +88,7 @@ The Ray Dashboard (port 8265) provides visibility into Python actors but was com
 
 ## Improvements (All Fixed Items)
 
-*   **Distributed Architecture:** `EnvActor`, `EnvMaster`, and `InferenceRouter` are properly implemented as `@ray.remote` actors. `RolloutCoordinator` correctly uses placement groups to enforce locality.
+*   **Distributed Architecture:** `EnvActor`, `EnvMaster`, and `InferenceRouter` are properly implemented as `@ray.remote` actors. `RolloutCoordinator` correctly uses placement groups to enforce locality. EnvActor uses `max_concurrency=10` to properly support async methods.
 *   **RL Rewards:** Reward signals are correctly collected and computed using `swe_rl.rewards.chromiumrl`.
 *   **Userspace Reboot:** Optimization is implemented.
 *   **Configuration:** `adb_host` added to config.

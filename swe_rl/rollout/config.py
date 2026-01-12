@@ -108,11 +108,11 @@ class RolloutConfig:
     # Local VLM settings (only used if backend="local_vlm")
     vllm_url: str = "http://localhost:8000"
 
-    # CDP connection (android-world container)
-    cdp_url: str = "ws://android-world:9224"
+    # CDP connection (android-sidecar container)
+    cdp_url: str = "ws://android-sidecar-0:9224"
 
-    # ADB host for userspace reboot (android-world container)
-    adb_host: str = "android-world:5555"
+    # ADB host for userspace reboot (android-sidecar container)
+    adb_host: str = "android-sidecar-0:5555"
 
     # Flow control config
     flow_config: FlowConfig = field(default_factory=FlowConfig)
@@ -405,7 +405,7 @@ class RolloutConfig:
         parser.add_argument(
             "--cdp-url",
             type=str,
-            default=os.environ.get("CDP_URL", "ws://android-world:9224"),
+            default=os.environ.get("CDP_URL", "ws://android-sidecar-0:9224"),
             help="CDP WebSocket URL for browser connection",
         )
 
