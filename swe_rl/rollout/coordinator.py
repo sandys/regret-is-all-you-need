@@ -399,12 +399,16 @@ class RolloutCoordinator:
         Per GAPS-ROLLOUT.md: NodeManagers provide visibility into Docker/emulator
         health that Ray Dashboard cannot see natively.
 
-        Args:
-            nodes: List of discovered nodes
-        """
-        for i, node in enumerate(nodes):
-            node_id = node.node_id
+        Creates one NodeManager per android-sidecar container (not per Ray node).
 
+        Args:
+            nodes: List of discovered nodes (used for reference only)
+        """
+        # Create one NodeManager per android-sidecar container
+        num_sidecars = self.config.num_android_sidecars
+        logger.info(f"Creating {num_sidecars} NodeManager(s) for android-sidecar containers")
+
+        for i in range(num_sidecars):
             # Container name follows convention: android-sidecar-{index}
             container_name = f"android-sidecar-{i}"
             cdp_url = f"http://{container_name}:9224"
@@ -419,7 +423,7 @@ class RolloutCoordinator:
                 except ValueError:
                     pass  # Actor doesn't exist
 
-                # Create NodeManager for this node
+                # Create NodeManager for this sidecar
                 manager = NodeManager.options(
                     name=actor_name,
                     lifetime="detached",
@@ -439,7 +443,7 @@ class RolloutCoordinator:
                 logger.info(f"Created NodeManager for {container_name}")
 
             except Exception as e:
-                logger.warning(f"Failed to create NodeManager for node {i}: {e}")
+                logger.warning(f"Failed to create NodeManager for sidecar {i}: {e}")
 
     async def restart_node_emulator(self, node_id: str, timeout: int = 60) -> bool:
         """

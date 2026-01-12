@@ -125,6 +125,9 @@ class EnvMaster:
         # Counter for env_id assignment
         self._next_env_id_counter: int = 0
 
+        # Counter for node index (for human-readable naming)
+        self._next_node_index: int = 0
+
         # State
         self.state = MasterState.RUNNING
         self.metrics = MasterMetrics()
@@ -190,8 +193,13 @@ class EnvMaster:
 
         workers_per_node = self.config.workers_per_node
 
+        # Get node index for human-readable naming
+        node_index = self._next_node_index
+        self._next_node_index += 1
+
         # Spawn router in last bundle (colocated with actors)
         router = InferenceRouter.options(
+            name=f"router_node{node_index}",
             placement_group=pg,
             placement_group_bundle_index=workers_per_node,  # Last bundle
         ).remote(backend, self.config)
@@ -221,6 +229,7 @@ class EnvMaster:
             env_id = self._next_env_id()
 
             actor = EnvActor.options(
+                name=f"env_{env_id}",
                 placement_group=pg,
                 placement_group_bundle_index=i,
             ).remote(

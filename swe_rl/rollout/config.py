@@ -100,6 +100,7 @@ class RolloutConfig:
     node_manager_enabled: bool = True
     node_manager_health_check_interval_s: float = 30.0
     node_manager_log_tail_lines: int = 100
+    num_android_sidecars: int = 1  # Number of android-sidecar-{i} containers running
 
     # Output paths
     output_dir: str = "/home/ray/app/output"
@@ -384,6 +385,12 @@ class RolloutConfig:
             default=100,
             help="Number of log lines to tail from containers",
         )
+        parser.add_argument(
+            "--num-android-sidecars",
+            type=int,
+            default=1,
+            help="Number of android-sidecar containers running",
+        )
 
         # Output
         parser.add_argument(
@@ -483,6 +490,7 @@ class RolloutConfig:
             node_manager_enabled=ns.node_manager_enabled,
             node_manager_health_check_interval_s=ns.node_manager_health_check_interval_s,
             node_manager_log_tail_lines=ns.node_manager_log_tail_lines,
+            num_android_sidecars=ns.num_android_sidecars,
             output_dir=ns.output_dir,
             vllm_url=ns.vllm_url,
             cdp_url=ns.cdp_url,
@@ -518,6 +526,7 @@ class RolloutConfig:
             "node_manager_enabled": self.node_manager_enabled,
             "node_manager_health_check_interval_s": self.node_manager_health_check_interval_s,
             "node_manager_log_tail_lines": self.node_manager_log_tail_lines,
+            "num_android_sidecars": self.num_android_sidecars,
             "output_dir": self.output_dir,
             "trajectory_subdir": self.trajectory_subdir,
             "vllm_url": self.vllm_url,

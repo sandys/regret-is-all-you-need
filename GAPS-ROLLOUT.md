@@ -83,6 +83,7 @@ The Ray Dashboard (port 8265) provides visibility into Python actors but was com
     - `node_manager_enabled: bool = True`
     - `node_manager_health_check_interval_s: float = 30.0`
     - `node_manager_log_tail_lines: int = 100`
+    - `num_android_sidecars: int = 1` (creates one NodeManager per android-sidecar container)
 
 ---
 
