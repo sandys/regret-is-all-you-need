@@ -1,0 +1,13 @@
+{
+  "instance_id": "canary_scroll",
+  "problem_statement": "Scroll down the page until the green target box is visible.",
+  "task_type": "canary",
+  "test_cmd": "echo 'Visual verification only'",
+  "fail_to_pass": [],
+  "pass_to_pass": [],
+  "serve_cmd": "python -m http.server 8000",
+  "serve_port": 8000,
+  "visual_test_url": "http://localhost:8000/index.html",
+  "verification_script": "return window.canaryScrolled === true;",
+  "expected_outcome": "Page scrolled to at least 90% and green target box is visible."
+}

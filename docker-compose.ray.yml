@@ -1,14 +1,25 @@
 # docker-compose.ray.yml
-# Ray cluster for SkyRL training with SWE-bench visual rewards
+# Ray cluster for SkyRL distributed rollout with visual rewards
 #
-# Architecture:
-#   - ray-head: Cluster coordinator + SkyRL trainer
-#   - ray-worker-N: Training workers with Docker-in-Docker
-#   - android-sidecar-N: Android emulator per worker for ChromiumRL
+# Architecture (per ROLLOUT.md):
+#   - ray-head: Ray GCS + Dashboard (singleton)
+#   - coordinator: Launches EnvMaster, TrainerActor, and spawns workers
+#   - ray-worker-N: Runs EnvActors + InferenceRouter (colocated via placement groups)
+#   - android-sidecar-N: Android emulator per worker node for ChromiumRL
 #
 # Usage:
-#   docker compose -f docker-compose.ray.yml up -d
-#   docker compose -f docker-compose.ray.yml exec ray-head python scripts/train_skyrl.py
+#   # Start cluster
+#   docker compose -f docker-compose.ray.yml up -d ray-head ray-worker-0 android-sidecar-0
+#
+#   # Run rollout coordinator
+#   docker compose -f docker-compose.ray.yml run coordinator \
+#     python -m swe_rl.rollout.coordinator_main --workers-per-node 4
+#
+#   # View dashboard
+#   open http://localhost:8265
+#
+# Scaling:
+#   docker compose -f docker-compose.ray.yml --profile multi-worker up -d
 
 services:
   # ============================================
@@ -20,9 +31,11 @@ services:
       dockerfile: Dockerfile.ray-worker
     container_name: ray-head
     hostname: ray-head
+    # Shared memory for Ray object store (critical for performance)
+    shm_size: '4gb'
     # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
     group_add:
-      - "${DOCKER_GID:-998}"  # Docker socket GID on host (override with DOCKER_GID env var)
+      - "${DOCKER_GID:-118}"  # Docker socket GID on host (override with DOCKER_GID env var)
     command: >
       bash -c "
         ray start --head --port=6379 --dashboard-host=0.0.0.0 --dashboard-port=8265 --block
@@ -37,13 +50,22 @@ services:
       - ./data:/home/ray/app/data
       - ./checkpoints:/home/ray/app/checkpoints
       - ./configs:/home/ray/app/configs
+      - ./tasks:/home/ray/app/tasks
+      - ./output:/home/ray/app/output
       # Secrets
       - ./secrets:/home/ray/app/secrets:ro
+      - rollout-screenshots:/tmp/rollout/screenshots
     environment:
       - RAY_ADDRESS=auto
+      - RAY_NAMESPACE=skyrl
       - DOCKER_BUILDKIT=1
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
       - WANDB_API_KEY=${WANDB_API_KEY:-}
+      - CDP_URL=ws://android-sidecar-0:9224
+      - ANDROID_CONTAINER=android-sidecar-0
+    depends_on:
+      android-sidecar-0:
+        condition: service_healthy
     networks:
       - ray-swe-rl
     healthcheck:
@@ -51,6 +73,41 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+
+  # ============================================
+  # Rollout Coordinator
+  # ============================================
+  # Orchestrates EnvMaster, TrainerActor, and spawns workers via placement groups
+  coordinator:
+    build:
+      context: .
+      dockerfile: Dockerfile.ray-worker
+    container_name: coordinator
+    hostname: coordinator
+    shm_size: '4gb'
+    group_add:
+      - "${DOCKER_GID:-118}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./tasks:/home/ray/app/tasks
+      - ./data:/home/ray/app/data
+      - ./output:/home/ray/app/output
+      - ./secrets:/home/ray/app/secrets:ro
+      - rollout-screenshots:/tmp/rollout/screenshots  # Shared screenshot storage
+    environment:
+      - RAY_ADDRESS=ray-head:6379
+      - RAY_NAMESPACE=skyrl
+      - DOCKER_NETWORK=ray-swe-rl
+      - DOCKER_BUILDKIT=1
+      - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
+      - HOST_PROJECT_DIR=${PWD}
+    depends_on:
+      ray-head:
+        condition: service_healthy
+    networks:
+      - ray-swe-rl
+    profiles:
+      - coordinator
 
   # ============================================
   # Ray Worker 0 + Android Sidecar
@@ -64,7 +121,7 @@ services:
     hostname: ray-worker
     # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
     group_add:
-      - "${DOCKER_GID:-998}"  # Docker socket GID on host (override with DOCKER_GID env var)
+      - "${DOCKER_GID:-118}"  # Docker socket GID on host (override with DOCKER_GID env var)
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./tasks:/home/ray/app/tasks
@@ -72,6 +129,8 @@ services:
       - ./output:/home/ray/app/output
       - ./secrets:/home/ray/app/secrets:ro
     environment:
+      - RAY_ADDRESS=ray-head:6379
+      - RAY_NAMESPACE=skyrl
       - CDP_URL=http://android-world:9224
       - ANDROID_CONTAINER=android-world
       - DOCKER_NETWORK=ray-swe-rl
@@ -91,9 +150,10 @@ services:
       dockerfile: Dockerfile.ray-worker
     container_name: ray-worker-0
     hostname: ray-worker-0
+    shm_size: '4gb'
     # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
     group_add:
-      - "${DOCKER_GID:-998}"  # Docker socket GID on host (override with DOCKER_GID env var)
+      - "${DOCKER_GID:-118}"  # Docker socket GID on host (override with DOCKER_GID env var)
     command: >
       bash -c "
         ray start --address=ray-head:6379 --block
@@ -104,8 +164,10 @@ services:
       - ./data:/home/ray/app/data
       - ./checkpoints:/home/ray/app/checkpoints
       - ./secrets:/home/ray/app/secrets:ro
+      - rollout-screenshots:/tmp/rollout/screenshots  # Shared screenshot storage for locality
     environment:
       - RAY_ADDRESS=ray-head:6379
+      - RAY_NAMESPACE=skyrl
       - CDP_URL=http://android-sidecar-0:9224
       - ANDROID_CONTAINER=android-sidecar-0
       - DOCKER_NETWORK=ray-swe-rl
@@ -133,7 +195,7 @@ services:
       - "9224:9224"      # CDP port
       - "5554:5554"      # ADB port
     environment:
-      - BROWSER=wootzapp
+      - BROWSER=chrome
       - CDP_PORT=9224
       - CDP_SOCKET_NAME=wootzapp_world_devtools
     networks:
@@ -156,7 +218,7 @@ services:
     hostname: ray-worker-1
     # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
     group_add:
-      - "${DOCKER_GID:-998}"  # Docker socket GID on host (override with DOCKER_GID env var)
+      - "${DOCKER_GID:-118}"  # Docker socket GID on host (override with DOCKER_GID env var)
     command: >
       bash -c "
         ray start --address=ray-head:6379 --block
@@ -166,8 +228,10 @@ services:
       - ./data:/home/ray/app/data
       - ./checkpoints:/home/ray/app/checkpoints
       - ./secrets:/home/ray/app/secrets:ro
+      - rollout-screenshots:/tmp/rollout/screenshots  # Shared screenshot storage for locality
     environment:
       - RAY_ADDRESS=ray-head:6379
+      - RAY_NAMESPACE=skyrl
       - CDP_URL=http://android-sidecar-1:9224
       - ANDROID_CONTAINER=android-sidecar-1
       - DOCKER_BUILDKIT=1
@@ -195,7 +259,7 @@ services:
       - "9225:9224"      # CDP port (different host port)
       - "5555:5554"      # ADB port (different host port)
     environment:
-      - BROWSER=wootzapp
+      - BROWSER=chrome
       - CDP_PORT=9224
       - CDP_SOCKET_NAME=wootzapp_world_devtools
     networks:
@@ -239,7 +303,7 @@ services:
       - "9224:9224"      # CDP port
       - "5554:5554"      # ADB port
     environment:
-      - BROWSER=wootzapp
+      - BROWSER=chrome
       - CDP_PORT=9224
       - CDP_SOCKET_NAME=wootzapp_world_devtools
     networks:
@@ -252,6 +316,12 @@ services:
       start_period: 120s
     profiles:
       - standalone
+
+volumes:
+  # Shared screenshot storage for InferenceRouter locality
+  # All EnvActors write screenshots here; colocated InferenceRouter reads them
+  rollout-screenshots:
+    driver: local
 
 networks:
   ray-swe-rl:

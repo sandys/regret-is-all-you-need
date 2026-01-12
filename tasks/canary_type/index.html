@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Canary Type Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            background: #f0f0f0;
+        }
+        h1 {
+            color: #333;
+            margin-bottom: 20px;
+        }
+        .input-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+        }
+        label {
+            font-size: 16px;
+            color: #555;
+        }
+        #target {
+            width: 300px;
+            height: 40px;
+            font-size: 18px;
+            padding: 5px 15px;
+            border: 2px solid #3498db;
+            border-radius: 8px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+        #target:focus {
+            border-color: #2980b9;
+        }
+        #target.success {
+            border-color: #27ae60;
+            background: #d5f5e3;
+        }
+        #status {
+            margin-top: 20px;
+            font-size: 18px;
+            color: #666;
+        }
+        .expected {
+            font-family: monospace;
+            background: #ecf0f1;
+            padding: 5px 10px;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Canary Type Test</h1>
+    <div class="input-container">
+        <label for="target">Type the text: <span class="expected">hello world</span></label>
+        <input type="text" id="target" placeholder="Type here...">
+    </div>
+    <div id="status">Waiting for input...</div>
+
+    <script>
+        const input = document.getElementById('target');
+        const status = document.getElementById('status');
+        const expectedText = 'hello world';
+
+        input.addEventListener('input', function() {
+            const currentValue = input.value.toLowerCase().trim();
+
+            if (currentValue === expectedText) {
+                input.className = 'success';
+                status.textContent = 'Success! Correct text typed.';
+                window.canaryTyped = true;
+            } else if (expectedText.startsWith(currentValue)) {
+                status.textContent = 'Keep typing...';
+                window.canaryTyped = false;
+            } else {
+                status.textContent = 'Incorrect text. Try again.';
+                window.canaryTyped = false;
+            }
+        });
+
+        // Initial state
+        window.canaryTyped = false;
+    </script>
+</body>
+</html>

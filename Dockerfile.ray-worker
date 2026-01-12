@@ -58,15 +58,16 @@ COPY README.md .
 COPY swe_rl/ ./swe_rl/
 
 # Install Python dependencies using uv (as root, to system Python)
-# Install with [openhands] extra for SWE-bench task execution
+# Install with [openhands,dev] extras for SWE-bench task execution and testing
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system -e ".[openhands]" && \
+    uv pip install --system -e ".[openhands,dev]" && \
     uv pip install --system wandb tensorboard
 
-# Copy scripts and configs AFTER pip install so changes don't invalidate pip cache
+# Copy scripts, configs, and tests AFTER pip install so changes don't invalidate pip cache
 COPY scripts/ ./scripts/
 COPY configs/ ./configs/
 COPY docker/ ./docker/
+COPY tests/ ./tests/
 
 # Change ownership of app directory to ray user
 # The group might be 'users' in some ray images

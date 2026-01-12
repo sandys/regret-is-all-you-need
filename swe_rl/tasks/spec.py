@@ -140,6 +140,14 @@ class TaskSpec:
         )
 
     @property
+    def is_canary(self) -> bool:
+        """Whether this is a canary validation task."""
+        return (
+            self.task_type == "canary"
+            or self.instance_id.startswith("canary_")
+        )
+
+    @property
     def reference_image(self) -> Optional[Path]:
         """Path to reference image for Design2Code tasks."""
         if self.reference_image_path:
@@ -179,8 +187,8 @@ class TaskSpec:
             issues.append("Missing required field: instance_id")
         if not self.problem_statement:
             issues.append("Missing required field: problem_statement")
-        # test_cmd is required for SWE-bench but not for Design2Code
-        if not self.is_design2code and not self.test_cmd:
+        # test_cmd is required for SWE-bench but not for Design2Code or canary tasks
+        if not self.is_design2code and not self.is_canary and not self.test_cmd:
             issues.append("Missing required field: test_cmd")
 
         # Task directory checks
@@ -189,8 +197,8 @@ class TaskSpec:
         elif not self.dockerfile_path.exists():
             issues.append(f"Dockerfile not found: {self.dockerfile_path}")
 
-        # Test list validation (skip for Design2Code tasks)
-        if not self.is_design2code:
+        # Test list validation (skip for Design2Code and canary tasks)
+        if not self.is_design2code and not self.is_canary:
             if not self.fail_to_pass and not self.pass_to_pass:
                 issues.append("No tests defined (both fail_to_pass and pass_to_pass are empty)")
 

@@ -38,13 +38,17 @@ sleep 5
 # Check if APK directory exists and has APKs
 if [ ! -d "$APK_DIR" ]; then
     echo "[install-apks] No APK directory found at $APK_DIR, skipping"
-    exit 0
+    touch "$MARKER_FILE"
+    echo "[install-apks] Marked as complete, sleeping indefinitely..."
+    exec sleep infinity
 fi
 
 apk_count=$(find "$APK_DIR" -name "*.apk" 2>/dev/null | wc -l)
 if [ "$apk_count" -eq 0 ]; then
     echo "[install-apks] No APK files found in $APK_DIR, skipping"
-    exit 0
+    touch "$MARKER_FILE"
+    echo "[install-apks] Marked as complete, sleeping indefinitely..."
+    exec sleep infinity
 fi
 
 echo "[install-apks] Found $apk_count APK(s) to install"

@@ -1,0 +1,471 @@
+"""
+Environment master for task allocation.
+
+Ray Actor (singleton) that:
+- Allocates tasks to EnvActors with no episode barriers
+- Tracks node health and quarantines flapping nodes
+- Manages placement groups for EnvActor + InferenceRouter colocation
+
+Implements immediate task dispatch (no episode barriers) per ROLLOUT.md v8.
+"""
+
+import logging
+import time
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any, Callable, Dict, List, Optional, Set, TYPE_CHECKING
+
+import ray
+
+from swe_rl.rollout.config import RolloutConfig
+from swe_rl.rollout.messages import EnvError, StartEpisode
+
+if TYPE_CHECKING:
+    from ray.util.placement_group import PlacementGroup
+
+logger = logging.getLogger(__name__)
+
+
+class MasterState(Enum):
+    """EnvMaster states."""
+    RUNNING = "RUNNING"
+    DRAINING = "DRAINING"
+    STOPPED = "STOPPED"
+
+
+@dataclass
+class NodeHealth:
+    """Health tracking for a node."""
+    error_count: int = 0
+    last_error_time: float = 0.0
+    error_window_s: float = 300.0  # 5 minutes
+    flap_threshold: int = 10
+
+    def record_error(self, reason: str) -> None:
+        """Record an error."""
+        now = time.monotonic()
+        # Reset if outside window
+        if now - self.last_error_time > self.error_window_s:
+            self.error_count = 0
+        self.error_count += 1
+        self.last_error_time = now
+
+    @property
+    def is_flapping(self) -> bool:
+        """Check if node is flapping."""
+        return self.error_count >= self.flap_threshold
+
+
+@dataclass
+class MasterMetrics:
+    """Metrics for EnvMaster."""
+    tasks_dispatched: int = 0
+    tasks_completed: int = 0
+    tasks_failed: int = 0
+    nodes_quarantined: int = 0
+
+
+@ray.remote(num_cpus=1)
+class EnvMaster:
+    """
+    Singleton Ray Actor that allocates tasks to EnvActors.
+
+    Ray Configuration:
+    - num_cpus=1: Full CPU for scheduling
+    - Singleton: Use named actor with lifetime="detached"
+
+    Key behaviors:
+    - Immediate slot reassignment on worker_ready()
+    - No "wait for all envs" barrier
+    - GRPO-aware scheduling (same task -> K envs)
+    - Node health tracking and quarantine
+    - Placement group management for actor colocation
+    """
+
+    def __init__(self, config: RolloutConfig):
+        """
+        Initialize EnvMaster.
+
+        Args:
+            config: RolloutConfig with GRPO and scheduling parameters
+        """
+        self.config = config
+        self.grpo_k = config.grpo_k
+        self.flap_threshold = 10  # Errors before node quarantine
+
+        # Task management
+        self.task_queue: List[str] = []
+        self.task_payloads: Dict[str, Dict[str, Any]] = {}
+
+        # Worker tracking
+        self.idle_workers: Set[int] = set()
+        self.busy_workers: Dict[int, str] = {}  # env_id -> task_id
+
+        # EnvActor Ray handles (replaces callbacks)
+        self._env_actor_handles: Dict[int, "ray.actor.ActorHandle"] = {}
+
+        # Legacy callbacks (for non-Ray usage)
+        self._env_dispatchers: Dict[int, Callable[[StartEpisode], None]] = {}
+
+        # Node health
+        self.node_health: Dict[str, NodeHealth] = {}
+        self.quarantined_nodes: Set[str] = set()
+        self.env_to_node: Dict[int, str] = {}
+
+        # Placement groups (node_id -> PlacementGroup)
+        self.placement_groups: Dict[str, "PlacementGroup"] = {}
+
+        # Actor handles per placement group
+        self._node_routers: Dict[str, "ray.actor.ActorHandle"] = {}
+        self._node_actors: Dict[str, List["ray.actor.ActorHandle"]] = {}
+
+        # GRPO scheduling
+        self._grpo_pending: Dict[str, int] = {}  # task_id -> remaining slots
+
+        # Counter for env_id assignment
+        self._next_env_id_counter: int = 0
+
+        # State
+        self.state = MasterState.RUNNING
+        self.metrics = MasterMetrics()
+
+    def _next_env_id(self) -> int:
+        """Get next env_id."""
+        env_id = self._next_env_id_counter
+        self._next_env_id_counter += 1
+        return env_id
+
+    def load_tasks(self, task_ids: List[str], payloads: Optional[Dict[str, Dict[str, Any]]] = None) -> None:
+        """
+        Load tasks into the queue.
+
+        Args:
+            task_ids: List of task IDs
+            payloads: Optional map of task_id -> payload
+        """
+        self.task_queue.extend(task_ids)
+        if payloads:
+            self.task_payloads.update(payloads)
+        logger.info(f"Loaded {len(task_ids)} tasks, queue size: {len(self.task_queue)}")
+
+    async def create_node_placement_group(self, node_id: str) -> "PlacementGroup":
+        """
+        Create placement group for a worker node.
+
+        Ensures EnvActors and InferenceRouter are colocated for screenshot locality.
+
+        Args:
+            node_id: Unique node identifier
+
+        Returns:
+            PlacementGroup for the node
+        """
+        # Bundle layout: N EnvActors (0.5 CPU each) + 1 InferenceRouter (1 CPU)
+        workers_per_node = self.config.workers_per_node
+        bundles = [{"CPU": 0.5} for _ in range(workers_per_node)] + [{"CPU": 1}]
+
+        pg = ray.util.placement_group(bundles, strategy="STRICT_PACK")
+        await pg.ready()
+
+        self.placement_groups[node_id] = pg
+        logger.info(f"Created placement group for node {node_id} with {workers_per_node} actors + 1 router")
+        return pg
+
+    async def spawn_node_actors(
+        self,
+        node_id: str,
+        pg: "PlacementGroup",
+        backend: Any,  # PolicyBackend
+    ) -> None:
+        """
+        Spawn EnvActors and InferenceRouter on a node's placement group.
+
+        Args:
+            node_id: Node identifier
+            pg: PlacementGroup for the node
+            backend: PolicyBackend for inference
+        """
+        from swe_rl.rollout.env_actor import EnvActor
+        from swe_rl.rollout.inference_router import InferenceRouter
+
+        workers_per_node = self.config.workers_per_node
+
+        # Spawn router in last bundle (colocated with actors)
+        router = InferenceRouter.options(
+            placement_group=pg,
+            placement_group_bundle_index=workers_per_node,  # Last bundle
+        ).remote(backend, self.config)
+
+        self._node_routers[node_id] = router
+        self._node_actors[node_id] = []
+
+        # Start the router's background batch loop
+        router.start.remote()
+
+        # Get handles to self and trainer for actor callbacks
+        # Use namespace from config to ensure we find the right actors
+        namespace = self.config.ray_namespace
+        try:
+            master_handle = ray.get_actor("env_master", namespace=namespace)
+        except Exception:
+            # Fallback: use runtime context to get self handle
+            master_handle = ray.get_runtime_context().current_actor
+        trainer_handle = None
+        try:
+            trainer_handle = ray.get_actor("trainer", namespace=namespace)
+        except Exception:
+            pass
+
+        # Spawn actors in remaining bundles
+        for i in range(workers_per_node):
+            env_id = self._next_env_id()
+
+            actor = EnvActor.options(
+                placement_group=pg,
+                placement_group_bundle_index=i,
+            ).remote(
+                env_id=env_id,
+                config=self.config,
+                router_handle=router,
+                trainer_handle=trainer_handle,
+                master_handle=master_handle,
+            )
+
+            # Register with router
+            router.register_actor.remote(env_id, actor)
+
+            # Boot the actor (BOOTING -> READY)
+            # Don't wait for boot to complete - let it happen asynchronously
+            # and worker_ready will be called when ready
+            actor.boot.remote()
+
+            # Track actor
+            self._env_actor_handles[env_id] = actor
+            self._node_actors[node_id].append(actor)
+            self.env_to_node[env_id] = node_id
+            # Don't mark as idle yet - boot() will complete and call worker_ready
+            # self.idle_workers.add(env_id)
+
+            logger.debug(f"Spawned EnvActor {env_id} on node {node_id}")
+
+        logger.info(f"Spawned {workers_per_node} actors on node {node_id}")
+
+    def register_actor(
+        self,
+        env_id: int,
+        actor_handle: "ray.actor.ActorHandle",
+        node_id: str = "",
+    ) -> None:
+        """Register an EnvActor via Ray handle."""
+        self._env_actor_handles[env_id] = actor_handle
+        self.env_to_node[env_id] = node_id
+        self.idle_workers.add(env_id)
+        logger.debug(f"Master registered env {env_id} on node {node_id} (Ray actor)")
+
+    def register_env(
+        self,
+        env_id: int,
+        dispatcher: Callable[[StartEpisode], None],
+        node_id: str = "",
+    ) -> None:
+        """Register an environment (legacy callback)."""
+        self._env_dispatchers[env_id] = dispatcher
+        self.env_to_node[env_id] = node_id
+        self.idle_workers.add(env_id)
+        logger.debug(f"Master registered env {env_id} on node {node_id} (callback)")
+
+    def unregister_env(self, env_id: int) -> None:
+        """Unregister an environment."""
+        self._env_actor_handles.pop(env_id, None)
+        self._env_dispatchers.pop(env_id, None)
+        self.idle_workers.discard(env_id)
+        self.busy_workers.pop(env_id, None)
+        self.env_to_node.pop(env_id, None)
+
+    def report_error(self, error: EnvError) -> None:
+        """
+        Receive error report from EnvActor.
+
+        Called by EnvActor._report_error() via Ray remote call.
+
+        Args:
+            error: Error report from EnvActor
+        """
+        self.worker_error(error)
+
+    def worker_ready(
+        self,
+        env_id: int,
+        previous_task_id: Optional[str] = None,
+        outcome: Optional[str] = None,
+    ) -> None:
+        """
+        Worker finished episode, immediately assign new task.
+
+        No episode barrier - dispatches immediately if tasks available.
+
+        Args:
+            env_id: Environment ID
+            previous_task_id: Task that was completed (if any)
+            outcome: Outcome of previous task
+        """
+        # Track completion
+        if previous_task_id:
+            if outcome == "success":
+                self.metrics.tasks_completed += 1
+            else:
+                self.metrics.tasks_failed += 1
+
+        # Move to idle
+        self.idle_workers.add(env_id)
+        self.busy_workers.pop(env_id, None)
+
+        # Immediate dispatch if running and tasks available
+        if self.state == MasterState.RUNNING:
+            self._try_dispatch(env_id)
+
+    def worker_error(self, error: EnvError) -> None:
+        """
+        Track errors for node health.
+
+        Args:
+            error: Error report from EnvActor
+        """
+        node_id = error.node_id
+        if not node_id:
+            node_id = self.env_to_node.get(error.env_id, "unknown")
+
+        # Get or create health tracker
+        if node_id not in self.node_health:
+            self.node_health[node_id] = NodeHealth(flap_threshold=self.flap_threshold)
+
+        health = self.node_health[node_id]
+        health.record_error(error.reason)
+
+        logger.warning(
+            f"Node {node_id} error: {error.reason} "
+            f"(count: {health.error_count})"
+        )
+
+        # Check for quarantine
+        if health.is_flapping and node_id not in self.quarantined_nodes:
+            self._quarantine_node(node_id)
+
+    def _try_dispatch(self, env_id: int) -> bool:
+        """Try to dispatch a task to an env."""
+        # Check if node is quarantined
+        node_id = self.env_to_node.get(env_id, "")
+        if node_id in self.quarantined_nodes:
+            logger.debug(f"Env {env_id} on quarantined node {node_id}")
+            return False
+
+        # Get next task
+        task_id = self._get_next_task()
+        if not task_id:
+            return False
+
+        # Dispatch
+        self._dispatch_task(env_id, task_id)
+        return True
+
+    def _get_next_task(self) -> Optional[str]:
+        """Get next task from queue."""
+        # First check GRPO pending
+        for task_id, remaining in list(self._grpo_pending.items()):
+            if remaining > 0:
+                self._grpo_pending[task_id] = remaining - 1
+                if self._grpo_pending[task_id] == 0:
+                    del self._grpo_pending[task_id]
+                return task_id
+
+        # Then regular queue
+        if self.task_queue:
+            task_id = self.task_queue.pop(0)
+            # Setup GRPO slots (K-1 more needed after this one)
+            if self.grpo_k > 1:
+                self._grpo_pending[task_id] = self.grpo_k - 1
+            return task_id
+
+        return None
+
+    def _dispatch_task(self, env_id: int, task_id: str) -> None:
+        """Dispatch task to env via Ray or callback (fire-and-forget)."""
+        self.idle_workers.discard(env_id)
+        self.busy_workers[env_id] = task_id
+
+        payload = self.task_payloads.get(task_id, {})
+        start = StartEpisode(task_id=task_id, task_payload=payload)
+
+        # Try Ray actor handle first
+        actor_handle = self._env_actor_handles.get(env_id)
+        if actor_handle is not None:
+            try:
+                actor_handle.start_episode.remote(task_id, payload)
+                self.metrics.tasks_dispatched += 1
+                logger.debug(f"Dispatched task {task_id} to env {env_id} (Ray)")
+                return
+            except Exception as e:
+                logger.error(f"Error dispatching via Ray to env {env_id}: {e}")
+                return
+
+        # Fall back to legacy callback
+        dispatcher = self._env_dispatchers.get(env_id)
+        if dispatcher:
+            dispatcher(start)
+            self.metrics.tasks_dispatched += 1
+            logger.debug(f"Dispatched task {task_id} to env {env_id} (callback)")
+
+    def _quarantine_node(self, node_id: str) -> None:
+        """Quarantine a flapping node."""
+        self.quarantined_nodes.add(node_id)
+        self.metrics.nodes_quarantined += 1
+        logger.error(f"Node {node_id} quarantined due to flapping")
+
+    def schedule_grpo_task(self, task_id: str, payload: Dict[str, Any] = None) -> None:
+        """
+        Schedule a task for GRPO (runs on K envs).
+
+        Args:
+            task_id: Task identifier
+            payload: Task payload
+        """
+        if payload:
+            self.task_payloads[task_id] = payload
+        self._grpo_pending[task_id] = self.grpo_k
+
+        # Try to dispatch to idle workers
+        for env_id in list(self.idle_workers):
+            if self._grpo_pending.get(task_id, 0) > 0:
+                self._try_dispatch(env_id)
+
+    def drain(self) -> None:
+        """Stop accepting new tasks, wait for completion."""
+        self.state = MasterState.DRAINING
+        logger.info("EnvMaster draining")
+
+    def stop(self) -> None:
+        """Stop the master."""
+        self.state = MasterState.STOPPED
+        logger.info("EnvMaster stopped")
+
+    def is_complete(self) -> bool:
+        """Check if all tasks are complete."""
+        return (
+            not self.task_queue
+            and not self._grpo_pending
+            and not self.busy_workers
+        )
+
+    def get_stats(self) -> dict:
+        """Get master statistics."""
+        return {
+            "state": self.state.value,
+            "tasks_remaining": len(self.task_queue),
+            "grpo_pending": sum(self._grpo_pending.values()),
+            "idle_workers": len(self.idle_workers),
+            "busy_workers": len(self.busy_workers),
+            "quarantined_nodes": len(self.quarantined_nodes),
+            "tasks_dispatched": self.metrics.tasks_dispatched,
+            "tasks_completed": self.metrics.tasks_completed,
+            "tasks_failed": self.metrics.tasks_failed,
+        }

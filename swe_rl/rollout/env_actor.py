@@ -1,0 +1,854 @@
+"""
+Environment actor for the rollout system.
+
+Implements the 8-state EnvWorker from ROLLOUT.md v8:
+- BOOTING: Initial startup
+- READY: Waiting for task assignment
+- RESETTING: Userspace reboot and CDP reconnect
+- OBSERVING: Capturing screenshot and emitting observation
+- WAITING_ACTION: Waiting for action from InferenceRouter
+- ACTING: Executing action
+- TERMINATING: Episode cleanup
+- DEGRADED: Error state (CDP disconnect threshold exceeded)
+
+Key correctness guarantees:
+- receive_action() ALWAYS validates (epoch, step_id)
+- AT-MOST-ONCE action delivery per step
+- CDP disconnect transitions to DEGRADED after threshold
+
+Ray Actor:
+- Decorated with @ray.remote for distributed execution
+- Uses placement groups to colocate with InferenceRouter
+- Auto-restart on failures (max_restarts=3)
+"""
+
+import asyncio
+import base64
+import logging
+import time
+from dataclasses import dataclass, field
+from enum import Enum
+from io import BytesIO
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING
+
+import ray
+from PIL import Image
+
+from swe_rl.rollout.config import RolloutConfig
+from swe_rl.browser.cdp_client import CDPClient, CDPConnectionError
+from swe_rl.rollout.messages import (
+    ActionReady,
+    ActionSpec,
+    ActionType,
+    ObsReady,
+    ObsRef,
+    Transition,
+    TrajectoryChunk,
+    EnvError,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class EnvState(Enum):
+    """EnvActor state machine states (8 states from v8 spec)."""
+
+    BOOTING = "BOOTING"
+    READY = "READY"
+    RESETTING = "RESETTING"
+    OBSERVING = "OBSERVING"
+    WAITING_ACTION = "WAITING_ACTION"
+    ACTING = "ACTING"
+    TERMINATING = "TERMINATING"
+    DEGRADED = "DEGRADED"
+
+
+@dataclass
+class EnvMetrics:
+    """Metrics for EnvActor."""
+
+    total_steps: int = 0
+    total_episodes: int = 0
+    stale_actions: int = 0
+    out_of_order_actions: int = 0
+    duplicate_actions: int = 0
+    cdp_disconnects: int = 0
+    action_timeouts: int = 0
+    early_terminations: int = 0
+
+    # Timing
+    step_times_ms: List[int] = field(default_factory=list)
+
+    def record_step(self, step_time_ms: int) -> None:
+        """Record step completion."""
+        self.total_steps += 1
+        self.step_times_ms.append(step_time_ms)
+        if len(self.step_times_ms) > 1000:
+            self.step_times_ms = self.step_times_ms[-1000:]
+
+    def get_avg_step_time_ms(self) -> float:
+        """Get average step time in ms."""
+        if not self.step_times_ms:
+            return 0.0
+        return sum(self.step_times_ms) / len(self.step_times_ms)
+
+
+class CDPDisconnectError(Exception):
+    """Raised when CDP connection is lost."""
+
+    pass
+
+
+class EarlyTerminationSignal(Exception):
+    """Raised when early termination is detected."""
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(reason)
+
+
+@ray.remote(num_cpus=0.5, max_restarts=3, max_task_retries=2)
+class EnvActor:
+    """
+    Ray Actor for environment interaction with 8-state machine.
+
+    Manages a single environment instance:
+    - Connects to emulator/browser via CDP
+    - Captures screenshots for observations
+    - Executes actions
+    - Collects trajectory data
+
+    Ray Configuration:
+    - num_cpus=0.5: Allow 2 actors per CPU core
+    - max_restarts=3: Auto-restart on actor failures
+    - max_task_retries=2: Retry failed method calls
+
+    Placement:
+    - Must be colocated with InferenceRouter via placement group
+    - This ensures screenshot locality (files readable by router)
+
+    State machine ensures correct action ordering and fault recovery.
+    """
+
+    def __init__(
+        self,
+        env_id: int,
+        config: RolloutConfig,
+        router_handle: Optional["ray.actor.ActorHandle"] = None,
+        trainer_handle: Optional["ray.actor.ActorHandle"] = None,
+        master_handle: Optional["ray.actor.ActorHandle"] = None,
+    ):
+        """
+        Initialize EnvActor.
+
+        Args:
+            env_id: Unique environment ID
+            config: RolloutConfig
+            router_handle: Ray handle to InferenceRouter (for observations)
+            trainer_handle: Ray handle to TrainerActor (for trajectories)
+            master_handle: Ray handle to EnvMaster (for errors)
+        """
+        self.env_id = env_id
+        self.config = config
+
+        # Ray actor handles (replaces callbacks)
+        self._router_handle = router_handle
+        self._trainer_handle = trainer_handle
+        self._master_handle = master_handle
+
+        # Legacy callbacks (for non-Ray usage)
+        self._obs_submitter: Optional[Callable[[ObsReady], None]] = None
+        self._trajectory_submitter: Optional[Callable[[TrajectoryChunk], None]] = None
+        self._error_reporter: Optional[Callable[[EnvError], None]] = None
+
+        # State machine
+        self.state = EnvState.BOOTING
+        self.epoch = 0
+        self.step_id = 0
+
+        # Action handling
+        self.action_queue: asyncio.Queue = asyncio.Queue()
+        self.action_received_for_step = False
+
+        # Current task
+        self.current_task_id: Optional[str] = None
+        self.current_task_payload: Dict[str, Any] = {}
+
+        # Trajectory buffer
+        self.transitions: List[Transition] = []
+        self.episode_start_time: Optional[float] = None
+
+        # Fault tracking
+        self.cdp_disconnect_count = 0
+
+        # Node info
+        self.node_id = ""
+
+        # Metrics
+        self.metrics = EnvMetrics()
+
+        # Episode loop task
+        self._loop_task: Optional[asyncio.Task] = None
+        self._running = False
+
+        # CDP client (initialized in _connect_cdp)
+        self._cdp: Optional[CDPClient] = None
+
+    def get_env_id(self) -> int:
+        """Get environment ID."""
+        return self.env_id
+
+    def get_state(self) -> EnvState:
+        """Get current state."""
+        return self.state
+
+    def get_node_id(self) -> str:
+        """Get node ID (for Ray placement verification)."""
+        return self.node_id
+
+    async def boot(self) -> bool:
+        """
+        Boot sequence: BOOTING -> READY.
+
+        Returns:
+            True if boot succeeded
+        """
+        self.state = EnvState.BOOTING
+        logger.info(f"Env {self.env_id} booting")
+
+        try:
+            # In real implementation, this would:
+            # - Connect to emulator
+            # - Launch browser
+            # - Establish CDP connection
+            await self._connect_cdp()
+
+            self.state = EnvState.READY
+            logger.info(f"Env {self.env_id} ready")
+
+            # Notify master that we're ready for tasks
+            if self._master_handle is not None:
+                self._master_handle.worker_ready.remote(self.env_id)
+                logger.debug(f"Env {self.env_id} notified master of readiness")
+
+            return True
+
+        except Exception as e:
+            logger.error(f"Env {self.env_id} boot failed: {e}")
+            self.state = EnvState.DEGRADED
+            self._report_error("boot_failed", str(e))
+            return False
+
+    async def start_episode(
+        self,
+        task_id: str,
+        task_payload: Dict[str, Any],
+    ) -> None:
+        """
+        Start new episode: READY -> RESETTING -> OBSERVING.
+
+        Args:
+            task_id: Task identifier
+            task_payload: Task configuration
+        """
+        if self.state != EnvState.READY:
+            logger.warning(
+                f"Env {self.env_id} start_episode called in state {self.state}"
+            )
+
+        # Increment epoch for new episode
+        self.epoch += 1
+        self.step_id = 0
+        self.action_received_for_step = False
+        self.transitions = []
+        self.current_task_id = task_id
+        self.current_task_payload = task_payload
+        self.episode_start_time = time.monotonic()
+        self.metrics.total_episodes += 1
+
+        logger.info(
+            f"Env {self.env_id} starting episode {self.epoch} for task {task_id}"
+        )
+
+        # Transition: READY -> RESETTING
+        self.state = EnvState.RESETTING
+
+        try:
+            await self._reset_environment()
+            await self._load_task(task_payload)
+
+            # Transition: RESETTING -> OBSERVING
+            self.state = EnvState.OBSERVING
+            await self._produce_observation()
+
+        except CDPDisconnectError:
+            await self._handle_cdp_disconnect()
+        except Exception as e:
+            logger.error(f"Env {self.env_id} episode start failed: {e}")
+            await self._terminate("error", str(e))
+
+    def receive_action(self, action: ActionReady) -> None:
+        """
+        Receive action from InferenceRouter.
+
+        ALWAYS validates (epoch, step_id) before accepting.
+        Implements AT-MOST-ONCE delivery per step.
+
+        Args:
+            action: ActionReady from InferenceRouter
+        """
+        print(f"EnvActor.receive_action: env_id={self.env_id}, action.epoch={action.episode_epoch}, my_epoch={self.epoch}, action.step={action.step_id}, my_step={self.step_id}, state={self.state}", flush=True)
+
+        # Guard 1: Epoch mismatch (stale action from previous episode)
+        if action.episode_epoch != self.epoch:
+            self.metrics.stale_actions += 1
+            logger.debug(
+                f"Env {self.env_id} dropping stale action: "
+                f"epoch {action.episode_epoch} != {self.epoch}"
+            )
+            return
+
+        # Guard 2: Step ID mismatch (out-of-order action)
+        if action.step_id != self.step_id:
+            self.metrics.out_of_order_actions += 1
+            logger.debug(
+                f"Env {self.env_id} dropping out-of-order action: "
+                f"step {action.step_id} != {self.step_id}"
+            )
+            return
+
+        # Guard 3: Already received action for this step (duplicate)
+        if self.action_received_for_step:
+            self.metrics.duplicate_actions += 1
+            logger.debug(
+                f"Env {self.env_id} dropping duplicate action for step {self.step_id}"
+            )
+            return
+
+        # Accept action (AT-MOST-ONCE)
+        self.action_received_for_step = True
+        self.action_queue.put_nowait(action)
+        print(f"EnvActor.receive_action: ACCEPTED action for step {self.step_id}, queue size={self.action_queue.qsize()}", flush=True)
+        logger.debug(f"Env {self.env_id} received action for step {self.step_id}")
+
+    async def _episode_loop(self) -> None:
+        """
+        Main episode loop: OBSERVING -> WAITING_ACTION -> ACTING -> repeat.
+
+        Runs until episode terminates or error occurs.
+        """
+        while self._running and self.state not in (
+            EnvState.TERMINATING,
+            EnvState.DEGRADED,
+            EnvState.READY,
+        ):
+            try:
+                if self.state == EnvState.WAITING_ACTION:
+                    # Wait for action with timeout
+                    try:
+                        action = await asyncio.wait_for(
+                            self.action_queue.get(),
+                            timeout=self.config.action_timeout_s,
+                        )
+                        await self._execute_action(action)
+                    except asyncio.TimeoutError:
+                        self.metrics.action_timeouts += 1
+                        logger.warning(
+                            f"Env {self.env_id} action timeout at step {self.step_id}"
+                        )
+                        await self._terminate("action_timeout")
+                else:
+                    # Small wait to prevent busy-loop
+                    await asyncio.sleep(0.01)
+
+            except CDPDisconnectError:
+                await self._handle_cdp_disconnect()
+            except EarlyTerminationSignal as e:
+                await self._terminate("early_termination", e.reason)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"Env {self.env_id} episode loop error: {e}")
+                await self._terminate("error", str(e))
+
+    async def _produce_observation(self) -> None:
+        """
+        Capture observation and submit to InferenceRouter.
+
+        Transition: OBSERVING -> WAITING_ACTION
+
+        Uses Ray actor handle to send observation to router (non-blocking).
+        Falls back to callback for non-Ray usage.
+        """
+        step_start = time.monotonic()
+
+        # Capture screenshot
+        obs_ref = await self._capture_obs()
+
+        # Create ObsReady message
+        obs_ready = ObsReady(
+            env_id=self.env_id,
+            episode_epoch=self.epoch,
+            step_id=self.step_id,
+            obs_ref=obs_ref,
+            task_id=self.current_task_id,
+        )
+
+        # Submit observation via Ray (non-blocking)
+        if self._router_handle is not None:
+            # Ray remote call - fire and forget
+            print(f"EnvActor {self.env_id}: submitting obs to router", flush=True)
+            self._router_handle.submit_observation.remote(obs_ready)
+        elif self._obs_submitter:
+            # Legacy callback (for non-Ray usage)
+            self._obs_submitter(obs_ready)
+
+        # Reset action flag for new step
+        self.action_received_for_step = False
+
+        # Transition: OBSERVING -> WAITING_ACTION
+        self.state = EnvState.WAITING_ACTION
+        logger.debug(f"Env {self.env_id} waiting for action at step {self.step_id}")
+
+    async def _execute_action(self, action: ActionReady) -> None:
+        """
+        Execute action.
+
+        Transition: WAITING_ACTION -> ACTING -> OBSERVING
+        """
+        step_start = time.monotonic()
+        self.state = EnvState.ACTING
+
+        try:
+            # Apply injected delay (for fault injection testing)
+            injected_delay = getattr(self, '_injected_action_delay_s', 0.0)
+            if injected_delay > 0:
+                logger.debug(f"Env {self.env_id} applying injected delay: {injected_delay}s")
+                await asyncio.sleep(injected_delay)
+
+            # Execute action via CDP
+            result = await self._apply_action(action.action)
+
+            # Check for terminal action
+            if action.action.type in (ActionType.FINISH, ActionType.ABORT):
+                await self._terminate(
+                    "completed" if action.action.type == ActionType.FINISH else "aborted"
+                )
+                return
+
+            # Check early termination signals
+            if self._should_terminate(result):
+                self.metrics.early_terminations += 1
+                raise EarlyTerminationSignal("early_fail_detected")
+
+            # Record transition
+            self._record_transition(action, result)
+
+            # Success: increment step
+            step_time_ms = int((time.monotonic() - step_start) * 1000)
+            self.metrics.record_step(step_time_ms)
+            self.step_id += 1
+
+            # Transition: ACTING -> OBSERVING
+            self.state = EnvState.OBSERVING
+            await self._produce_observation()
+
+        except CDPDisconnectError:
+            raise
+        except EarlyTerminationSignal:
+            raise
+        except Exception as e:
+            logger.error(f"Env {self.env_id} action execution failed: {e}")
+            await self._terminate("execution_error", str(e))
+
+    async def _handle_cdp_disconnect(self) -> None:
+        """
+        Handle CDP disconnect.
+
+        If below threshold: userspace reboot and retry.
+        If at/above threshold: transition to DEGRADED.
+        """
+        self.cdp_disconnect_count += 1
+        self.metrics.cdp_disconnects += 1
+        logger.warning(
+            f"Env {self.env_id} CDP disconnect #{self.cdp_disconnect_count}"
+        )
+
+        self._report_error("cdp_disconnect", f"count={self.cdp_disconnect_count}")
+
+        if self.cdp_disconnect_count >= self.config.cdp_disconnect_threshold:
+            logger.error(
+                f"Env {self.env_id} CDP disconnect threshold exceeded, entering DEGRADED"
+            )
+            self.state = EnvState.DEGRADED
+            await self._terminate("degraded")
+            return
+
+        # Try recovery: userspace reboot
+        try:
+            await self._reset_environment()
+            self.state = EnvState.OBSERVING
+            await self._produce_observation()
+        except Exception as e:
+            logger.error(f"Env {self.env_id} recovery failed: {e}")
+            self.state = EnvState.DEGRADED
+            await self._terminate("recovery_failed", str(e))
+
+    async def _terminate(
+        self,
+        reason: str,
+        details: str = "",
+    ) -> None:
+        """
+        Terminate episode: Any -> TERMINATING -> READY.
+
+        Sends trajectory to TrainerActor via Ray, falls back to callback.
+
+        Args:
+            reason: Termination reason
+            details: Additional details
+        """
+        prev_state = self.state
+        self.state = EnvState.TERMINATING
+        logger.info(
+            f"Env {self.env_id} terminating episode {self.epoch}: {reason} ({details})"
+        )
+
+        # Calculate total reward
+        total_reward = sum(t.reward for t in self.transitions)
+
+        # Emit trajectory chunk
+        if self.transitions:
+            chunk = TrajectoryChunk(
+                env_id=self.env_id,
+                task_id=self.current_task_id or "",
+                epoch=self.epoch,
+                transitions=[t.to_dict() for t in self.transitions],
+                is_terminal=True,
+                total_reward=total_reward,
+            )
+
+            # Submit via Ray (non-blocking)
+            if self._trainer_handle is not None:
+                self._trainer_handle.receive_trajectory.remote(chunk)
+            elif self._trajectory_submitter:
+                # Legacy callback (for non-Ray usage)
+                self._trajectory_submitter(chunk)
+
+        # Clear episode state
+        self.transitions = []
+        self.current_task_id = None
+        self.current_task_payload = {}
+
+        # Transition: TERMINATING -> READY (if not DEGRADED)
+        if prev_state != EnvState.DEGRADED:
+            self.state = EnvState.READY
+
+    def _record_transition(
+        self,
+        action: ActionReady,
+        result: Dict[str, Any],
+    ) -> None:
+        """Record transition in trajectory buffer."""
+        # Get current observation reference
+        obs_ref = ObsRef(
+            env_id=self.env_id,
+            episode_epoch=self.epoch,
+            step_id=self.step_id,
+            screenshot_path=result.get("screenshot_path", ""),
+            url=result.get("url", ""),
+            signals=result.get("signals", {}),
+        )
+
+        transition = Transition(
+            step_id=self.step_id,
+            obs_ref=obs_ref,
+            action=action.action,
+            reward=result.get("reward", 0.0),
+            info=result.get("info", {}),
+        )
+
+        self.transitions.append(transition)
+
+    def _should_terminate(self, result: Dict[str, Any]) -> bool:
+        """Check if early termination should occur."""
+        # Check for failure signals
+        signals = result.get("signals", {})
+        if signals.get("task_failed"):
+            return True
+        if signals.get("max_steps_exceeded"):
+            return True
+        return False
+
+    def _report_error(self, reason: str, details: str = "") -> None:
+        """Report error to EnvMaster via Ray or callback."""
+        error = EnvError(
+            env_id=self.env_id,
+            node_id=self.node_id,
+            reason=reason,
+            counters={
+                "cdp_disconnects": self.metrics.cdp_disconnects,
+                "action_timeouts": self.metrics.action_timeouts,
+            },
+        )
+
+        # Submit via Ray (non-blocking)
+        if self._master_handle is not None:
+            self._master_handle.report_error.remote(error)
+        elif self._error_reporter:
+            # Legacy callback (for non-Ray usage)
+            self._error_reporter(error)
+
+    # Real CDP implementations (replacing placeholders)
+
+    async def _connect_cdp(self) -> None:
+        """Connect to browser via CDP."""
+        cdp_url = self.config.cdp_url
+        logger.info(f"Env {self.env_id} connecting to CDP at {cdp_url}")
+
+        self._cdp = CDPClient(
+            ws_url=cdp_url,
+            max_retries=self.config.cdp_reconnect_max_retries,
+            initial_delay=self.config.cdp_reconnect_base_delay_s,
+        )
+
+        # Wait for CDP to be ready
+        if not await self._cdp.wait_for_ready(timeout=60.0):
+            raise CDPConnectionError(f"CDP not ready at {cdp_url}")
+
+        # Clean up stale tabs before connecting
+        await self._cdp.cleanup_stale_tabs()
+
+        # Wait for new tab to register (Chrome needs time to update target list)
+        await asyncio.sleep(1.0)
+
+        # Connect to a page target
+        await self._cdp.connect()
+
+        # Set desktop viewport for SWE-bench tasks
+        await self._cdp.set_desktop_mode(
+            width=self.config.screenshot_max_width,
+            height=self.config.screenshot_max_height,
+        )
+
+        logger.info(f"Env {self.env_id} CDP connected")
+
+    async def _reset_environment(self) -> None:
+        """
+        Reset environment with userspace reboot.
+
+        For intra-episode recovery (e.g., CDP disconnect), we use userspace
+        reboot which is faster (~10-15s) than full container restart (~60s).
+        """
+        # Skip full reset in Ray mode (ADB not available from head node)
+        # Just ensure we have a CDP connection
+        # TODO: Re-enable userspace reboot when EnvActors run on worker nodes with ADB access
+        logger.info(f"Env {self.env_id} skipping userspace reboot (Ray mode)")
+
+        # If we already have a working CDP connection, keep it
+        if self._cdp is not None:
+            logger.debug(f"Env {self.env_id} reusing existing CDP connection")
+            return
+
+        # Otherwise, establish a new connection
+        await self._connect_cdp()
+
+    async def _load_task(self, task_payload: Dict[str, Any]) -> None:
+        """Load task by navigating to dev server URL."""
+        if self._cdp is None:
+            raise CDPDisconnectError("CDP not connected")
+
+        serve_url = task_payload.get("serve_url")
+        if not serve_url:
+            # Default: task container running on standard port
+            task_id = self.current_task_id
+            if task_id:
+                # Convert task_id format (double underscore → hyphen)
+                container_name = task_id.replace("__", "-")
+                serve_url = f"http://{container_name}:8000"
+            else:
+                serve_url = "http://localhost:8000"
+
+        logger.info(f"Env {self.env_id} navigating to {serve_url}")
+        await self._cdp.navigate(serve_url, wait_time=5.0)
+
+    async def _capture_obs(self) -> ObsRef:
+        """Capture screenshot and return observation reference."""
+        if self._cdp is None:
+            raise CDPDisconnectError("CDP not connected")
+
+        # Capture screenshot via CDP (returns base64 PNG)
+        screenshot_b64 = await self._cdp.capture_screenshot(format="png")
+
+        # Save to local path (WebP for compression)
+        screenshot_dir = Path(f"/tmp/rollout/screenshots/{self.env_id}")
+        screenshot_dir.mkdir(parents=True, exist_ok=True)
+        screenshot_path = screenshot_dir / f"epoch{self.epoch}_step{self.step_id}.webp"
+
+        # Convert PNG to WebP (smaller)
+        png_bytes = base64.b64decode(screenshot_b64)
+        img = Image.open(BytesIO(png_bytes))
+
+        # Resize if needed
+        max_w, max_h = self.config.screenshot_max_width, self.config.screenshot_max_height
+        if img.width > max_w or img.height > max_h:
+            img.thumbnail((max_w, max_h))
+
+        img.save(screenshot_path, "WEBP", quality=self.config.screenshot_quality)
+
+        # Get current URL
+        try:
+            doc = await self._cdp.get_document()
+            url = doc.get("root", {}).get("documentURL", "")
+        except Exception as e:
+            logger.warning(f"Env {self.env_id} failed to get URL: {e}")
+            url = ""
+
+        return ObsRef(
+            env_id=self.env_id,
+            episode_epoch=self.epoch,
+            step_id=self.step_id,
+            screenshot_path=str(screenshot_path),
+            url=url,
+        )
+
+    async def _apply_action(self, action: ActionSpec) -> Dict[str, Any]:
+        """Execute action via CDP and collect signals."""
+        if self._cdp is None:
+            raise CDPDisconnectError("CDP not connected")
+
+        result: Dict[str, Any] = {"reward": 0.0, "signals": {}, "info": {}}
+
+        try:
+            # Execute action based on type
+            if action.type == ActionType.CLICK:
+                x, y = action.x or 0, action.y or 0
+                await self._cdp.evaluate(
+                    f"document.elementFromPoint({x}, {y})?.click()"
+                )
+            elif action.type == ActionType.TYPE:
+                text = (action.text or "").replace("'", "\\'")
+                await self._cdp.evaluate(
+                    f"document.activeElement.value = '{text}'"
+                )
+            elif action.type == ActionType.SCROLL:
+                x, y = action.x or 0, action.y or 0
+                await self._cdp.evaluate(f"window.scrollBy({x}, {y})")
+            elif action.type == ActionType.NAVIGATE:
+                if action.url:
+                    await self._cdp.navigate(action.url, wait_time=3.0)
+            elif action.type == ActionType.NOOP:
+                await asyncio.sleep(0.5)
+            # FINISH and ABORT handled by caller
+
+            # Wait for page to settle
+            await asyncio.sleep(0.5)
+
+            # Collect ChromiumRL signals and compute reward
+            try:
+                from swe_rl.rewards.chromiumrl import (
+                    collect_all_chromiumrl_signals,
+                    compute_chromiumrl_absolute_quality,
+                )
+                signals = await collect_all_chromiumrl_signals(self._cdp)
+                result["signals"] = signals
+
+                # Compute reward from signals (absolute quality of current state)
+                chromiumrl_reward = compute_chromiumrl_absolute_quality(signals)
+                result["reward"] = chromiumrl_reward.total
+                result["reward_breakdown"] = {
+                    "layout_timing": chromiumrl_reward.layout_timing,
+                    "cls_attribution": chromiumrl_reward.cls_attribution,
+                    "compositor": chromiumrl_reward.compositor,
+                    "touch_fidelity": chromiumrl_reward.touch_fidelity,
+                }
+                logger.debug(
+                    f"Env {self.env_id} step reward: {chromiumrl_reward.total:.4f} "
+                    f"(layout={chromiumrl_reward.layout_timing:.2f}, "
+                    f"cls={chromiumrl_reward.cls_attribution:.2f}, "
+                    f"comp={chromiumrl_reward.compositor:.2f}, "
+                    f"touch={chromiumrl_reward.touch_fidelity:.2f})"
+                )
+            except ImportError:
+                logger.debug("ChromiumRL signals module not available")
+            except Exception as e:
+                logger.warning(f"Env {self.env_id} ChromiumRL reward computation failed: {e}")
+
+            # Capture post-action screenshot for reward computation
+            obs_ref = await self._capture_obs()
+            result["screenshot_path"] = obs_ref.screenshot_path
+            result["url"] = obs_ref.url
+
+        except Exception as e:
+            # Check if this is a CDP disconnect
+            if "closed" in str(e).lower() or "connection" in str(e).lower():
+                raise CDPDisconnectError(str(e))
+            raise
+
+        return result
+
+    async def cleanup(self) -> None:
+        """Clean up resources."""
+        if self._cdp is not None:
+            try:
+                await self._cdp.close()
+            except Exception as e:
+                logger.warning(f"Env {self.env_id} cleanup error: {e}")
+            self._cdp = None
+
+    def start(self) -> None:
+        """Start the episode loop."""
+        if self._running:
+            return
+        self._running = True
+        self._loop_task = asyncio.create_task(self._episode_loop())
+
+    def stop(self) -> None:
+        """Stop the episode loop."""
+        self._running = False
+        if self._loop_task:
+            self._loop_task.cancel()
+            self._loop_task = None
+
+    def get_stats(self) -> dict:
+        """Get actor statistics."""
+        return {
+            "env_id": self.env_id,
+            "state": self.state.value,
+            "epoch": self.epoch,
+            "step_id": self.step_id,
+            "total_steps": self.metrics.total_steps,
+            "total_episodes": self.metrics.total_episodes,
+            "stale_actions": self.metrics.stale_actions,
+            "out_of_order_actions": self.metrics.out_of_order_actions,
+            "duplicate_actions": self.metrics.duplicate_actions,
+            "cdp_disconnects": self.metrics.cdp_disconnects,
+            "action_timeouts": self.metrics.action_timeouts,
+            "avg_step_time_ms": self.metrics.get_avg_step_time_ms(),
+        }
+
+    # =========================================================================
+    # Fault Injection (for testing)
+    # =========================================================================
+
+    def inject_action_delay(self, delay_s: float) -> None:
+        """
+        Inject artificial delay before action execution.
+
+        Used for testing async behavior - proves slow envs don't block fast envs.
+
+        Args:
+            delay_s: Delay in seconds (0 to disable)
+        """
+        self._injected_action_delay_s = delay_s
+        logger.info(f"Env {self.env_id} injected action delay: {delay_s}s")
+
+    def inject_cdp_disconnect(self) -> None:
+        """
+        Simulate CDP disconnect for testing recovery.
+
+        Triggers the CDP disconnect handler as if the connection was lost.
+        """
+        logger.info(f"Env {self.env_id} injecting CDP disconnect")
+        asyncio.create_task(self._handle_cdp_disconnect())
