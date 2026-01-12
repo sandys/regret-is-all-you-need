@@ -13,6 +13,7 @@ CRITICAL: ALL rewards MUST be generated. Missing rewards = FAILURE.
 
 import asyncio
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -883,7 +884,9 @@ class RewardCollector:
 
         if dockerfile_path.exists():
             # Build locally from task directory
-            local_image_name = f"swe-rl/{instance_id.lower()}:latest"
+            # Use same normalization as TaskSpec.image_name
+            normalized = instance_id.lower().replace("__", "-").replace("/", "-")
+            local_image_name = f"swe-rl/{normalized}:latest"
 
             try:
                 # Check if image already exists
@@ -893,18 +896,22 @@ class RewardCollector:
             except docker.errors.ImageNotFound:
                 pass
 
-            # Build the image
+            # Build the image (requires BuildKit for --mount)
             logger.info(f"Building local image from {dockerfile_path}")
             try:
-                image, build_logs = self.docker_client.images.build(
-                    path=str(task_dir),
-                    dockerfile="Dockerfile",
-                    tag=local_image_name,
-                    rm=True,
-                    forcerm=True,
+                import subprocess
+                result = subprocess.run(
+                    ["docker", "build", "-t", local_image_name, "-f", "Dockerfile", "."],
+                    cwd=str(task_dir),
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, "DOCKER_BUILDKIT": "1"},
                 )
-                logger.info(f"Built local image: {local_image_name}")
-                return local_image_name
+                if result.returncode == 0:
+                    logger.info(f"Built local image: {local_image_name}")
+                    return local_image_name
+                else:
+                    logger.error(f"Failed to build local image: {result.stderr}")
             except Exception as e:
                 logger.error(f"Failed to build local image: {e}")
                 # Fall through to DockerHub fallback

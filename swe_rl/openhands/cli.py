@@ -796,10 +796,13 @@ def _check_cdp_endpoint(cdp_url: str, timeout: float = 5.0):
     import urllib.request
     import urllib.error
 
+    # Convert ws:// to http:// for the version check
+    http_url = cdp_url.replace("ws://", "http://").replace("wss://", "https://")
+
     try:
         # Chrome rejects non-localhost Host headers
         req = urllib.request.Request(
-            f"{cdp_url}/json/version",
+            f"{http_url}/json/version",
             headers={"Host": "localhost"}
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
