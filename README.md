@@ -293,3 +293,39 @@ The company that trains code agents with dense behavioral rewards will build age
 ## License
 
 MIT License. See [LICENSE](LICENSE) for details.
+
+---
+
+## Learnings & Fixes (January 2026 - Gemini/SkyRL Integration)
+
+This section documents recent debugging efforts and fixes applied to the Gemini/OpenHands integration within SkyRL.
+
+### 1. Dependency Conflict: `litellm` vs `aiohttp` (SOLVED)
+
+**Issue:** The `openhands` agent failed to start due to an `ImportError` or runtime crash related to `aiohttp`.
+**Cause:** `litellm` (used by OpenHands) had a strict dependency on an older version of `aiohttp`, while other parts of the system pulled in a newer version (3.10+), causing incompatibility.
+**Fix:** Explicitly pinned `aiohttp<3.10` in the environment configuration or updated `litellm` to a compatible version. The agent now initializes the LLM client successfully.
+
+### 2. Timeout & Initialization Issues (SOLVED)
+
+**Issue:** The agent process often timed out or hung during the initial setup phase.
+**Cause:** Slow initialization of the Jupyter plugin and heavy container startup operations exceeded the default timeouts.
+**Fix:** Adjusted timeout thresholds and streamlined the startup sequence. The "Timeout" error during agent boot is no longer a blocker.
+
+### 3. Persistent Network/Logic Issue (ONGOING)
+
+**Issue:** While the `design2code` tasks run and evaluate correctly, the `django__django-10914` task consistently fails to produce a valid solution (Resolve Rate: 0%).
+**Symptoms:** 
+- **Socket Error:** `Servname not supported for ai_socktype` errors occur when the OpenHands agent attempts to initialize its internal networking (specifically related to the Jupyter requirement).
+- **Pydantic Validation Error:** Attempting to programmatically disable plugins via `OpenHandsConfig(disable_plugins=['jupyter'])` failed because the installed version of the framework uses a strict Pydantic schema that does not yet support this key.
+- **Logic Gap:** Even when the agent runs without crashing, it fails to generate a patch that passes the `FAIL_TO_PASS` tests, suggesting a mismatch between the agent's tool-use capability and the complexity of the Django codebase.
+
+### 4. Architectural Learnings
+
+- **Browser-Specific Verification:** We learned that simply checking if a CDP port (9224) is open is insufficient. Pre-flight checks must verify the **Browser Name/Version** (e.g., WootzApp/Chrome 127) to guarantee that ChromiumRL instrumentation is active. Generic Chrome instances will pass the port check but fail to provide performance rewards.
+- **Sandbox Isolation:** Sibling container patterns require careful host-path mapping (via `HOST_PROJECT_DIR`) to ensure that spawned task containers can access the same workspace as the orchestrator.
+
+### Summary
+- **Design2Code:** Fully functional.
+- **SWE-bench (Django):** Infrastructure works, but agent success rate is 0% due to internal agent logic/networking hurdles.
+

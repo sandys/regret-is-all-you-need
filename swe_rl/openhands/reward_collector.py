@@ -845,7 +845,7 @@ class RewardCollector:
 
         # Apply gold patch to get the fixed version
         # NOTE: SWE-bench images start at base_commit (buggy), NOT the fixed version
-        if gold_patch.strip():
+        if gold_patch and gold_patch.strip():
             import base64
             encoded = base64.b64encode(gold_patch.encode()).decode()
             container.exec_run(
@@ -911,46 +911,20 @@ class RewardCollector:
         1. Check if local tasks/{instance_id}/Dockerfile exists -> build locally
         2. Fall back to DockerHub swebench/sweb.eval.x86_64.* images
         """
-        from swe_rl.tasks.docker_builder import get_tasks_dir
+        from swe_rl.tasks.executor import TaskExecutor
+        executor = TaskExecutor(network=self.docker_network)
 
-        tasks_dir = get_tasks_dir()
-        task_dir = tasks_dir / instance_id
-        dockerfile_path = task_dir / "Dockerfile"
+        try:
+            spec = executor.load_task(instance_id)
+            if executor.image_exists(spec):
+                logger.info(f"Using existing local image: {spec.image_name}")
+                return spec.image_name
 
-        if dockerfile_path.exists():
-            # Build locally from task directory
-            # Use same normalization as TaskSpec.image_name
-            normalized = instance_id.lower().replace("__", "-").replace("/", "-")
-            local_image_name = f"swe-rl/{normalized}:latest"
-
-            try:
-                # Check if image already exists
-                self.docker_client.images.get(local_image_name)
-                logger.info(f"Using existing local image: {local_image_name}")
-                return local_image_name
-            except docker.errors.ImageNotFound:
-                pass
-
-            # Build the image (requires BuildKit for --mount)
-            # Use 'docker buildx build' which always uses BuildKit
-            logger.info(f"Building local image from {dockerfile_path}")
-            try:
-                import subprocess
-                result = subprocess.run(
-                    ["docker", "buildx", "build", "-t", local_image_name, "-f", "Dockerfile", "--load", "."],
-                    cwd=str(task_dir),
-                    capture_output=True,
-                    text=True,
-                    timeout=600,  # 10 minute timeout for build
-                )
-                if result.returncode == 0:
-                    logger.info(f"Built local image: {local_image_name}")
-                    return local_image_name
-                else:
-                    logger.error(f"Failed to build local image: {result.stderr}")
-            except Exception as e:
-                logger.error(f"Failed to build local image: {e}")
-                # Fall through to DockerHub fallback
+            # Build the image using TaskExecutor
+            logger.info(f"Building local image for {instance_id}")
+            return executor.build_image(spec)
+        except Exception as e:
+            logger.warning(f"Failed to load or build local task {instance_id}: {e}")
 
         # Fall back to DockerHub SWE-bench images
         normalized = instance_id.replace("__", "-").lower()
