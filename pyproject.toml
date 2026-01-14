@@ -74,6 +74,13 @@ dependencies = [
 
     # CLI interface
     "click>=8.0.0",
+
+    # NodeManager (FastAPI + aiodocker daemon)
+    "aiodocker>=0.21.0",
+    "fastapi>=0.100.0",
+    "uvicorn>=0.23.0",
+    "typer>=0.9.0",
+    "httpx>=0.25.0",
 ]
 
 [project.optional-dependencies]
@@ -97,6 +104,7 @@ openhands = [
 swe-rl = "swe_rl.openhands.cli:main"
 swe-rl-build = "swe_rl.tasks.docker_builder:main"
 swe-rl-prepare-data = "swe_rl.skyrl.data.parquet_converter:main"
+nodemanager = "swe_rl.nodemanager.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

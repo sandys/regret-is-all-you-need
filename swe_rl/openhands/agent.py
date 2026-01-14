@@ -128,6 +128,19 @@ class OpenHandsAgent:
             f"max_iterations={max_iterations}, timeout={timeout_seconds}s"
         )
 
+    def _cleanup_stale_container(self, container_name: str):
+        """Remove any existing container with the given name to avoid 409 Conflict errors."""
+        try:
+            container = self.docker_client.containers.get(container_name)
+            logger.info(f"Removing stale container: {container_name} (status={container.status})")
+            container.remove(force=True)
+            logger.info(f"Removed stale container: {container_name}")
+        except docker.errors.NotFound:
+            # Container doesn't exist, nothing to clean up
+            pass
+        except Exception as e:
+            logger.warning(f"Failed to remove stale container {container_name}: {e}")
+
     def _init_vertex_ai(self):
         """Initialize Vertex AI with service account credentials."""
         try:
@@ -147,6 +160,118 @@ class OpenHandsAgent:
             )
         except Exception as e:
             raise RuntimeError(f"FATAL: Failed to initialize Vertex AI: {e}")
+
+    def _setup_workspace(self, instance_id: str, repo: str, base_commit: str) -> tuple[Path, str]:
+        """
+        Pre-clone the repository to a directory for the agent to work on.
+
+        This is a shim that sets up the workspace BEFORE OpenHands starts,
+        since we can't modify the pre-built OpenHands runtime.
+
+        Uses /home/ray/app/data which maps to ./data on the host via docker-compose.
+        For sibling container mounts, we need the HOST path, not the container path.
+
+        Returns:
+            Tuple of (container_path, host_path) for the cloned repository
+        """
+        import subprocess
+        import shutil
+
+        # Use the data directory which is mounted from host
+        # Inside container: /home/ray/app/data/workspaces/...
+        # On host: ${HOST_PROJECT_DIR}/data/workspaces/...
+        container_workspace = Path("/home/ray/app/data/workspaces") / instance_id
+        repo_dir = container_workspace / "repo"
+
+        # Get HOST_PROJECT_DIR for volume mount path
+        host_project_dir = os.environ.get("HOST_PROJECT_DIR", "")
+        if host_project_dir:
+            host_repo_path = f"{host_project_dir}/data/workspaces/{instance_id}/repo"
+        else:
+            # Fallback: assume ./data is in current directory
+            host_repo_path = f"./data/workspaces/{instance_id}/repo"
+            logger.warning("HOST_PROJECT_DIR not set, using relative path for volume mount")
+
+        # Clean up any existing workspace
+        if container_workspace.exists():
+            shutil.rmtree(container_workspace)
+        container_workspace.mkdir(parents=True)
+
+        # Clone the repository
+        repo_url = f"https://github.com/{repo}.git"
+        logger.info(f"Cloning {repo_url} to {repo_dir}")
+
+        result = subprocess.run(
+            ["git", "clone", "--depth", "100", repo_url, str(repo_dir)],
+            capture_output=True,
+            text=True,
+            timeout=300,  # 5 minute timeout for clone
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"Failed to clone repo: {result.stderr}")
+
+        # Checkout the specific commit
+        logger.info(f"Checking out commit {base_commit}")
+        result = subprocess.run(
+            ["git", "checkout", base_commit],
+            cwd=str(repo_dir),
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            # Try fetching more history if shallow clone didn't include the commit
+            subprocess.run(["git", "fetch", "--unshallow"], cwd=str(repo_dir), capture_output=True)
+            result = subprocess.run(
+                ["git", "checkout", base_commit],
+                cwd=str(repo_dir),
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"Failed to checkout commit: {result.stderr}")
+
+        # Remove .git directory to prevent embedded repo issues
+        # The workspace is a snapshot, not a live git repo
+        git_dir = repo_dir / ".git"
+        if git_dir.exists():
+            shutil.rmtree(git_dir)
+            logger.info(f"Removed .git directory from workspace")
+
+        logger.info(f"Workspace ready: container={repo_dir}, host={host_repo_path}")
+        return repo_dir, host_repo_path
+
+    def _extract_patch_from_host(self, repo_dir: Path) -> str:
+        """
+        Extract git diff from the host directory after agent finishes.
+
+        This runs on the HOST, not in the container, so we have full access.
+        """
+        import subprocess
+
+        try:
+            # Stage all changes
+            subprocess.run(
+                ["git", "add", "-A"],
+                cwd=str(repo_dir),
+                capture_output=True,
+                text=True,
+            )
+
+            # Get the diff of staged changes
+            result = subprocess.run(
+                ["git", "diff", "--cached"],
+                cwd=str(repo_dir),
+                capture_output=True,
+                text=True,
+            )
+
+            patch = result.stdout.strip()
+            logger.info(f"Extracted patch from host: {len(patch)} chars")
+            return patch
+
+        except Exception as e:
+            logger.warning(f"Failed to extract patch from host: {e}")
+            return ""
 
     async def solve(
         self,
@@ -180,6 +305,22 @@ class OpenHandsAgent:
 
         logger.info(f"Starting OpenHands agent for {instance_id} (temp={temperature})")
 
+        # Clean up any stale container from previous runs
+        container_name = f"openhands-runtime-{instance_id}"
+        self._cleanup_stale_container(container_name)
+
+        # Setup workspace with pre-cloned repo (shim)
+        container_repo_dir = None
+        host_repo_path = None
+        if repo and base_commit:
+            try:
+                container_repo_dir, host_repo_path = self._setup_workspace(instance_id, repo, base_commit)
+            except Exception as e:
+                logger.error(f"Failed to setup workspace: {e}")
+                result.error = f"Workspace setup failed: {e}"
+                result.exit_reason = "error"
+                return result
+
         try:
             # Import OpenHands components
             from openhands.core.config import OpenHandsConfig, LLMConfig, SandboxConfig
@@ -192,10 +333,11 @@ class OpenHandsAgent:
             from openhands.events.action import MessageAction
             from openhands.events.observation import AgentStateChangedObservation
 
-            # Configure OpenHands
-            config = self._create_config(instance_id, temperature)
+            # Configure OpenHands (using pre-built runtime with mounted workspace)
+            # Use HOST path for volume mount (sibling container pattern)
+            config = self._create_config(instance_id, temperature, host_repo_path)
 
-            # Get the SWE-bench Docker image name
+            # Get the SWE-bench Docker image name (for reward collection only)
             image_name = self._get_swebench_image(instance_id)
 
             # Create LLM registry and conversation stats
@@ -208,14 +350,17 @@ class OpenHandsAgent:
             runtime = create_runtime(config, llm_registry=llm_registry, sid=instance_id)
 
             try:
-                # Connect the runtime (async)
-                await runtime.connect()
+                # Connect the runtime (async) - with timeout to prevent hanging
+                logger.info("Connecting to runtime...")
+                await asyncio.wait_for(runtime.connect(), timeout=120)
 
-                # Build the instruction prompt
+                # Build the instruction prompt (workspace is already set up)
                 instruction = self._build_instruction(
                     problem_statement=problem_statement,
                     repo=repo,
+                    base_commit=base_commit,
                     hints_text=hints_text,
+                    workspace_ready=container_repo_dir is not None,
                 )
 
                 # Create initial message action
@@ -233,8 +378,12 @@ class OpenHandsAgent:
                     timeout=self.timeout_seconds,
                 )
 
-                # Extract patch from runtime
-                result.patch = await self._extract_patch(runtime)
+                # Extract patch from container's perspective of the shared directory
+                # (container_repo_dir points to /home/ray/app/data/workspaces/.../repo)
+                if container_repo_dir:
+                    result.patch = self._extract_patch_from_host(container_repo_dir)
+                else:
+                    result.patch = await self._extract_patch(runtime)
                 result.num_iterations = state.iteration
                 result.trajectory = self._extract_trajectory(state)
 
@@ -242,8 +391,10 @@ class OpenHandsAgent:
                 if state.agent_state.name == "finished":
                     result.exit_reason = "agent_finished"
                     result.success = True
-                elif state.iteration >= self.max_iterations:
+                elif state.iteration is not None and state.iteration >= self.max_iterations:
                     result.exit_reason = "max_iterations"
+                elif state.agent_state.name == "error":
+                    result.exit_reason = "error"
                 else:
                     result.exit_reason = "unknown"
 
@@ -256,10 +407,15 @@ class OpenHandsAgent:
                 # Clean up runtime (synchronous)
                 runtime.close()
 
-        except asyncio.TimeoutError:
-            result.error = f"Timeout after {self.timeout_seconds}s"
+        except asyncio.TimeoutError as e:
+            # Determine what timed out based on context
+            if "runtime" in str(e).lower() or result.num_iterations == 0:
+                result.error = "Timeout connecting to runtime (120s)"
+                logger.error(f"Runtime connect timeout for {instance_id}")
+            else:
+                result.error = f"Agent timeout after {self.timeout_seconds}s"
+                logger.error(f"Agent timeout for {instance_id}")
             result.exit_reason = "timeout"
-            logger.error(f"Agent timeout for {instance_id}")
 
         except ImportError as e:
             # OpenHands not installed - FAIL explicitly, don't fake success
@@ -269,14 +425,16 @@ class OpenHandsAgent:
             logger.error(f"FATAL: OpenHands not available for {instance_id}: {e}")
 
         except Exception as e:
+            import traceback
             result.error = str(e)
             result.exit_reason = "error"
             logger.error(f"Agent error for {instance_id}: {e}")
+            logger.error(f"Traceback: {traceback.format_exc()}")
 
         result.duration_seconds = time.time() - start_time
         return result
 
-    def _create_config(self, instance_id: str, temperature: float) -> "OpenHandsConfig":
+    def _create_config(self, instance_id: str, temperature: float, host_repo_path: Optional[str] = None) -> "OpenHandsConfig":
         """Create OpenHands configuration with Gemini."""
         from openhands.core.config import OpenHandsConfig, LLMConfig, SandboxConfig
 
@@ -291,10 +449,32 @@ class OpenHandsAgent:
         )
 
         # Sandbox configuration
+        # Use pre-built OpenHands runtime to skip the build step.
+        # The build fails on Debian Trixie due to missing libgl1-mesa-glx package.
+        container_name = f"openhands-runtime-{instance_id}"
+
+        # Build volume mount string if host_repo_path is provided
+        # Format: "host_path:container_path" or "host_path:container_path:rw"
+        # This is the HOST path that Docker will mount to the sibling container
+        volumes_str = None
+        if host_repo_path:
+            # Mount the pre-cloned repo to /workspace in the container
+            volumes_str = f"{host_repo_path}:/workspace"
+            logger.info(f"Mounting workspace volume: {volumes_str}")
+
         sandbox_config = SandboxConfig(
-            base_container_image=self._get_swebench_image(instance_id),
+            # Use pre-built runtime image - skips the build entirely
+            runtime_container_image="ghcr.io/all-hands-ai/runtime:0.57-nikolaik",
             timeout=self.timeout_seconds,
             use_host_network=False,
+            # Keep runtime alive after controller finishes so we can extract patch
+            keep_runtime_alive=True,
+            # Connect to runtime container by name on shared network
+            local_runtime_url=f"http://{container_name}",
+            # Mount the pre-cloned workspace if provided
+            volumes=volumes_str,
+            # Start container on ray-swe-rl network for DNS resolution
+            docker_runtime_kwargs={"network": "ray-swe-rl"},
         )
 
         # OpenHands configuration (replaces old AppConfig)
@@ -340,15 +520,16 @@ class OpenHandsAgent:
                 pass
 
             # Build the image (requires BuildKit for --mount)
+            # Use 'docker buildx build' which always uses BuildKit
             logger.info(f"Building local image from {dockerfile_path}")
             try:
                 import subprocess
                 result = subprocess.run(
-                    ["docker", "build", "-t", local_image_name, "-f", "Dockerfile", "."],
+                    ["docker", "buildx", "build", "-t", local_image_name, "-f", "Dockerfile", "--load", "."],
                     cwd=str(task_dir),
                     capture_output=True,
                     text=True,
-                    env={**os.environ, "DOCKER_BUILDKIT": "1"},
+                    timeout=600,  # 10 minute timeout for build
                 )
                 if result.returncode == 0:
                     logger.info(f"Built local image: {local_image_name}")
@@ -367,7 +548,9 @@ class OpenHandsAgent:
         self,
         problem_statement: str,
         repo: Optional[str] = None,
+        base_commit: Optional[str] = None,
         hints_text: Optional[str] = None,
+        workspace_ready: bool = False,
     ) -> str:
         """Build the instruction prompt for the agent."""
         parts = [
@@ -391,14 +574,60 @@ class OpenHandsAgent:
                 hints_text,
             ])
 
+        if workspace_ready:
+            # Workspace is pre-cloned and mounted at /workspace
+            parts.extend([
+                "",
+                "## Workspace",
+                "The repository has already been cloned and is available at `/workspace`.",
+                f"It is checked out at commit `{base_commit}`.",
+                "You can start working on the bug immediately.",
+            ])
+        else:
+            # Need to clone manually
+            parts.extend([
+                "",
+                "## Setup",
+                "First, clone the repository and check out the correct commit:",
+            ])
+            if repo and base_commit:
+                parts.extend([
+                    "```bash",
+                    f"cd /workspace",
+                    f"git clone https://github.com/{repo}.git repo",
+                    f"cd repo",
+                    f"git checkout {base_commit}",
+                    "```",
+                ])
+            else:
+                parts.extend([
+                    "(The repository should already be available in the workspace)",
+                ])
+
         parts.extend([
             "",
             "## Instructions",
-            "1. First, explore the codebase to understand the structure",
-            "2. Read the relevant files to understand the bug",
-            "3. Make minimal changes to fix the bug",
-            "4. Test your changes if possible",
-            "5. When done, your changes will be extracted as a git diff",
+        ])
+
+        if workspace_ready:
+            parts.extend([
+                "1. The repository is already at `/workspace` - start exploring the codebase",
+                "2. Read the relevant files to understand the bug",
+                "3. Make minimal changes to fix the bug",
+                "4. Test your changes if possible",
+                "5. When done, your changes will be extracted as a git diff",
+            ])
+        else:
+            parts.extend([
+                "1. Clone the repository and checkout the specified commit (see Setup above)",
+                "2. Explore the codebase to understand the structure",
+                "3. Read the relevant files to understand the bug",
+                "4. Make minimal changes to fix the bug",
+                "5. Test your changes if possible",
+                "6. When done, your changes will be extracted as a git diff",
+            ])
+
+        parts.extend([
             "",
             "Remember: Make minimal, focused changes. Don't refactor unrelated code.",
         ])
@@ -408,13 +637,32 @@ class OpenHandsAgent:
     async def _extract_patch(self, runtime) -> str:
         """Extract git diff from the runtime container."""
         try:
-            # Run git diff in the container
-            obs = await runtime.run_action(
-                {"action": "run", "args": {"command": "git diff", "thought": ""}}
-            )
+            from openhands.events.action import CmdRunAction
+
+            # First stage all changes, then get diff
+            # The agent clones the repo to /workspace/repo
+            stage_action = CmdRunAction(command="cd /workspace/repo && git add -A 2>/dev/null || true")
+            runtime.run_action(stage_action)
+
+            # Get the diff of staged changes
+            action = CmdRunAction(command="cd /workspace/repo && git diff --cached 2>/dev/null || echo ''")
+            obs = runtime.run_action(action)  # Synchronous call
             if hasattr(obs, "content"):
-                return obs.content.strip()
+                content = obs.content.strip()
+                # Check if we got an error instead of a diff
+                if content.startswith("warning:") or content.startswith("usage:") or "fatal:" in content:
+                    logger.warning(f"git diff returned error: {content[:200]}")
+                    return ""
+                return content
             return ""
+        except ConnectionRefusedError as e:
+            logger.warning(f"Runtime disconnected before patch extraction: {e}")
+            return ""
+        except OSError as e:
+            if e.errno == 111:  # Connection refused
+                logger.warning(f"Runtime disconnected before patch extraction: {e}")
+                return ""
+            raise
         except Exception as e:
             logger.warning(f"Failed to extract patch: {e}")
             return ""

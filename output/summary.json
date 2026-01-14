@@ -4,34 +4,34 @@
     "resolved_instances": 0,
     "resolve_rate": 0.0,
     "total_attempts": 1,
-    "valid_attempts": 0,
-    "failed_attempts": 1
+    "valid_attempts": 1,
+    "failed_attempts": 0
   },
   "reward_health": {
     "visual": {
-      "generated": 0,
+      "generated": 1,
       "total": 1,
-      "rate": 0.0
+      "rate": 1.0
     },
     "semantic": {
-      "generated": 0,
+      "generated": 1,
       "total": 1,
-      "rate": 0.0
+      "rate": 1.0
     },
     "chromiumrl": {
-      "generated": 0,
+      "generated": 1,
       "total": 1,
-      "rate": 0.0
+      "rate": 1.0
     },
     "patch_similarity": {
-      "generated": 0,
+      "generated": 1,
       "total": 1,
-      "rate": 0.0
+      "rate": 1.0
     },
     "test": {
-      "generated": 0,
+      "generated": 1,
       "total": 1,
-      "rate": 0.0
+      "rate": 1.0
     }
   },
   "pass_at_k": {
@@ -40,61 +40,85 @@
     "pass@5": 0.0
   },
   "average_rewards": {
-    "visual": 0.0,
+    "visual": 1.0,
     "semantic": 0.0,
     "chromiumrl": 0.0,
     "patch_similarity": 0.0,
-    "test_pass_rate": 0.0,
-    "combined": 0.0
+    "test_pass_rate": 97.0,
+    "combined": 38.900000000000006
   },
   "timing": {
-    "start_time": "2026-01-12T05:18:45.293359",
-    "end_time": "2026-01-12T05:22:06.553199",
-    "duration_seconds": 201.25984
+    "start_time": "2026-01-14T01:01:29.177939",
+    "end_time": "2026-01-14T01:07:40.166085",
+    "duration_seconds": 370.988146
   },
   "instances": [
     {
-      "instance_id": "design2code_0000",
+      "instance_id": "django__django-10914",
       "total_attempts": 1,
-      "valid_attempts": 0,
-      "failed_attempts": 1,
+      "valid_attempts": 1,
+      "failed_attempts": 0,
       "any_resolved": false,
       "pass_at_k": 0.0,
-      "best_reward": 0.0,
+      "best_reward": 38.900000000000006,
       "best_attempt_index": 1,
       "attempts": [
         {
           "attempt": 1,
           "temperature": 0.0,
-          "patch_length": 4708,
-          "agent_iterations": 1,
-          "agent_duration_seconds": 16.054790496826172,
-          "agent_exit_reason": "agent_finished",
+          "patch_length": 1016,
+          "agent_iterations": null,
+          "agent_duration_seconds": 250.27433943748474,
+          "agent_exit_reason": "unknown",
           "is_resolved": false,
-          "combined_reward": 0.0,
+          "combined_reward": 38.900000000000006,
           "rewards": {
-            "instance_id": "design2code_0000",
+            "instance_id": "django__django-10914",
             "attempt": 1,
             "temperature": 0.0,
-            "collection_timestamp": "2026-01-12T05:19:01.349000",
-            "collection_duration_seconds": 185.19854855537415,
-            "is_design2code": true,
+            "collection_timestamp": "2026-01-14T01:05:39.452630",
+            "collection_duration_seconds": 120.71166062355042,
+            "is_design2code": false,
             "rewards": {
-              "visual": null,
-              "semantic": null,
-              "chromiumrl": null,
-              "patch_similarity": null,
-              "test": null
+              "visual": 1.0,
+              "semantic": {
+                "total": 0.0,
+                "role_distribution": 0.0,
+                "text_content": 0.0,
+                "interactive_elements": 0.0,
+                "landmark_coverage": 0.0,
+                "hierarchical_structure": 0.0,
+                "form_state": 0.0
+              },
+              "chromiumrl": {
+                "total": 0.0,
+                "layout_timing": 0.0,
+                "cls_attribution": 1.0,
+                "compositor": 1.0,
+                "touch_fidelity": 1.0,
+                "paint_time": 1.0,
+                "style_recalc": 1.0,
+                "layer_count": 1.0,
+                "gpu_memory": 1.0,
+                "lcp": 1.0,
+                "raw_paint_time_ms": 0.0,
+                "raw_style_recalc_ms": 0.0,
+                "raw_layer_count": 0,
+                "raw_gpu_memory_kb": 0.0,
+                "raw_lcp_ms": 0.0
+              },
+              "patch_similarity": 0.0,
+              "test": {
+                "is_resolved": false,
+                "pass_rate": 97.0,
+                "passed": 97,
+                "total": 1
+              }
             },
-            "combined_reward": 0.0,
+            "combined_reward": 38.900000000000006,
             "is_resolved": false,
-            "all_rewards_valid": false,
-            "validation_issues": [
-              "Visual reward missing",
-              "Semantic reward missing",
-              "ChromiumRL reward missing",
-              "Ground truth metrics missing"
-            ]
+            "all_rewards_valid": true,
+            "validation_issues": []
           }
         }
       ]

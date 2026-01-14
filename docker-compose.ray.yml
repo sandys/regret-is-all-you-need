@@ -63,6 +63,8 @@ services:
       - WANDB_API_KEY=${WANDB_API_KEY:-}
       - CDP_URL=ws://android-sidecar-0:9224
       - ANDROID_CONTAINER=android-sidecar-0
+      # Host project directory for sibling container volume mounts
+      - HOST_PROJECT_DIR=${PWD}
     depends_on:
       android-sidecar-0:
         condition: service_healthy
@@ -70,6 +72,45 @@ services:
       - ray-swe-rl
     healthcheck:
       test: ["CMD", "ray", "status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ============================================
+  # NodeManager Daemon
+  # ============================================
+  # Async Docker capacity manager for Ray workers (FastAPI + aiodocker)
+  # Manages worker container lifecycle, health checks, and reconciliation
+  nodemanager:
+    build:
+      context: .
+      dockerfile: Dockerfile.ray-worker
+    container_name: nodemanager
+    hostname: nodemanager
+    command: >
+      bash -c "
+        python -m swe_rl.nodemanager.api
+      "
+    ports:
+      - "8300:8300"      # NodeManager API
+    volumes:
+      # Docker socket for managing worker containers
+      - /var/run/docker.sock:/var/run/docker.sock
+      # State persistence
+      - ./data/nodemanager:/home/ray/app/data/nodemanager
+    environment:
+      - NODEMANAGER_HOST=0.0.0.0
+      - NODEMANAGER_PORT=8300
+      - DOCKER_NETWORK=ray-swe-rl
+      - RAY_HEAD_ADDRESS=ray-head:6379
+      - MAX_WORKERS=10
+      - STATE_FILE=/home/ray/app/data/nodemanager/state.json
+    group_add:
+      - "${DOCKER_GID:-118}"
+    networks:
+      - ray-swe-rl
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8300/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -101,8 +142,11 @@ services:
       - DOCKER_BUILDKIT=1
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
       - HOST_PROJECT_DIR=${PWD}
+      - NODEMANAGER_URL=http://nodemanager:8300
     depends_on:
       ray-head:
+        condition: service_healthy
+      nodemanager:
         condition: service_healthy
     networks:
       - ray-swe-rl
@@ -128,11 +172,13 @@ services:
       - ./data:/home/ray/app/data
       - ./output:/home/ray/app/output
       - ./secrets:/home/ray/app/secrets:ro
+      # Mount source code for development (avoid rebuilding)
+      - ./swe_rl:/home/ray/app/swe_rl:ro
     environment:
       - RAY_ADDRESS=ray-head:6379
       - RAY_NAMESPACE=skyrl
-      - CDP_URL=http://android-world:9224
-      - ANDROID_CONTAINER=android-world
+      - CDP_URL=http://android-sidecar-0:9224
+      - ANDROID_CONTAINER=android-sidecar-0
       - DOCKER_NETWORK=ray-swe-rl
       - SWE_RL_TASKS_DIR=/home/ray/app/tasks
       - DOCKER_BUILDKIT=1
@@ -174,6 +220,8 @@ services:
       - SWE_RL_TASKS_DIR=/home/ray/app/tasks
       - DOCKER_BUILDKIT=1
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
+      # Host project directory for sibling container volume mounts
+      - HOST_PROJECT_DIR=${PWD}
     depends_on:
       ray-head:
         condition: service_healthy

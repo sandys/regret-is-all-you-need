@@ -23,7 +23,6 @@ from swe_rl.rollout.config import RolloutConfig
 from swe_rl.rollout.env_actor import EnvActor, EnvState
 from swe_rl.rollout.env_master import EnvMaster, MasterState
 from swe_rl.rollout.inference_router import InferenceRouter
-from swe_rl.rollout.node_manager import NodeManager
 from swe_rl.rollout.policy_backend import create_backend, PolicyBackend
 from swe_rl.rollout.trainer_actor import TrainerActor
 
@@ -86,9 +85,6 @@ class RolloutCoordinator:
 
         # Node to env mapping
         self.node_to_envs: Dict[str, List[int]] = {}
-
-        # NodeManager handles (per-node infrastructure observability)
-        self._node_managers: Dict[str, "ray.actor.ActorHandle"] = {}
 
         # Legacy local references (for non-Ray testing)
         self.master: Optional[EnvMaster] = None
@@ -294,11 +290,7 @@ class RolloutCoordinator:
 
         self.metrics.total_envs = env_id
 
-        # 5. Create NodeManagers for infrastructure observability (if enabled)
-        if self.config.node_manager_enabled:
-            self._create_node_managers(nodes)
-
-        # 6. Start routers
+        # 5. Start routers
         # Get router handles from master and start them
         for node_id in self.node_to_envs.keys():
             try:
@@ -392,114 +384,6 @@ class RolloutCoordinator:
         for env_id in self.env_actors:
             self.master.worker_ready(env_id)
 
-    def _create_node_managers(self, nodes: List[NodeInfo]) -> None:
-        """
-        Create NodeManager actors for infrastructure observability.
-
-        Per GAPS-ROLLOUT.md: NodeManagers provide visibility into Docker/emulator
-        health that Ray Dashboard cannot see natively.
-
-        Creates one NodeManager per android-sidecar container (not per Ray node).
-
-        Args:
-            nodes: List of discovered nodes (used for reference only)
-        """
-        # Create one NodeManager per android-sidecar container
-        num_sidecars = self.config.num_android_sidecars
-        logger.info(f"Creating {num_sidecars} NodeManager(s) for android-sidecar containers")
-
-        for i in range(num_sidecars):
-            # Container name follows convention: android-sidecar-{index}
-            container_name = f"android-sidecar-{i}"
-            cdp_url = f"http://{container_name}:9224"
-
-            try:
-                # Kill existing NodeManager if any
-                actor_name = f"node_manager_{i}"
-                try:
-                    existing = ray.get_actor(actor_name, namespace=self.config.ray_namespace)
-                    logger.info(f"Killing existing {actor_name}")
-                    ray.kill(existing)
-                except ValueError:
-                    pass  # Actor doesn't exist
-
-                # Create NodeManager for this sidecar
-                manager = NodeManager.options(
-                    name=actor_name,
-                    lifetime="detached",
-                    namespace=self.config.ray_namespace,
-                ).remote(
-                    node_id=f"node_{i}",
-                    container_name=container_name,
-                    cdp_url=cdp_url,
-                    health_check_interval_s=self.config.node_manager_health_check_interval_s,
-                    log_tail_lines=self.config.node_manager_log_tail_lines,
-                )
-
-                # Start monitoring
-                manager.start.remote()
-
-                self._node_managers[f"node_{i}"] = manager
-                logger.info(f"Created NodeManager for {container_name}")
-
-            except Exception as e:
-                logger.warning(f"Failed to create NodeManager for sidecar {i}: {e}")
-
-    async def restart_node_emulator(self, node_id: str, timeout: int = 60) -> bool:
-        """
-        Restart the Android emulator on a specific node.
-
-        Useful for recovering from emulator hangs or crashes.
-
-        Args:
-            node_id: Node identifier (e.g., "node_0")
-            timeout: Restart timeout in seconds
-
-        Returns:
-            True if restart succeeded
-        """
-        manager = self._node_managers.get(node_id)
-        if manager is None:
-            logger.warning(f"No NodeManager found for {node_id}")
-            return False
-
-        try:
-            result = await manager.restart_emulator.remote(timeout)
-            return ray.get(result)
-        except Exception as e:
-            logger.error(f"Failed to restart emulator on {node_id}: {e}")
-            return False
-
-    def get_node_health(self, node_id: str) -> Optional[Dict[str, Any]]:
-        """
-        Get health status for a node's emulator.
-
-        Args:
-            node_id: Node identifier
-
-        Returns:
-            Health status dict or None
-        """
-        manager = self._node_managers.get(node_id)
-        if manager is None:
-            return None
-
-        try:
-            return ray.get(manager.get_health.remote())
-        except Exception as e:
-            logger.warning(f"Failed to get health for {node_id}: {e}")
-            return None
-
-    def get_all_node_health(self) -> Dict[str, Any]:
-        """Get health status for all nodes."""
-        health = {}
-        for node_id, manager in self._node_managers.items():
-            try:
-                health[node_id] = ray.get(manager.get_health.remote())
-            except Exception as e:
-                health[node_id] = {"error": str(e)}
-        return health
-
     def stop(self) -> None:
         """Stop the rollout system."""
         if not self._started:
@@ -510,16 +394,6 @@ class RolloutCoordinator:
         use_ray = self._ray_initialized and ray.is_initialized()
 
         if use_ray:
-            # Stop NodeManagers
-            for node_id, manager in self._node_managers.items():
-                try:
-                    ray.get(manager.stop.remote())
-                    ray.kill(manager)
-                    logger.debug(f"Stopped NodeManager for {node_id}")
-                except Exception as e:
-                    logger.warning(f"Error stopping NodeManager {node_id}: {e}")
-            self._node_managers.clear()
-
             # Kill Ray actors
             try:
                 if self._master_handle:
@@ -612,9 +486,6 @@ class RolloutCoordinator:
                     stats["envs"] = {}
                 except Exception as e:
                     pass
-
-            # Get NodeManager health stats
-            stats["node_health"] = self.get_all_node_health()
 
         else:
             # Local mode: use local references

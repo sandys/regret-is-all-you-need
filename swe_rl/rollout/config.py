@@ -96,12 +96,6 @@ class RolloutConfig:
     execute_queue_size: int = 2
     eval_queue_size: int = 2
 
-    # NodeManager settings (infrastructure observability)
-    node_manager_enabled: bool = True
-    node_manager_health_check_interval_s: float = 30.0
-    node_manager_log_tail_lines: int = 100
-    num_android_sidecars: int = 1  # Number of android-sidecar-{i} containers running
-
     # Output paths
     output_dir: str = "/home/ray/app/output"
     trajectory_subdir: str = "trajectories"
@@ -199,15 +193,6 @@ class RolloutConfig:
         if self.eval_queue_size <= 0:
             raise ValueError(
                 f"eval_queue_size must be > 0, got {self.eval_queue_size}"
-            )
-        # NodeManager validation
-        if self.node_manager_health_check_interval_s <= 0:
-            raise ValueError(
-                f"node_manager_health_check_interval_s must be > 0, got {self.node_manager_health_check_interval_s}"
-            )
-        if self.node_manager_log_tail_lines < 0:
-            raise ValueError(
-                f"node_manager_log_tail_lines must be >= 0, got {self.node_manager_log_tail_lines}"
             )
 
     @classmethod
@@ -487,10 +472,6 @@ class RolloutConfig:
             screenshot_queue_size=ns.screenshot_queue_size,
             execute_queue_size=ns.execute_queue_size,
             eval_queue_size=ns.eval_queue_size,
-            node_manager_enabled=ns.node_manager_enabled,
-            node_manager_health_check_interval_s=ns.node_manager_health_check_interval_s,
-            node_manager_log_tail_lines=ns.node_manager_log_tail_lines,
-            num_android_sidecars=ns.num_android_sidecars,
             output_dir=ns.output_dir,
             vllm_url=ns.vllm_url,
             cdp_url=ns.cdp_url,
@@ -523,10 +504,6 @@ class RolloutConfig:
             "screenshot_queue_size": self.screenshot_queue_size,
             "execute_queue_size": self.execute_queue_size,
             "eval_queue_size": self.eval_queue_size,
-            "node_manager_enabled": self.node_manager_enabled,
-            "node_manager_health_check_interval_s": self.node_manager_health_check_interval_s,
-            "node_manager_log_tail_lines": self.node_manager_log_tail_lines,
-            "num_android_sidecars": self.num_android_sidecars,
             "output_dir": self.output_dir,
             "trajectory_subdir": self.trajectory_subdir,
             "vllm_url": self.vllm_url,

@@ -472,6 +472,7 @@ class RewardCollector:
         repo: str,
         serve_cmd: Optional[str] = None,
         serve_port: int = 8000,
+        visual_test_url: Optional[str] = None,
         attempt: int = 1,
         temperature: float = 0.0,
     ) -> RewardBundle:
@@ -549,6 +550,7 @@ class RewardCollector:
                     repo=repo,
                     serve_cmd=serve_cmd,
                     serve_port=serve_port,
+                    visual_test_url=visual_test_url,
                     attempt=attempt,
                 )
                 bundle.visual = visual
@@ -674,6 +676,7 @@ class RewardCollector:
         repo: str,
         serve_cmd: Optional[str],
         serve_port: int,
+        visual_test_url: Optional[str],
         attempt: int,
     ) -> Tuple[Optional[float], Optional[SemanticReward], Optional[ChromiumRLReward]]:
         """Collect visual, semantic, and ChromiumRL rewards."""
@@ -689,10 +692,13 @@ class RewardCollector:
             await verify_chromiumrl_available(self._cdp)
             chromiumrl_logger.info("ChromiumRL domain verified available")
 
-            # If no serve_cmd, skip visual rewards (non-web task)
+            # If no serve_cmd or no visual_test_url, skip visual rewards (non-web task)
             if not serve_cmd:
                 logger.warning(f"No serve_cmd for {instance_id}, skipping visual rewards")
-                # Return default values
+                return 1.0, SemanticReward(), ChromiumRLReward()
+
+            if not visual_test_url:
+                logger.warning(f"No visual_test_url for {instance_id}, skipping visual rewards")
                 return 1.0, SemanticReward(), ChromiumRLReward()
 
             # Create task containers (gold and patched)
@@ -758,9 +764,24 @@ class RewardCollector:
             container = self.docker_client.containers.get(self.android_container_name)
             container.restart()
 
-            # Wait for healthy
-            logger.info(f"Waiting {self.emulator_warmup_seconds}s for emulator warmup...")
-            await asyncio.sleep(self.emulator_warmup_seconds)
+            # Wait for container to become healthy (max 180s)
+            max_wait = 180
+            start_time = asyncio.get_event_loop().time()
+            logger.info(f"Waiting up to {max_wait}s for emulator to become healthy...")
+
+            while True:
+                elapsed = asyncio.get_event_loop().time() - start_time
+                if elapsed > max_wait:
+                    logger.warning(f"Emulator did not become healthy after {max_wait}s, proceeding anyway")
+                    break
+
+                container.reload()
+                health = container.attrs.get("State", {}).get("Health", {}).get("Status", "unknown")
+                if health == "healthy":
+                    logger.info(f"Emulator healthy after {elapsed:.1f}s")
+                    break
+
+                await asyncio.sleep(5)
 
             # Reset CDP client
             if self._cdp:
@@ -897,15 +918,16 @@ class RewardCollector:
                 pass
 
             # Build the image (requires BuildKit for --mount)
+            # Use 'docker buildx build' which always uses BuildKit
             logger.info(f"Building local image from {dockerfile_path}")
             try:
                 import subprocess
                 result = subprocess.run(
-                    ["docker", "build", "-t", local_image_name, "-f", "Dockerfile", "."],
+                    ["docker", "buildx", "build", "-t", local_image_name, "-f", "Dockerfile", "--load", "."],
                     cwd=str(task_dir),
                     capture_output=True,
                     text=True,
-                    env={**os.environ, "DOCKER_BUILDKIT": "1"},
+                    timeout=600,  # 10 minute timeout for build
                 )
                 if result.returncode == 0:
                     logger.info(f"Built local image: {local_image_name}")

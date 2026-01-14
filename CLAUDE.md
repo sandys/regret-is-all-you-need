@@ -62,11 +62,11 @@ hostname
 
 ## CRITICAL: Rebuild Container After Code Changes
 
-**After modifying ANY code in `swe_rl/`, you MUST rebuild the container before testing.**
+**After modifying ANY code in `swe_rl/`, you MUST rebuild ALL containers before testing.**
 
 ```bash
-# ALWAYS run this after code changes:
-docker compose -f docker-compose.ray.yml --profile standalone build ray-worker
+# MANDATORY - Run this after ANY code changes:
+docker compose -f docker-compose.ray.yml --profile standalone build
 
 # Then run:
 ./scripts/run_all_tasks.sh --task django__django-10914
@@ -79,6 +79,93 @@ docker compose -f docker-compose.ray.yml --profile standalone build ray-worker
 - Source code is copied INTO the container at build time
 - Host code changes are NOT reflected in running containers
 - You MUST explicitly rebuild to pick up changes
+
+---
+
+## CRITICAL: Validate Docker Image Freshness Before Any Run
+
+**Before ANY trial run, debug session, or test execution, you MUST verify the Docker image contains the latest code.**
+
+This is a mandatory validation step:
+1. **ALWAYS** run `docker compose -f docker-compose.ray.yml --profile standalone build` before debugging
+2. **NEVER** assume the existing image is up-to-date
+3. **NEVER** skip the build step to "save time"
+
+### Verification Checklist (Before Every Docker Run)
+
+```bash
+# Step 1: ALWAYS rebuild (even if you think nothing changed)
+docker compose -f docker-compose.ray.yml --profile standalone build
+
+# Step 2: Verify the build completed successfully (exit code 0)
+echo $?  # Must be 0
+
+# Step 3: Now you may run tests/debug
+docker compose -f docker-compose.ray.yml --profile standalone run ray-worker ...
+```
+
+### Why This Validation Is Mandatory
+
+1. **Silent failures**: Running stale code produces misleading results with no warning
+2. **Wasted debugging**: You may spend hours debugging code that isn't even running
+3. **False confidence**: Tests may pass/fail based on old code, not your changes
+4. **Untraceable bugs**: Issues may appear fixed or broken due to stale state
+
+**Rule:** If you haven't run `build` in the current session, assume the image is stale
+
+---
+
+## CRITICAL: Always Rebuild the FULL Stack - Never Individual Containers
+
+**NEVER rebuild individual containers. ALWAYS rebuild the entire stack.**
+
+```bash
+# CORRECT - Rebuild the FULL stack:
+docker compose -f docker-compose.ray.yml --profile standalone build
+
+# WRONG - Never rebuild individual containers:
+docker compose -f docker-compose.ray.yml --profile standalone build ray-worker
+docker compose -f docker-compose.ray.yml build ray-head
+docker build -t rollout-ray-worker .
+```
+
+### Why Individual Rebuilds Are Forbidden
+
+1. **Dependency drift**: Containers share code and dependencies; rebuilding one leaves others stale
+2. **Inconsistent state**: ray-worker, ray-head, nodemanager all share `swe_rl/` code
+3. **Silent breakage**: An individually rebuilt container may work, but break when interacting with stale siblings
+4. **False confidence**: Tests may pass in one container while others have old code
+
+### The Only Valid Build Command
+
+```bash
+docker compose -f docker-compose.ray.yml --profile standalone build
+```
+
+This rebuilds ALL containers in the stack:
+- `ray-worker`
+- `ray-worker-0`
+- `ray-head`
+- `android-world`
+- `android-sidecar-0`
+- `nodemanager`
+
+### If Build Fails
+
+If the full stack build fails, you MUST fix the issue before proceeding:
+
+1. **Read the error message carefully** - identify which container/step failed
+2. **Fix the root cause** - don't try to work around by building individual containers
+3. **Re-run the full build** - verify ALL containers build successfully
+4. **Never proceed with partial builds** - a partial build is worse than no build
+
+```bash
+# If build fails, fix the issue and retry:
+docker compose -f docker-compose.ray.yml --profile standalone build
+
+# Verify exit code is 0:
+echo $?  # Must be 0 before proceeding
+```
 
 ---
 

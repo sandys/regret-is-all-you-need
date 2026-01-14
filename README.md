@@ -1,206 +1,154 @@
-# SWE-RL: Reinforcement Learning for Code with Rich Reward Signals
+# SWE-RL: Dense Reward Signals for Training Code Agents
 
-## The Problem
+## The Problem: RL for Code is Blocked by Sparse Rewards
 
-Training AI agents to fix real software bugs is hard. The traditional approach—running tests and checking pass/fail—gives you a **sparse, binary reward signal**. Most agent attempts fail completely, providing no gradient toward better solutions. An agent that's 90% correct gets the same reward (zero) as one that's completely wrong.
-
-This makes RL training inefficient:
-- **Sparse rewards** → slow learning, high variance
-- **No partial credit** → can't learn from "almost right" attempts
-- **Binary feedback** → no signal for incremental improvement
-
-## Our Approach: Multi-Signal Rewards from Browser Observation
-
-Instead of just running tests, we **observe the agent's work through a real browser** and extract multiple reward signals:
-
-| Signal | What It Captures | Why It Helps |
-|--------|------------------|--------------|
-| **Visual (SSIM)** | Does the output LOOK right? | Catches rendering issues test might miss |
-| **Semantic** | Does the accessibility tree match? | Structural correctness independent of styling |
-| **ChromiumRL** | Is the page responsive? Fast? | Performance matters for user experience |
-| **Patch Similarity** | How close to the gold solution? | Smooth gradient toward correct answer |
-| **Test Outcome** | Did tests pass? | Ground truth, but sparse |
-
-The hypothesis: **Richer reward signals provide smoother gradients for RL training.** A patch that renders correctly but fails one test gets partial credit, not zero. This should enable faster, more stable training.
-
-## How It Works
+Current code agents (SWE-agent, Devin, OpenHands) rely on prompting and fine-tuning. RL training remains largely unexplored because **reward signals are sparse and binary**:
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           SWE-RL Architecture                               │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│   ┌─────────────┐    ┌──────────────────┐    ┌─────────────────────────┐   │
-│   │   Agent     │───▶│  Task Container  │───▶│   Android Emulator      │   │
-│   │  (Gemini)   │    │  (SWE-bench)     │    │   + WootzApp Browser    │   │
-│   └─────────────┘    └──────────────────┘    │   + ChromiumRL          │   │
-│         │                    │               └───────────┬─────────────┘   │
-│         │                    │                           │                 │
-│         │              ┌─────▼─────┐              ┌──────▼──────┐         │
-│         │              │   Patch   │              │ Screenshot  │         │
-│         │              │  Output   │              │ + Metrics   │         │
-│         │              └─────┬─────┘              └──────┬──────┘         │
-│         │                    │                           │                 │
-│         │              ┌─────▼───────────────────────────▼─────┐          │
-│         │              │         Reward Collector              │          │
-│         │              │  ┌────────┐ ┌──────────┐ ┌─────────┐  │          │
-│         │              │  │ Visual │ │ Semantic │ │ChromiumRL│ │          │
-│         │              │  │ (SSIM) │ │  (A11y)  │ │  (Perf) │  │          │
-│         │              │  └────────┘ └──────────┘ └─────────┘  │          │
-│         │              │  ┌────────────┐ ┌──────────────────┐  │          │
-│         │              │  │   Patch    │ │   Test Outcome   │  │          │
-│         │              │  │ Similarity │ │   (Pass/Fail)    │  │          │
-│         │              │  └────────────┘ └──────────────────┘  │          │
-│         │              └───────────────────┬───────────────────┘          │
-│         │                                  │                               │
-│         │                          ┌───────▼───────┐                      │
-│         └──────────────────────────│ Combined      │                      │
-│                                    │ Reward: 0.68  │                      │
-│                                    └───────────────┘                      │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
+Agent generates patch → Run tests → Pass (1.0) or Fail (0.0)
 ```
 
-The agent generates a patch. We:
-1. Apply it to a task container (real codebase checkout)
-2. Serve the result through a web server
-3. Load it in a real browser (WootzApp with ChromiumRL instrumentation)
-4. Capture screenshots, accessibility trees, performance metrics
-5. Compare against reference (gold patch output)
-6. Compute multi-signal reward
+This creates fundamental obstacles:
+- **No gradient for "almost right"** - A patch that's 90% correct gets the same reward (zero) as one that's completely wrong
+- **No signal for quality** - A fix that passes tests but tanks performance scores identically to an optimal solution
+- **Slow learning** - Agents need millions of attempts to stumble onto working solutions
 
-## The Rollout System: Scaling to Many Environments
+**Foundation model companies have hit this wall.** RL works for games (dense rewards every frame) and RLHF (human feedback on every response), but code tasks give feedback only at episode end.
 
-For RL training, you need to collect thousands of trajectories. Running one environment at a time is too slow. We built an **async rollout system** that runs 64+ environments in parallel without blocking.
+## Our Solution: Browser Observation for Dense, Multi-Signal Rewards
 
-### The Challenge
+We instrument a real browser (WootzApp with **ChromiumRL**) to observe agent behavior and extract **continuous reward signals** at every step:
 
-Naive parallelism fails because:
-- Some environments are slow (complex tasks, network issues)
-- Waiting for the slowest env kills throughput
-- Global synchronization creates bottlenecks
-- Browser crashes and CDP disconnects are common
+| Signal | What It Measures | Why It Matters |
+|--------|------------------|----------------|
+| **ChromiumRL** (9 dimensions) | Layout timing, CLS, paint time, GPU memory, LCP | Captures *how well* code performs, not just correctness |
+| **Visual (SSIM)** | Screenshot similarity to reference | Catches rendering regressions tests miss |
+| **Semantic** (6 dimensions) | Accessibility tree structure | Ensures fixes don't break screen readers |
+| **Patch Similarity** | Diff distance to gold solution | Smooth gradient toward correct answer |
+| **Test Outcome** | Pass/fail | Ground truth, but now just one signal of five |
 
-### Our Solution: WebGym-Style Async Rollout
+**The key insight:** Tests tell you *if* code works. Browser observation tells you *how well* it works.
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                         Async Rollout Architecture                          │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│   ┌───────────────────────────────────────────────────────────────────┐    │
-│   │                      RolloutCoordinator                           │    │
-│   │  - No blocking ray.get() calls                                    │    │
-│   │  - Fire-and-forget action dispatch                                │    │
-│   │  - Queue-based communication                                      │    │
-│   └───────────────────────────────────────────────────────────────────┘    │
-│                                    │                                        │
-│            ┌───────────────────────┼───────────────────────┐               │
-│            │                       │                       │                │
-│   ┌────────▼────────┐    ┌────────▼────────┐    ┌────────▼────────┐       │
-│   │   EnvActor 0    │    │   EnvActor 1    │    │   EnvActor N    │       │
-│   │  (8-state FSM)  │    │  (8-state FSM)  │    │  (8-state FSM)  │       │
-│   │                 │    │                 │    │                 │       │
-│   │  Each env waits │    │  Each env waits │    │  Each env waits │       │
-│   │  only on its    │    │  only on its    │    │  only on its    │       │
-│   │  own action     │    │  own action     │    │  own action     │       │
-│   └─────────────────┘    └─────────────────┘    └─────────────────┘       │
-│            │                       │                       │                │
-│            └───────────────────────┼───────────────────────┘               │
-│                                    │                                        │
-│                     ┌──────────────▼──────────────┐                        │
-│                     │      InferenceRouter        │                        │
-│                     │                             │                        │
-│                     │  ┌─────────────────────┐   │                        │
-│                     │  │   FairScheduler     │   │                        │
-│                     │  │  Per-env queues     │   │                        │
-│                     │  │  Round-robin batch  │   │                        │
-│                     │  └─────────────────────┘   │                        │
-│                     │                             │                        │
-│                     │  ┌─────────────────────┐   │                        │
-│                     │  │   BatchCollector    │   │                        │
-│                     │  │  max_wait_ms=200    │   │                        │
-│                     │  │  No straggler wait  │   │                        │
-│                     │  └─────────────────────┘   │                        │
-│                     └─────────────────────────────┘                        │
-│                                    │                                        │
-│                     ┌──────────────▼──────────────┐                        │
-│                     │      PolicyBackend          │                        │
-│                     │   (Gemini via Vertex AI)    │                        │
-│                     └─────────────────────────────┘                        │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
+```python
+# Instead of binary reward:
+reward = 1.0 if tests_pass else 0.0
+
+# SWE-RL computes:
+reward = (
+    0.10 * visual_similarity +      # Does it look right?
+    0.15 * semantic_score +         # Is it accessible?
+    0.15 * chromiumrl_score +       # Is it performant?
+    0.20 * patch_similarity +       # How close to gold?
+    0.40 * test_outcome             # Do tests pass?
+)
 ```
 
-**Key principles:**
+A patch that fixes the bug but regresses performance scores 0.55, not 1.0. A patch that's visually correct but fails one test scores 0.45, not 0.0. **This is the dense signal RL needs.**
 
-| Principle | Implementation | Why It Matters |
-|-----------|----------------|----------------|
-| **No step barriers** | Each env waits on its own `action_queue` | Fast envs don't wait for slow ones |
-| **No episode barriers** | EnvMaster dispatches immediately | No global sync points |
-| **No batch barriers** | `max_wait_ms=200` timeout | Partial batches go through |
-| **Per-env isolation** | FairScheduler with separate queues | Full queue on env 0 doesn't block env 1 |
-| **AT-MOST-ONCE delivery** | Triple validation (epoch, step_id, duplicate) | No action replay bugs |
-| **Graceful degradation** | CDP disconnect threshold → DEGRADED state | System continues with remaining envs |
+## ChromiumRL: 9-Dimensional Performance Rewards
 
-### Validation Framework
+ChromiumRL is a custom Chrome DevTools Protocol domain we embedded in WootzApp. It exposes browser internals as reward signals:
 
-We validate the rollout system **without running full RL training**:
+```python
+# From swe_rl/rewards/chromiumrl.py
+signals = {
+    'layout_timing': 38,      # ms for DOM layout
+    'style_recalc': 12,       # ms for CSS recalculation
+    'paint_time': 90,         # ms to render frame
+    'cls_score': 0.05,        # Cumulative Layout Shift
+    'gpu_memory': 35,         # MB GPU usage
+    'compositor_layers': 12,  # Layer count
+    'touch_fidelity': 0.98,   # Input responsiveness
+    'dom_depth': 15,          # Tree depth
+    'lcp': 1200,              # Largest Contentful Paint (ms)
+}
+```
 
-| Test | What It Proves | Status |
-|------|----------------|--------|
-| **Trajectory Integrity** | Data is correct (no corruption, proper ordering) | 21/21 tests pass |
-| **Fault Injection** | System recovers from failures (CDP disconnect, timeouts) | 17/17 tests pass |
-| **Async Proof** | No hidden barriers (throughput ~2x drop with stragglers, not collapse) | 14/14 tests pass |
-| **Canary Tasks** | Browser interaction works (click, type, scroll) | 3/3 tasks pass |
-| **Throughput Benchmark** | Sustained load without degradation | Script ready |
+Each signal is **independently optimizable**. An agent can learn that:
+- Reducing `layout_timing` improves reward
+- Lower `cls_score` means less visual jank
+- Fewer `compositor_layers` means faster rendering
 
-## Project Structure
+This creates a **9-dimensional optimization landscape** instead of a binary pass/fail cliff.
+
+## Why Foundation Model Companies Should Care
+
+### 1. Train Agents That Write *Performant* Code, Not Just Correct Code
+
+Current agents optimize: "Does it compile and pass tests?"
+
+SWE-RL enables: "Does it pass tests AND maintain performance/UX/accessibility?"
+
+This matters for real-world deployment where a "correct" fix that tanks Core Web Vitals is unacceptable.
+
+### 2. Production-Ready RL Infrastructure
+
+The rollout system scales to 64+ parallel environments without blocking:
 
 ```
-swe_rl/
-├── rollout/                    # Async rollout system
-│   ├── coordinator.py          # Wires all components
-│   ├── env_actor.py            # 8-state environment FSM
-│   ├── env_master.py           # Task allocation (no barriers)
-│   ├── inference_router.py     # Per-node batching
-│   ├── flow_control.py         # FairScheduler, BatchCollector
-│   ├── policy_backend.py       # Gemini/LocalVLM backends
-│   ├── messages.py             # ObsReady, ActionReady, etc.
-│   ├── config.py               # RolloutConfig
-│   ├── env_reset.py            # Userspace reboot, CDP reconnect
-│   ├── screenshot.py           # WebP optimization
-│   └── trainer_actor.py        # GRPO trajectory grouping
-│
-├── rewards/                    # Multi-signal reward computation
-│   ├── visual.py               # SSIM screenshot comparison
-│   ├── semantic_reward.py      # Accessibility tree comparison
-│   ├── chromiumrl.py           # Browser performance metrics
-│   ├── patch_similarity.py     # Code diff similarity
-│   ├── ground_truth.py         # CLIP, Design2Code metrics
-│   └── composite.py            # Weighted combination
-│
-├── browser/                    # Browser automation
-│   ├── cdp_client.py           # Chrome DevTools Protocol client
-│   └── web_vitals.py           # Core Web Vitals extraction
-│
-├── tasks/                      # Task management
-│   ├── builders/
-│   │   ├── swebench.py         # SWE-bench task builder
-│   │   └── design2code.py      # Design2Code task builder
-│   ├── executor.py             # Task execution
-│   └── docker_builder.py       # Task container creation
-│
-├── openhands/                  # Agent integration
-│   ├── agent.py                # Gemini-based agent
-│   ├── evaluator.py            # Best-of-K orchestrator
-│   └── reward_collector.py     # Multi-signal collection
-│
-└── skyrl/                      # SkyRL training integration
-    ├── env/                    # OpenRL environment wrappers
-    ├── reward/                 # Multi-signal reward adapters
-    └── generator/              # Trajectory generation
+RolloutCoordinator
+├── EnvMaster (singleton)           # Task queue, no barriers
+├── TrainerActor (singleton)        # GRPO trajectory collection
+├── InferenceRouter (per-node)      # Batched policy inference
+└── EnvActor (N per node)           # Async environment execution
 ```
+
+Key properties:
+- **No step barriers** - Fast envs don't wait for slow ones
+- **No episode barriers** - Continuous task dispatch
+- **Per-env isolation** - One crash doesn't kill the cluster
+- **GPU locality** - Inference routers colocated with envs
+
+This is the kind of infrastructure usually only available inside Google/OpenAI.
+
+### 3. Multimodal Observation Space
+
+The reward collector integrates:
+- Screenshots (vision)
+- Accessibility trees (structure)
+- Performance metrics (behavior)
+- Code diffs (text)
+- Test results (boolean)
+
+Training on this heterogeneous signal teaches models to understand the relationship between **code changes → browser behavior → user experience**.
+
+### 4. New Evaluation Methodology
+
+Beyond training, SWE-RL provides a new way to **evaluate** code agents:
+
+| Traditional Eval | SWE-RL Eval |
+|------------------|-------------|
+| Task success rate | Task success + performance delta |
+| Binary pass/fail | Continuous quality scores |
+| Single dimension | 5 reward types, 20+ signals |
+
+This enables nuanced comparisons: "Agent A passes 40% of tasks, Agent B passes 38%, but Agent B's fixes have 20% better Core Web Vitals."
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                         Host Machine                             │
+│  └── docker compose -f docker-compose.ray.yml                   │
+│      ├── ray-worker         # Agent + Gemini API               │
+│      ├── ray-head           # Ray cluster coordination          │
+│      ├── android-world      # Emulator + WootzApp + ChromiumRL  │
+│      ├── nodemanager        # Container lifecycle               │
+│      └── task-containers    # SWE-bench environments            │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+The agent loop:
+1. Receive task (SWE-bench issue)
+2. Generate patch via Gemini
+3. Apply to task container
+4. Load result in WootzApp browser
+5. Capture screenshots, accessibility tree, ChromiumRL metrics
+6. Compare to reference (gold patch)
+7. Compute multi-signal reward
+8. Feed to GRPO trainer
+
+---
 
 ## Quick Start
 
@@ -209,84 +157,67 @@ swe_rl/
 cp /path/to/gcp-service-account.json secrets/
 cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/
 
-# Build the system
+# Build (MANDATORY before any execution)
 docker compose -f docker-compose.ray.yml --profile standalone build
 
-# Run canary validation (verify browser works)
-docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
-    python scripts/validate_canary.py
-
-# Run a single SWE-bench task
+# Run a task
 ./scripts/run_all_tasks.sh --task django__django-10914
 
-# Run validation tests
-docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
-    pytest tests/rollout/ -v -m "not integration"
+# Run tests
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    pytest tests/rollout/ -v
 ```
+
+**Important:** Always rebuild the full stack before running. See `CLAUDE.md` for development rules.
+
+---
 
 ## Current Status
 
-| Component | Status | Notes |
-|-----------|--------|-------|
-| Multi-signal rewards | Production | 5 signals collecting |
-| Browser automation | Production | WootzApp + ChromiumRL |
-| Task execution | Production | SWE-bench, Design2Code |
-| Rollout system | Validated | 49/49 unit tests pass |
-| GRPO training | Pending | Infrastructure ready |
+| Component | Status |
+|-----------|--------|
+| ChromiumRL integration | Production |
+| Multi-signal rewards (5 types) | Production |
+| Browser automation (WootzApp) | Production |
+| Async rollout system | Validated |
+| SWE-bench task execution | Production |
+| GRPO training loop | Infrastructure ready |
 
-## Why This Matters
+---
 
-This project is infrastructure for a research question: **Can richer reward signals improve RL training for coding agents?**
+## Project Structure
 
-Current approaches (SWE-agent, Devin, etc.) use LLMs with prompting or fine-tuning. RL training is rare because:
-1. Reward signals are sparse (test pass/fail)
-2. Episodes are long (many steps to fix a bug)
-3. Action space is huge (arbitrary code edits)
-
-We're betting that multi-signal rewards from browser observation can overcome (1)—providing dense feedback that enables efficient RL training even with challenges (2) and (3).
-
-If this works, it opens a path to training coding agents that improve through experience, not just through larger pretraining or better prompts.
-
-## Architecture Decisions
-
-| Decision | Rationale |
-|----------|-----------|
-| **Pure Docker** | Reproducibility, isolation, CI/CD ready |
-| **Emulator restart between tasks** | Clean state > optimization; debugging state issues costs more than restart |
-| **Gemini only** | Cost, consistency, single integration point |
-| **WebGym-style async** | Proven pattern for high-throughput browser RL |
-| **Per-env queues** | Isolation prevents cascade failures |
-| **AT-MOST-ONCE delivery** | Correctness over throughput; replay bugs are silent corruption |
-
-## Running Tests
-
-```bash
-# Unit tests (no emulator needed)
-docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
-    pytest tests/rollout/ -v -m "not integration"
-
-# Validation tests
-docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
-    pytest tests/rollout/test_trajectory_integrity.py \
-           tests/rollout/test_fault_injection.py \
-           tests/rollout/test_async_proof.py -v
-
-# Canary validation
-docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
-    python scripts/validate_canary.py
-
-# Throughput benchmark (30 min)
-docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
-    python scripts/validate_throughput.py --duration 1800
+```
+swe_rl/
+├── rewards/
+│   ├── chromiumrl.py          # 9-dimensional browser metrics
+│   ├── visual.py              # SSIM screenshot comparison
+│   ├── semantic_reward.py     # Accessibility tree analysis
+│   ├── patch_similarity.py    # Code diff scoring
+│   └── composite.py           # Weighted combination
+├── rollout/
+│   ├── coordinator.py         # Distributed orchestration
+│   ├── env_actor.py           # Async environment FSM
+│   ├── env_master.py          # Task queue management
+│   └── trainer_actor.py       # GRPO trajectory collection
+├── openhands/
+│   ├── agent.py               # Gemini-based agent
+│   ├── evaluator.py           # Best-of-K orchestration
+│   └── reward_collector.py    # Multi-signal collection
+└── nodemanager/               # Container lifecycle daemon
 ```
 
-## Future Work
+---
 
-1. **GRPO training loop** - Use collected trajectories for policy improvement
-2. **Multi-node deployment** - Scale to 64+ environments across Ray cluster
-3. **Baseline comparisons** - Compare multi-signal vs test-only reward training
-4. **Curriculum learning** - Start with easy tasks, increase difficulty
-5. **Reward shaping experiments** - Ablate each signal's contribution
+## The Opportunity
+
+RL transformed game-playing (AlphaGo), robotics (RT-2), and language models (ChatGPT via RLHF). Code agents are next, but they need dense rewards.
+
+**SWE-RL provides the missing infrastructure:** browser-based observation that turns sparse test signals into rich, continuous, multi-dimensional rewards.
+
+The company that trains code agents with dense behavioral rewards will build agents that don't just pass tests—they write code humans actually want to deploy.
+
+---
 
 ## License
 

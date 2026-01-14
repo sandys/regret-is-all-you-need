@@ -190,8 +190,8 @@ def cli():
 )
 @click.option(
     "--model", "-m",
-    default="claude-sonnet-4-20250514",
-    help="LLM model to use",
+    default="gemini-2.0-flash",
+    help="Gemini model (gemini-2.0-flash or gemini-2.5-pro)",
 )
 @click.option(
     "--max-iterations",

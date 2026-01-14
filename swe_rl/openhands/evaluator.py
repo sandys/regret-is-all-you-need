@@ -349,6 +349,7 @@ class OpenHandsEvaluator:
         base_commit: Optional[str] = None,
         serve_cmd: Optional[str] = None,
         serve_port: int = 8000,
+        visual_test_url: Optional[str] = None,
         hints_text: Optional[str] = None,
         task_type: Optional[str] = None,
         reference_image_path: Optional[str] = None,
@@ -436,6 +437,7 @@ class OpenHandsEvaluator:
                     repo=repo,
                     serve_cmd=serve_cmd,
                     serve_port=serve_port,
+                    visual_test_url=visual_test_url,
                     attempt=k + 1,
                     temperature=temperature,
                 )
@@ -510,6 +512,7 @@ class OpenHandsEvaluator:
                     base_commit=instance.get("base_commit"),
                     serve_cmd=instance.get("serve_cmd"),
                     serve_port=instance.get("serve_port", 8000),
+                    visual_test_url=instance.get("visual_test_url"),
                     hints_text=instance.get("hints_text"),
                     # Design2Code specific
                     task_type=instance.get("task_type"),

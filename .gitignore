@@ -285,3 +285,6 @@ docs/_build/
 site/
 .docusaurus/
 output/
+
+# Generated workspaces (local clones, not committed)
+data/workspaces/
