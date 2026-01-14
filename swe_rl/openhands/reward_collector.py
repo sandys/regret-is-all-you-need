@@ -707,8 +707,8 @@ class RewardCollector:
 
             try:
                 # Start servers
-                await self._start_dev_server(gold_container, serve_cmd, repo)
-                await self._start_dev_server(patched_container, serve_cmd, repo)
+                await self._start_dev_server(gold_container, serve_cmd, repo, instance_id)
+                await self._start_dev_server(patched_container, serve_cmd, repo, instance_id)
 
                 # Get container IPs
                 gold_ip = self._get_container_ip(gold_container)
@@ -855,9 +855,23 @@ class RewardCollector:
 
         return container
 
-    async def _start_dev_server(self, container, serve_cmd: str, repo: str):
+    async def _start_dev_server(self, container, serve_cmd: str, repo: str, instance_id: str):
         """Start dev server in container."""
-        workdir = "/testproject" if repo == "django/django" else "/testbed"
+        # Determine correct workdir based on task type
+        # Local tasks (canary, design2code) use /app, SWE-bench tasks use /testbed or /testproject
+        from swe_rl.tasks.docker_builder import get_tasks_dir
+
+        tasks_dir = get_tasks_dir()
+        task_dir = tasks_dir / instance_id
+        is_local_task = (task_dir / "Dockerfile").exists()
+
+        if is_local_task:
+            workdir = "/app"
+        elif repo == "django/django":
+            workdir = "/testproject"
+        else:
+            workdir = "/testbed"
+
         bg_cmd = f"cd {workdir} && nohup {serve_cmd} > /tmp/server.log 2>&1 &"
         container.exec_run(["sh", "-c", bg_cmd], workdir=workdir)
         await asyncio.sleep(2)

@@ -1,36 +1,36 @@
 {
   "summary": {
-    "total_instances": 1,
+    "total_instances": 3,
     "resolved_instances": 0,
     "resolve_rate": 0.0,
-    "total_attempts": 1,
-    "valid_attempts": 1,
+    "total_attempts": 3,
+    "valid_attempts": 3,
     "failed_attempts": 0
   },
   "reward_health": {
     "visual": {
-      "generated": 1,
-      "total": 1,
+      "generated": 3,
+      "total": 3,
       "rate": 1.0
     },
     "semantic": {
-      "generated": 1,
-      "total": 1,
+      "generated": 3,
+      "total": 3,
       "rate": 1.0
     },
     "chromiumrl": {
-      "generated": 1,
-      "total": 1,
+      "generated": 3,
+      "total": 3,
       "rate": 1.0
     },
     "patch_similarity": {
-      "generated": 1,
-      "total": 1,
+      "generated": 3,
+      "total": 3,
       "rate": 1.0
     },
     "test": {
-      "generated": 1,
-      "total": 1,
+      "generated": 3,
+      "total": 3,
       "rate": 1.0
     }
   },
@@ -40,61 +40,61 @@
     "pass@5": 0.0
   },
   "average_rewards": {
-    "visual": 1.0,
-    "semantic": 0.0,
-    "chromiumrl": 0.0,
+    "visual": 0.9587951989657922,
+    "semantic": 0.8149773242630385,
+    "chromiumrl": 0.22898405542224096,
     "patch_similarity": 0.0,
-    "test_pass_rate": 97.0,
-    "combined": 38.900000000000006
+    "test_pass_rate": 0.0,
+    "combined": 0.25247372684937114
   },
   "timing": {
-    "start_time": "2026-01-14T01:01:29.177939",
-    "end_time": "2026-01-14T01:07:40.166085",
-    "duration_seconds": 370.988146
+    "start_time": "2026-01-14T11:26:22.064456",
+    "end_time": "2026-01-14T11:34:28.081258",
+    "duration_seconds": 486.016802
   },
   "instances": [
     {
-      "instance_id": "django__django-10914",
+      "instance_id": "canary_click",
       "total_attempts": 1,
       "valid_attempts": 1,
       "failed_attempts": 0,
       "any_resolved": false,
       "pass_at_k": 0.0,
-      "best_reward": 38.900000000000006,
+      "best_reward": 0.28,
       "best_attempt_index": 1,
       "attempts": [
         {
           "attempt": 1,
           "temperature": 0.0,
-          "patch_length": 1016,
+          "patch_length": 52,
           "agent_iterations": null,
-          "agent_duration_seconds": 250.27433943748474,
+          "agent_duration_seconds": 42.89607906341553,
           "agent_exit_reason": "unknown",
           "is_resolved": false,
-          "combined_reward": 38.900000000000006,
+          "combined_reward": 0.28,
           "rewards": {
-            "instance_id": "django__django-10914",
+            "instance_id": "canary_click",
             "attempt": 1,
             "temperature": 0.0,
-            "collection_timestamp": "2026-01-14T01:05:39.452630",
-            "collection_duration_seconds": 120.71166062355042,
+            "collection_timestamp": "2026-01-14T11:27:04.960707",
+            "collection_duration_seconds": 85.98319292068481,
             "is_design2code": false,
             "rewards": {
               "visual": 1.0,
               "semantic": {
-                "total": 0.0,
-                "role_distribution": 0.0,
-                "text_content": 0.0,
-                "interactive_elements": 0.0,
-                "landmark_coverage": 0.0,
-                "hierarchical_structure": 0.0,
-                "form_state": 0.0
+                "total": 1.0,
+                "role_distribution": 1.0,
+                "text_content": 1.0,
+                "interactive_elements": 1.0,
+                "landmark_coverage": 1.0,
+                "hierarchical_structure": 1.0,
+                "form_state": 1.0
               },
               "chromiumrl": {
-                "total": 0.0,
+                "total": 0.2,
                 "layout_timing": 0.0,
-                "cls_attribution": 1.0,
-                "compositor": 1.0,
+                "cls_attribution": 0.0,
+                "compositor": 0.0,
                 "touch_fidelity": 1.0,
                 "paint_time": 1.0,
                 "style_recalc": 1.0,
@@ -110,12 +110,152 @@
               "patch_similarity": 0.0,
               "test": {
                 "is_resolved": false,
-                "pass_rate": 97.0,
-                "passed": 97,
-                "total": 1
+                "pass_rate": 0.0,
+                "passed": 0,
+                "total": 0
               }
             },
-            "combined_reward": 38.900000000000006,
+            "combined_reward": 0.28,
+            "is_resolved": false,
+            "all_rewards_valid": true,
+            "validation_issues": []
+          }
+        }
+      ]
+    },
+    {
+      "instance_id": "canary_scroll",
+      "total_attempts": 1,
+      "valid_attempts": 1,
+      "failed_attempts": 0,
+      "any_resolved": false,
+      "pass_at_k": 0.0,
+      "best_reward": 0.28,
+      "best_attempt_index": 1,
+      "attempts": [
+        {
+          "attempt": 1,
+          "temperature": 0.0,
+          "patch_length": 52,
+          "agent_iterations": null,
+          "agent_duration_seconds": 40.05280256271362,
+          "agent_exit_reason": "unknown",
+          "is_resolved": false,
+          "combined_reward": 0.28,
+          "rewards": {
+            "instance_id": "canary_scroll",
+            "attempt": 1,
+            "temperature": 0.0,
+            "collection_timestamp": "2026-01-14T11:29:10.998094",
+            "collection_duration_seconds": 85.22903680801392,
+            "is_design2code": false,
+            "rewards": {
+              "visual": 1.0,
+              "semantic": {
+                "total": 1.0,
+                "role_distribution": 1.0,
+                "text_content": 1.0,
+                "interactive_elements": 1.0,
+                "landmark_coverage": 1.0,
+                "hierarchical_structure": 1.0,
+                "form_state": 1.0
+              },
+              "chromiumrl": {
+                "total": 0.2,
+                "layout_timing": 0.0,
+                "cls_attribution": 0.0,
+                "compositor": 0.0,
+                "touch_fidelity": 1.0,
+                "paint_time": 1.0,
+                "style_recalc": 1.0,
+                "layer_count": 1.0,
+                "gpu_memory": 1.0,
+                "lcp": 1.0,
+                "raw_paint_time_ms": 0.0,
+                "raw_style_recalc_ms": 0.0,
+                "raw_layer_count": 0,
+                "raw_gpu_memory_kb": 0.0,
+                "raw_lcp_ms": 0.0
+              },
+              "patch_similarity": 0.0,
+              "test": {
+                "is_resolved": false,
+                "pass_rate": 0.0,
+                "passed": 0,
+                "total": 0
+              }
+            },
+            "combined_reward": 0.28,
+            "is_resolved": false,
+            "all_rewards_valid": true,
+            "validation_issues": []
+          }
+        }
+      ]
+    },
+    {
+      "instance_id": "canary_type",
+      "total_attempts": 1,
+      "valid_attempts": 1,
+      "failed_attempts": 0,
+      "any_resolved": false,
+      "pass_at_k": 0.0,
+      "best_reward": 0.19742118054811345,
+      "best_attempt_index": 1,
+      "attempts": [
+        {
+          "attempt": 1,
+          "temperature": 0.0,
+          "patch_length": 0,
+          "agent_iterations": null,
+          "agent_duration_seconds": 129.68631100654602,
+          "agent_exit_reason": "unknown",
+          "is_resolved": false,
+          "combined_reward": 0.19742118054811345,
+          "rewards": {
+            "instance_id": "canary_type",
+            "attempt": 1,
+            "temperature": 0.0,
+            "collection_timestamp": "2026-01-14T11:32:45.915441",
+            "collection_duration_seconds": 102.16366648674011,
+            "is_design2code": false,
+            "rewards": {
+              "visual": 0.8763855968973768,
+              "semantic": {
+                "total": 0.44493197278911567,
+                "role_distribution": 0.43537414965986393,
+                "text_content": 0.2,
+                "interactive_elements": 0.5,
+                "landmark_coverage": 1.0,
+                "hierarchical_structure": 0.2857142857142857,
+                "form_state": 0.5
+              },
+              "chromiumrl": {
+                "total": 0.2869521662667228,
+                "layout_timing": 0.0,
+                "cls_attribution": 0.0,
+                "compositor": 0.43476083133361415,
+                "touch_fidelity": 1.0,
+                "paint_time": 1.0,
+                "style_recalc": 1.0,
+                "layer_count": 1.0,
+                "gpu_memory": 1.0,
+                "lcp": 1.0,
+                "raw_paint_time_ms": 0.0,
+                "raw_style_recalc_ms": 0.0,
+                "raw_layer_count": 0,
+                "raw_gpu_memory_kb": 0.0,
+                "raw_lcp_ms": 0.0
+              },
+              "patch_similarity": 0.0,
+              "test": {
+                "is_resolved": false,
+                "pass_rate": 0.0,
+                "passed": 0,
+                "total": 0
+              }
+            },
+            "combined_reward": 0.19742118054811345,
             "is_resolved": false,
             "all_rewards_valid": true,
             "validation_issues": []

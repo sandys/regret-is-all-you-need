@@ -160,8 +160,13 @@ cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/
 # Build (MANDATORY before any execution)
 docker compose -f docker-compose.ray.yml --profile standalone build
 
-# Run a task
-./scripts/run_all_tasks.sh --task django__django-10914
+# Run evaluation on SWE-bench tasks
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    swe-rl evaluate --task django__django-10914 --best-of-k 1
+
+# Run multiple tasks
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    swe-rl evaluate --limit 10 --best-of-k 3
 
 # Run tests
 docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
@@ -169,6 +174,39 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worke
 ```
 
 **Important:** Always rebuild the full stack before running. See `CLAUDE.md` for development rules.
+
+### Output Files
+
+Evaluation results are saved to `output/`:
+
+```
+output/
+├── summary.json                    # Aggregate stats for entire run
+├── instances/
+│   └── {task_id}/
+│       ├── result.json             # Per-instance summary
+│       └── attempt_1/
+│           └── rewards.json        # Detailed reward breakdown
+```
+
+Example `summary.json` shows reward generation health:
+```json
+{
+  "reward_health": {
+    "visual": {"generated": 3, "total": 3, "rate": 1.0},
+    "semantic": {"generated": 3, "total": 3, "rate": 1.0},
+    "chromiumrl": {"generated": 3, "total": 3, "rate": 1.0},
+    "patch_similarity": {"generated": 3, "total": 3, "rate": 1.0},
+    "test": {"generated": 3, "total": 3, "rate": 1.0}
+  },
+  "average_rewards": {
+    "visual": 0.959,
+    "semantic": 0.815,
+    "chromiumrl": 0.229,
+    "combined": 0.252
+  }
+}
+```
 
 ---
 
@@ -181,7 +219,40 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worke
 | Browser automation (WootzApp) | Production |
 | Async rollout system | Validated |
 | SWE-bench task execution | Production |
+| Canary tasks (click/scroll/type) | Production |
+| Design2Code tasks | Production |
 | GRPO training loop | Infrastructure ready |
+
+### Available Task Types
+
+| Type | Description | Example |
+|------|-------------|---------|
+| **SWE-bench** | Real GitHub issues from popular repos | `django__django-10914` |
+| **Canary** | Simple UI interaction tests | `canary_click`, `canary_scroll`, `canary_type` |
+| **Design2Code** | HTML/CSS generation from reference images | `design2code_0000` |
+
+All task types generate the same 5 reward signals, enabling unified training across code fixes, UI interactions, and frontend generation.
+
+---
+
+## CLI Reference
+
+```bash
+# Evaluate tasks with Best-of-K sampling
+swe-rl evaluate --task <task_id> --best-of-k 3 --model gemini-2.0-flash
+
+# Run all available local tasks
+swe-rl evaluate --run-all --limit 10
+
+# List available tasks
+swe-rl evaluate --list-tasks
+
+# Validate task configurations
+swe-rl evaluate --validate-tasks
+
+# Check environment setup
+swe-rl evaluate --check-env
+```
 
 ---
 
