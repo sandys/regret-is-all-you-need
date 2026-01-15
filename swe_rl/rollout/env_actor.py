@@ -869,6 +869,15 @@ class EnvActor:
             await asyncio.sleep(0.5)
 
             # Collect ChromiumRL signals via EVAL queue
+            #
+            # DESIGN NOTE: Step rewards use ChromiumRL (fast, CDP-based) not ground-truth
+            # metrics (slow, requires reference images). This is intentional:
+            # - Step rewards: ChromiumRL absolute quality (ms latency, for RL signal)
+            # - Episode-end: Ground-truth metrics via RewardCollector (seconds, for evaluation)
+            #
+            # Ground-truth (CLIP, block match, text match) requires loading reference images
+            # and running expensive comparisons - not suitable for step-level feedback.
+            # See swe_rl/openhands/reward_collector.py for episode-end ground-truth.
             try:
                 op = Operation(
                     op_type=OperationType.EVAL,

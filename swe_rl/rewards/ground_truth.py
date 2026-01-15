@@ -37,24 +37,29 @@ class GroundTruthMetrics:
     Ground truth metrics for Design2Code evaluation.
 
     All scores are normalized to [0, 1] where 1 = perfect match.
+    None indicates the metric was unavailable (missing dependencies).
     """
-    ssim: float  # Structural similarity
-    clip: float  # CLIP semantic similarity (requires transformers)
-    block_match: float  # Layout structure similarity
-    text_match: float  # Text content similarity
-    color_match: float  # Color distribution similarity
-    combined: float  # Weighted combination
+    ssim: float  # Structural similarity (always computed)
+    clip: Optional[float]  # CLIP semantic similarity (None if open_clip unavailable)
+    block_match: float  # Layout structure similarity (always computed)
+    text_match: Optional[float]  # Text content similarity (None if pytesseract unavailable)
+    color_match: float  # Color distribution similarity (always computed)
+    combined: float  # Weighted combination of available metrics
 
-    def to_dict(self) -> Dict[str, float]:
+    def to_dict(self) -> Dict[str, Optional[float]]:
         """Convert to dictionary for JSON serialization."""
         return {
             "ssim": self.ssim,
-            "clip": self.clip,
+            "clip": self.clip,  # May be None
             "block_match": self.block_match,
-            "text_match": self.text_match,
+            "text_match": self.text_match,  # May be None
             "color_match": self.color_match,
             "combined": self.combined,
         }
+
+    def is_complete(self) -> bool:
+        """Check if all metrics were successfully computed."""
+        return self.clip is not None and self.text_match is not None
 
 
 # Default weights for combined score (from Design2Code paper)
@@ -194,11 +199,12 @@ def compute_clip_similarity(
     generated: Union[str, Path, bytes, Image.Image],
     model_name: str = "ViT-B-32",
     pretrained: str = "openai",
-) -> float:
+) -> Optional[float]:
     """
     Compute CLIP similarity between reference and generated images.
 
     Uses CLIP embeddings to measure semantic visual similarity.
+    Returns None if open_clip is not available or computation fails.
     Uses open_clip for lighter weight implementation.
 
     Args:
@@ -260,10 +266,10 @@ def compute_clip_similarity(
 
     except ImportError as e:
         logger.warning(f"open_clip not available ({e}), CLIP similarity disabled")
-        return 0.5  # Neutral score when unavailable
+        return None  # Return None when unavailable - NEVER use placeholder values
     except Exception as e:
         logger.error(f"CLIP similarity failed: {e}")
-        return 0.5  # Return neutral instead of 0.0 on error
+        return None  # Return None on error - caller must handle missing value
 
 
 def compute_block_match(
@@ -347,18 +353,19 @@ def compute_block_match(
 def compute_text_match(
     reference: Union[str, Path, bytes, Image.Image],
     generated: Union[str, Path, bytes, Image.Image],
-) -> float:
+) -> Optional[float]:
     """
     Compute text content similarity using OCR.
 
     Uses pytesseract to extract text and compare.
+    Returns None if pytesseract is not available or computation fails.
 
     Args:
         reference: Reference image
         generated: Generated image
 
     Returns:
-        Text similarity score from 0.0 to 1.0
+        Text similarity score from 0.0 to 1.0, or None if unavailable
     """
     try:
         import pytesseract
@@ -396,10 +403,10 @@ def compute_text_match(
 
     except ImportError:
         logger.warning("pytesseract not available, text match disabled")
-        return 0.5  # Neutral score when unavailable
+        return None  # Return None when unavailable - NEVER use placeholder values
     except Exception as e:
         logger.error(f"Text match failed: {e}")
-        return 0.0
+        return None  # Return None on error - caller must handle missing value
 
 
 def compute_color_match(
@@ -491,9 +498,13 @@ def compute_ground_truth_metrics(
     # CLIP (optional, slow)
     if include_clip:
         clip_score = compute_clip_similarity(reference, generated)
+        if clip_score is None:
+            logger.warning("[Ground Truth] CLIP: UNAVAILABLE (dependencies missing)")
+        else:
+            logger.info(f"[Ground Truth] CLIP: {clip_score:.4f}")
     else:
-        clip_score = 0.5  # Neutral
-    logger.info(f"[Ground Truth] CLIP: {clip_score:.4f}")
+        clip_score = None  # Not requested - NEVER use placeholder values
+        logger.info("[Ground Truth] CLIP: SKIPPED (not requested)")
 
     # Block match
     block_score = compute_block_match(reference, generated)
@@ -502,23 +513,50 @@ def compute_ground_truth_metrics(
     # Text match (optional)
     if include_text:
         text_score = compute_text_match(reference, generated)
+        if text_score is None:
+            logger.warning("[Ground Truth] Text: UNAVAILABLE (dependencies missing)")
+        else:
+            logger.info(f"[Ground Truth] Text: {text_score:.4f}")
     else:
-        text_score = 0.5  # Neutral
-    logger.info(f"[Ground Truth] Text: {text_score:.4f}")
+        text_score = None  # Not requested - NEVER use placeholder values
+        logger.info("[Ground Truth] Text: SKIPPED (not requested)")
 
     # Color match
     color_score = compute_color_match(reference, generated)
     logger.info(f"[Ground Truth] Color: {color_score:.4f}")
 
-    # Combined score
-    combined = (
-        weights.get("ssim", 0.2) * ssim_score +
-        weights.get("clip", 0.3) * clip_score +
-        weights.get("block_match", 0.2) * block_score +
-        weights.get("text_match", 0.2) * text_score +
-        weights.get("color_match", 0.1) * color_score
-    )
-    logger.info(f"[Ground Truth] Combined: {combined:.4f}")
+    # Combined score - only include metrics that are available
+    # Use dynamic weights based on what's actually computed
+    available_weights = {}
+    available_scores = {}
+
+    # Always available
+    available_weights["ssim"] = weights.get("ssim", 0.2)
+    available_scores["ssim"] = ssim_score
+    available_weights["block_match"] = weights.get("block_match", 0.2)
+    available_scores["block_match"] = block_score
+    available_weights["color_match"] = weights.get("color_match", 0.1)
+    available_scores["color_match"] = color_score
+
+    # Optional metrics
+    if clip_score is not None:
+        available_weights["clip"] = weights.get("clip", 0.3)
+        available_scores["clip"] = clip_score
+    if text_score is not None:
+        available_weights["text_match"] = weights.get("text_match", 0.2)
+        available_scores["text_match"] = text_score
+
+    # Normalize weights to sum to 1.0
+    total_weight = sum(available_weights.values())
+    if total_weight > 0:
+        combined = sum(
+            (w / total_weight) * available_scores[k]
+            for k, w in available_weights.items()
+        )
+    else:
+        combined = 0.0
+
+    logger.info(f"[Ground Truth] Combined: {combined:.4f} (using {len(available_scores)} metrics)")
 
     return GroundTruthMetrics(
         ssim=ssim_score,

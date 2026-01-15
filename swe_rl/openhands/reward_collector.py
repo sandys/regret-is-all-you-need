@@ -1237,18 +1237,10 @@ class RewardCollector:
                 # Compute visual reward (SSIM between reference and generated at same viewport)
                 visual = compute_screenshot_similarity(reference_b64, generated_b64, strict=False)
 
-                # For semantic, we compare the generated accessibility tree to itself
-                # (Design2Code doesn't have a reference accessibility tree)
-                # We use the generated tree as both, giving score of 1.0
-                # The real comparison is in ground_truth metrics
-                semantic = SemanticReward(
-                    role_distribution=1.0,
-                    text_content=1.0,
-                    interactive_elements=1.0,
-                    landmark_coverage=1.0,
-                    hierarchical_structure=1.0,
-                    form_state=1.0,
-                )
+                # Design2Code doesn't have a reference accessibility tree for semantic comparison.
+                # Set to None to indicate "not applicable" - NEVER use placeholder values.
+                # The real evaluation is via ground_truth metrics (CLIP, block match, etc.)
+                semantic = None
 
                 # ChromiumRL from generated rendering (absolute quality, not comparison)
                 # Use absolute quality scoring for Design2Code since there's no "before" state
