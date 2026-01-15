@@ -80,6 +80,7 @@ class TestCLIArgsWiring:
         assert "--shds-easy-ratio" in help_text, "Missing --shds-easy-ratio"
         assert "--shds-medium-ratio" in help_text, "Missing --shds-medium-ratio"
         assert "--shds-hard-ratio" in help_text, "Missing --shds-hard-ratio"
+        assert "--shds-seed" in help_text, "Missing --shds-seed"
 
         # Bucketed horizon args
         assert "--bucket-horizons-easy" in help_text, "Missing --bucket-horizons-easy"
@@ -103,6 +104,7 @@ class TestCLIArgsWiring:
             shds_easy_ratio=0.5,
             shds_medium_ratio=0.3,
             shds_hard_ratio=0.2,
+            shds_seed=42,
             bucket_horizons_easy=8,
             bucket_horizons_medium=16,
             bucket_horizons_hard=32,
@@ -117,6 +119,7 @@ class TestCLIArgsWiring:
         assert config.shds_easy_ratio == 0.5
         assert config.shds_medium_ratio == 0.3
         assert config.shds_hard_ratio == 0.2
+        assert config.shds_seed == 42
         assert config.bucket_horizons_easy == 8
         assert config.bucket_horizons_medium == 16
         assert config.bucket_horizons_hard == 32

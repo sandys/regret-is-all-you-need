@@ -275,18 +275,32 @@ class TestActionQueueIsolation:
 
     def test_each_env_has_own_action_queue(self):
         """Each EnvActor should have its own action queue."""
+        import asyncio
         config = RolloutConfig(cdp_url='http://localhost:9224')
 
-        actor1 = EnvActor(env_id=0, config=config)
-        actor2 = EnvActor(env_id=1, config=config)
+        # Use __ray_actor_class__ to get the underlying class for direct instantiation
+        EnvActorClass = EnvActor.__ray_actor_class__
+        actor1 = EnvActorClass(env_id=0, config=config)
+        actor2 = EnvActorClass(env_id=1, config=config)
+
+        # Action queues are created lazily in boot(), so create them manually
+        actor1.action_queue = asyncio.Queue()
+        actor2.action_queue = asyncio.Queue()
 
         # Queues should be different objects
         assert actor1.action_queue is not actor2.action_queue
 
     def test_action_to_wrong_env_rejected(self):
         """Action with wrong env_id should be rejected."""
+        import asyncio
         config = RolloutConfig(cdp_url='http://localhost:9224')
-        actor = EnvActor(env_id=0, config=config)
+
+        # Use __ray_actor_class__ to get the underlying class for direct instantiation
+        EnvActorClass = EnvActor.__ray_actor_class__
+        actor = EnvActorClass(env_id=0, config=config)
+
+        # Action queue is created lazily in boot(), so create it manually
+        actor.action_queue = asyncio.Queue()
         actor.epoch = 1
         actor.step_id = 0
 

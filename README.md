@@ -157,23 +157,74 @@ The agent loop:
 cp /path/to/gcp-service-account.json secrets/
 cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/
 
-# Build (MANDATORY before any execution)
+# Build ENTIRE stack (MANDATORY before ANY execution)
+# WARNING: Never build individual containers (e.g., `build ray-worker`)
+# Always build the full stack to ensure consistency
 docker compose -f docker-compose.ray.yml --profile standalone build
 
-# Run evaluation on SWE-bench tasks
-docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
-    swe-rl evaluate --task django__django-10914 --best-of-k 1
+# Run evaluation via the run script (RECOMMENDED)
+./scripts/run_all_tasks.sh --limit 1
 
-# Run multiple tasks
+# Or run directly via docker compose
 docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
-    swe-rl evaluate --limit 10 --best-of-k 3
-
-# Run tests
-docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
-    pytest tests/rollout/ -v
+    swe-rl execute --task design2code_0003
 ```
 
-**Important:** Always rebuild the full stack before running. See `CLAUDE.md` for development rules.
+**CRITICAL:** Always rebuild the ENTIRE stack before running. Never build individual containers. See `CLAUDE.md` for development rules.
+
+---
+
+## Running Tests & Validation
+
+### Unit Tests
+
+```bash
+# Build entire stack first (MANDATORY)
+docker compose -f docker-compose.ray.yml --profile standalone build
+
+# Run all rollout tests
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    pytest tests/rollout/ -v
+
+# Run specific test files
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    pytest tests/rollout/test_schedulers.py tests/rollout/test_env_master.py -v
+
+# Run SPEC-ROLLOUT regression tests (covers all fixed bugs)
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    pytest tests/rollout/test_spec_rollout_regressions.py -v
+```
+
+### CLI Validation
+
+```bash
+# Verify all CLI args are present
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    python -m swe_rl.rollout.coordinator_main --help
+
+# Expected: Should show --scheduler-type, --horizon-policy, --early-stop-policy,
+#           --max-steps, --max-episodes, --shds-easy-ratio, --shds-medium-ratio,
+#           --shds-hard-ratio, --shds-seed, --bucket-horizons-*, --dom-patience
+```
+
+### Integration Validation
+
+```bash
+# Run a single Design2Code task (fastest validation)
+./scripts/run_all_tasks.sh --limit 1
+
+# Verify ChromiumRL signals are captured (look for CHROMIUMRL_TOTAL in output)
+# Expected: layout_timing_reward, cls_attribution_reward, compositor_reward, etc.
+```
+
+### Verification Checklist
+
+Before any PR or claiming a fix is complete:
+
+1. **Rebuild entire stack**: `docker compose -f docker-compose.ray.yml --profile standalone build`
+2. **Run unit tests**: `pytest tests/rollout/ -v` (expect 90+ tests passing)
+3. **Run regression tests**: `pytest tests/rollout/test_spec_rollout_regressions.py -v` (32 tests)
+4. **Run integration test**: `./scripts/run_all_tasks.sh --limit 1`
 
 ### Output Files
 
@@ -551,6 +602,135 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worke
 ```
 
 **Why this matters:** Running tests on stale containers wastes time and creates false impressions. This mistake was made multiple times during development - the fix would be implemented correctly but tests would fail because the old code was still running.
+
+### 13. LocalMasterHandle Wrong Pattern: Methods vs Attributes (SPEC-ROLLOUT - January 2026)
+
+**Issue:** Local mode (non-Ray execution) raised `AttributeError` on the first master call.
+
+**Cause:** `LocalMasterHandle` was implemented with methods that return a `MockRemote` object:
+```python
+# WRONG - returns a callable, not an attribute with .remote()
+class LocalMasterHandle:
+    def worker_ready(self, *args, **kwargs):
+        return MockRemote(self._master.worker_ready, *args, **kwargs)
+```
+
+But Ray actor handles work differently - you call `handle.method.remote(...)` where `method` is an **attribute** that has a `.remote()` method, not a function that returns one:
+```python
+# EnvActor does this:
+self._master_handle.worker_ready.remote(self.env_id)  # AttributeError!
+```
+
+**Fix:** Create attributes with `.remote()` methods:
+```python
+# CORRECT - attribute with .remote() method
+class MockMethod:
+    def __init__(self, target_func):
+        self._target_func = target_func
+
+    def remote(self, *args, **kwargs):
+        return self._target_func(*args, **kwargs)
+
+class LocalMasterHandle:
+    def __init__(self, master):
+        self.worker_ready = MockMethod(master.worker_ready)  # Attribute, not method
+        self.report_error = MockMethod(master.worker_error)
+```
+
+**Lesson:** When mimicking Ray actor handles, understand the actual API pattern (`handle.method.remote()`) rather than guessing.
+
+### 14. Building Individual Containers Instead of Full Stack (RECURRING MISTAKE)
+
+**Issue:** After code changes, ran `docker compose build ray-worker` instead of the full stack, causing stale code to be tested.
+
+**What happened:**
+```bash
+# WRONG - builds only ray-worker, other containers may have stale dependencies
+docker compose -f docker-compose.ray.yml --profile standalone build ray-worker
+
+# Tests fail with confusing errors because other containers weren't rebuilt
+```
+
+**Fix:** ALWAYS build the entire stack:
+```bash
+# CORRECT - rebuilds all containers in the profile
+docker compose -f docker-compose.ray.yml --profile standalone build
+```
+
+**Why this matters:** Profile-based builds ensure all inter-container dependencies are consistent. Building individual containers can leave the system in an inconsistent state where containers have mismatched code versions.
+
+### 15. CLI Args Defined But Not Wired to Config (SPEC-ROLLOUT)
+
+**Issue:** Scheduler CLI arguments (`--scheduler-type`, `--horizon-policy`, etc.) were added to argparse but never passed to `RolloutConfig` construction.
+
+**Cause:** Added the argparse definitions but forgot to update the config construction:
+```python
+# Args were defined:
+parser.add_argument("--scheduler-type", ...)
+parser.add_argument("--horizon-policy", ...)
+
+# But config construction was unchanged:
+config = RolloutConfig(
+    ray_address=args.ray_address,
+    # Missing: scheduler_type=args.scheduler_type, etc.
+)
+```
+
+**Fix:** Always verify both sides of the wiring:
+```python
+config = RolloutConfig(
+    ...
+    scheduler_type=args.scheduler_type,
+    horizon_policy=args.horizon_policy,
+    early_stop_policy=args.early_stop_policy,
+    max_steps=args.max_steps,
+    max_episodes=args.max_episodes,
+)
+```
+
+**Lesson:** When adding CLI args, grep for the config construction site and update it in the same commit.
+
+### 16. Missing CLI Arg for Config Field (--shds-seed)
+
+**Issue:** `RolloutConfig.shds_seed` existed but had no CLI argument, making reproducible SHDS sampling impossible from the command line.
+
+**Cause:** Config field was added during scheduler implementation, but CLI arg was forgotten.
+
+**Fix:** Added `--shds-seed` argument and wired it to config:
+```python
+parser.add_argument(
+    "--shds-seed",
+    type=int,
+    default=None,
+    help="SHDS: random seed for reproducible sampling (None = non-deterministic)",
+)
+# And in config construction:
+shds_seed=args.shds_seed,
+```
+
+**Lesson:** When adding config fields, immediately add corresponding CLI args. Use a checklist.
+
+### 17. Test Regex Patterns Not Matching Actual Errors
+
+**Issue:** Regression tests passed locally but failed to catch actual bugs because regex patterns didn't match real error messages.
+
+**Example:**
+```python
+# Test expected:
+with pytest.raises(ValueError, match="sum to 1.0"):
+
+# Actual error was:
+ValueError: SHDS ratios must sum to ~1.0, got 1.5
+
+# "sum to 1.0" doesn't match "sum to ~1.0"
+```
+
+**Fix:** Use more flexible patterns:
+```python
+with pytest.raises(ValueError, match="SHDS ratios must sum"):
+```
+
+**Lesson:** When writing exception tests, copy the actual error message format from the code, or use anchored patterns that can't accidentally pass.
 
 ### Summary
 - **Design2Code:** Fully functional.

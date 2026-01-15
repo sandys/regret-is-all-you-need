@@ -1,6 +1,7 @@
 """Unit tests for RolloutCoordinator."""
 
-from unittest.mock import Mock, patch
+import asyncio
+from unittest.mock import Mock, patch, AsyncMock
 
 import pytest
 
@@ -13,6 +14,36 @@ from swe_rl.rollout.coordinator import (
 from swe_rl.rollout.env_actor import EnvState
 from swe_rl.rollout.env_master import MasterState
 from swe_rl.rollout.inference_router import RouterState
+
+
+# Fixture to mock CDP connection and Ray initialization for all coordinator tests
+@pytest.fixture(autouse=True)
+def mock_coordinator_dependencies():
+    """Mock CDP connection, Ray init, and router start to avoid requiring actual infrastructure."""
+    # Get the underlying classes (not Ray actor wrappers)
+    from swe_rl.rollout.env_actor import EnvActor
+    from swe_rl.rollout.inference_router import InferenceRouter
+    EnvActorClass = EnvActor.__ray_actor_class__
+    InferenceRouterClass = InferenceRouter.__ray_actor_class__
+
+    # Mock _connect_cdp to do nothing
+    async def mock_connect_cdp(self):
+        pass
+
+    # Mock _init_ray to prevent connecting to Ray cluster
+    # This forces local mode for unit tests
+    def mock_init_ray(self):
+        # Don't initialize Ray - just set flags to indicate local mode
+        self._ray_initialized = False
+
+    # Mock router.start() to avoid event loop requirement
+    def mock_router_start(self):
+        self._running = True
+
+    with patch.object(EnvActorClass, '_connect_cdp', mock_connect_cdp):
+        with patch.object(RolloutCoordinator, '_init_ray', mock_init_ray):
+            with patch.object(InferenceRouterClass, 'start', mock_router_start):
+                yield
 
 
 class TestNodeInfo:

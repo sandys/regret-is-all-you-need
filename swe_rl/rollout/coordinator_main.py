@@ -197,6 +197,12 @@ def main():
         default=0.1,
         help="SHDS: proportion of hard task samples",
     )
+    parser.add_argument(
+        "--shds-seed",
+        type=int,
+        default=None,
+        help="SHDS: random seed for reproducible sampling (None = non-deterministic)",
+    )
 
     # Bucketed horizon settings
     parser.add_argument(
@@ -285,6 +291,7 @@ def main():
         shds_easy_ratio=args.shds_easy_ratio,
         shds_medium_ratio=args.shds_medium_ratio,
         shds_hard_ratio=args.shds_hard_ratio,
+        shds_seed=args.shds_seed,
         # Bucketed horizons
         bucket_horizons_easy=args.bucket_horizons_easy,
         bucket_horizons_medium=args.bucket_horizons_medium,

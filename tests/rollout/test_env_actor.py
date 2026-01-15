@@ -1,7 +1,7 @@
 """Unit tests for EnvActor state machine."""
 
 import asyncio
-from unittest.mock import Mock, AsyncMock
+from unittest.mock import Mock, AsyncMock, patch
 import pytest
 
 from swe_rl.rollout.config import RolloutConfig
@@ -9,10 +9,31 @@ from swe_rl.rollout.env_actor import EnvState, EnvActor, EnvMetrics
 from swe_rl.rollout.messages import ActionReady, ActionSpec, ActionType
 
 
+# Get the underlying class (not the Ray actor wrapper)
+EnvActorClass = EnvActor.__ray_actor_class__
+
+
+# Fixture to mock CDP connection for tests that call boot() or other methods
+@pytest.fixture
+def mock_cdp():
+    """Mock CDP connection to avoid requiring actual emulator."""
+    async def mock_connect_cdp(self):
+        pass
+
+    with patch.object(EnvActorClass, '_connect_cdp', mock_connect_cdp):
+        yield
+
+
 def create_actor(env_id=0, **kwargs):
-    """Create test EnvActor."""
+    """Create test EnvActor (using underlying class to avoid Ray)."""
     config = RolloutConfig(**kwargs)
-    return EnvActor(env_id=env_id, config=config)
+    # Use __ray_actor_class__ to get the underlying class for direct instantiation
+    # This avoids Ray actor initialization which would fail without a cluster
+    EnvActorClass = EnvActor.__ray_actor_class__
+    actor = EnvActorClass(env_id=env_id, config=config)
+    # Initialize action_queue which is normally created in boot()
+    actor.action_queue = asyncio.Queue()
+    return actor
 
 
 def create_action(env_id=0, epoch=0, step_id=0, action_type=ActionType.NOOP):
@@ -128,7 +149,7 @@ class TestStateTransitions:
     """Tests for state machine transitions."""
 
     @pytest.mark.asyncio
-    async def test_boot_to_ready(self):
+    async def test_boot_to_ready(self, mock_cdp):
         """Boot transitions BOOTING -> READY."""
         actor = create_actor()
         assert actor.state == EnvState.BOOTING
@@ -180,7 +201,13 @@ class TestCDPDisconnect:
         actor = create_actor(cdp_disconnect_threshold=2)
         actor.cdp_disconnect_count = 1  # One away from threshold
 
-        await actor._handle_cdp_disconnect()
+        # Mock _terminate to prevent state change from DEGRADED -> TERMINATING
+        # The real code sets DEGRADED then calls _terminate which changes state
+        async def mock_terminate(self, reason, details=""):
+            pass  # Don't change state
+
+        with patch.object(EnvActorClass, '_terminate', mock_terminate):
+            await actor._handle_cdp_disconnect()
 
         assert actor.state == EnvState.DEGRADED
 

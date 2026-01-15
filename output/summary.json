@@ -3,35 +3,35 @@
     "total_instances": 1,
     "resolved_instances": 0,
     "resolve_rate": 0.0,
-    "total_attempts": 1,
-    "valid_attempts": 1,
+    "total_attempts": 0,
+    "valid_attempts": 0,
     "failed_attempts": 0
   },
   "reward_health": {
     "visual": {
-      "generated": 1,
-      "total": 1,
-      "rate": 1.0
+      "generated": 0,
+      "total": 0,
+      "rate": 0
     },
     "semantic": {
-      "generated": 1,
-      "total": 1,
-      "rate": 1.0
+      "generated": 0,
+      "total": 0,
+      "rate": 0
     },
     "chromiumrl": {
-      "generated": 1,
-      "total": 1,
-      "rate": 1.0
+      "generated": 0,
+      "total": 0,
+      "rate": 0
     },
     "patch_similarity": {
-      "generated": 1,
-      "total": 1,
-      "rate": 1.0
+      "generated": 0,
+      "total": 0,
+      "rate": 0
     },
     "test": {
-      "generated": 1,
-      "total": 1,
-      "rate": 1.0
+      "generated": 0,
+      "total": 0,
+      "rate": 0
     }
   },
   "pass_at_k": {
@@ -40,88 +40,29 @@
     "pass@5": 0.0
   },
   "average_rewards": {
-    "visual": 1.0,
-    "semantic": 1.0,
-    "chromiumrl": 0.2,
+    "visual": 0.0,
+    "semantic": 0.0,
+    "chromiumrl": 0.0,
     "patch_similarity": 0.0,
-    "test_pass_rate": 97.0,
-    "combined": 39.080000000000005
+    "test_pass_rate": 0.0,
+    "combined": 0.0
   },
   "timing": {
-    "start_time": "2026-01-15T03:27:17.431439",
-    "end_time": "2026-01-15T03:31:12.397644",
-    "duration_seconds": 234.966205
+    "start_time": "2026-01-15T09:22:22.038608",
+    "end_time": "2026-01-15T09:24:13.548300",
+    "duration_seconds": 111.509692
   },
   "instances": [
     {
-      "instance_id": "django__django-10914",
+      "instance_id": "design2code_0003",
       "total_attempts": 1,
-      "valid_attempts": 1,
-      "failed_attempts": 0,
+      "valid_attempts": 0,
+      "failed_attempts": 1,
       "any_resolved": false,
       "pass_at_k": 0.0,
-      "best_reward": 39.080000000000005,
-      "best_attempt_index": 1,
-      "attempts": [
-        {
-          "attempt": 1,
-          "temperature": 0.0,
-          "patch_length": 0,
-          "agent_iterations": null,
-          "agent_duration_seconds": 122.82780647277832,
-          "agent_exit_reason": "unknown",
-          "is_resolved": false,
-          "combined_reward": 39.080000000000005,
-          "rewards": {
-            "instance_id": "django__django-10914",
-            "attempt": 1,
-            "temperature": 0.0,
-            "collection_timestamp": "2026-01-15T03:29:20.259739",
-            "collection_duration_seconds": 112.13517546653748,
-            "is_design2code": false,
-            "rewards": {
-              "visual": 1.0,
-              "semantic": {
-                "total": 1.0,
-                "role_distribution": 1.0,
-                "text_content": 1.0,
-                "interactive_elements": 1.0,
-                "landmark_coverage": 1.0,
-                "hierarchical_structure": 1.0,
-                "form_state": 1.0
-              },
-              "chromiumrl": {
-                "total": 0.2,
-                "layout_timing": 0.0,
-                "cls_attribution": 0.0,
-                "compositor": 0.0,
-                "touch_fidelity": 1.0,
-                "paint_time": 1.0,
-                "style_recalc": 1.0,
-                "layer_count": 1.0,
-                "gpu_memory": 1.0,
-                "lcp": 1.0,
-                "raw_paint_time_ms": 0.0,
-                "raw_style_recalc_ms": 0.0,
-                "raw_layer_count": 0,
-                "raw_gpu_memory_kb": 0.0,
-                "raw_lcp_ms": 0.0
-              },
-              "patch_similarity": 0.0,
-              "test": {
-                "is_resolved": false,
-                "pass_rate": 97.0,
-                "passed": 97,
-                "total": 1
-              }
-            },
-            "combined_reward": 39.080000000000005,
-            "is_resolved": false,
-            "all_rewards_valid": true,
-            "validation_issues": []
-          }
-        }
-      ]
+      "best_reward": 0.0,
+      "best_attempt_index": null,
+      "attempts": []
     }
   ]
 }
