@@ -330,12 +330,14 @@ class RolloutCoordinator:
             self.routers[node_id] = router
 
             # Create EnvActors (per-node) - use class directly
+            actors_to_boot = []
             for _ in range(self.config.workers_per_node):
                 actor = EnvActor.__ray_actor_class__(
                     env_id=env_id,
                     config=self.config,
                 )
                 self.env_actors[env_id] = actor
+                actors_to_boot.append(actor)
 
                 # Register with router
                 router.register_env(env_id, actor.receive_action)
@@ -344,6 +346,15 @@ class RolloutCoordinator:
                 self.node_to_envs[node_id].append(env_id)
 
                 env_id += 1
+
+            # Boot actors in local mode (Ray mode boots via remote calls)
+            # Use asyncio.run() to handle event loop creation - asyncio.create_task()
+            # requires a running event loop which doesn't exist in sync context
+            import asyncio
+            if actors_to_boot:
+                async def boot_all():
+                    await asyncio.gather(*[actor.boot() for actor in actors_to_boot])
+                asyncio.run(boot_all())
 
             logger.debug(
                 f"Created {self.config.workers_per_node} envs on node {node_id}"
@@ -362,8 +373,10 @@ class RolloutCoordinator:
 
                 def make_dispatcher(actor_ref):
                     def dispatch(start_episode):
+                        # Use asyncio.run() to handle event loop creation
+                        # asyncio.create_task() requires a running event loop
                         import asyncio
-                        asyncio.create_task(
+                        asyncio.run(
                             actor_ref.start_episode(
                                 start_episode.task_id,
                                 start_episode.task_payload

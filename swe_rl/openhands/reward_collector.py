@@ -12,8 +12,8 @@ CRITICAL: ALL rewards MUST be generated. Missing rewards = FAILURE.
 """
 
 import asyncio
+import base64
 import logging
-import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -532,10 +532,9 @@ class RewardCollector:
                 logger.info("Step 3/5: Skipping Android emulator restart (--skip-visual)")
                 logger.info("Step 4/5: Skipping visual rewards (--skip-visual)")
                 logger.info("Step 5/5: Skipping ChromiumRL (--skip-visual)")
-                # Set placeholder values for skipped rewards
-                bundle.visual = 0.0
-                bundle.semantic = SemanticReward()  # Empty/default
-                bundle.chromiumrl = ChromiumRLReward()  # Empty/default
+                # Leave visual rewards as None to indicate "not applicable"
+                # NEVER use placeholder values like 0.0 - per CLAUDE.md rules
+                # bundle.visual, bundle.semantic, bundle.chromiumrl remain None
             else:
                 # 3. Restart Android emulator (MANDATORY per CLAUDE.md)
                 logger.info("Step 3/5: Restarting Android emulator...")
@@ -693,13 +692,14 @@ class RewardCollector:
             chromiumrl_logger.info("ChromiumRL domain verified available")
 
             # If no serve_cmd or no visual_test_url, skip visual rewards (non-web task)
+            # Return None to indicate "not applicable" (NOT 1.0 which would mean "perfect")
             if not serve_cmd:
                 logger.warning(f"No serve_cmd for {instance_id}, skipping visual rewards")
-                return 1.0, SemanticReward(), ChromiumRLReward()
+                return None, SemanticReward(), ChromiumRLReward()
 
             if not visual_test_url:
                 logger.warning(f"No visual_test_url for {instance_id}, skipping visual rewards")
-                return 1.0, SemanticReward(), ChromiumRLReward()
+                return None, SemanticReward(), ChromiumRLReward()
 
             # Create task containers (gold and patched)
             gold_container = await self._create_gold_container(instance_id, gold_patch, repo, serve_cmd, serve_port)
@@ -714,8 +714,24 @@ class RewardCollector:
                 gold_ip = self._get_container_ip(gold_container)
                 patched_ip = self._get_container_ip(patched_container)
 
-                gold_url = f"http://{gold_ip}:{serve_port}/"
-                patched_url = f"http://{patched_ip}:{serve_port}/"
+                # Construct full URLs using visual_test_url
+                # visual_test_url can be:
+                #   - A path (e.g., "/admin/") - append to container IP
+                #   - A full URL (e.g., "http://localhost:8000/index.html") - replace host
+                if visual_test_url and visual_test_url.startswith(("http://", "https://")):
+                    # Full URL - replace host with container IP
+                    from urllib.parse import urlparse, urlunparse
+                    parsed = urlparse(visual_test_url)
+                    # Replace host with container IP, keep path
+                    gold_url = urlunparse(parsed._replace(netloc=f"{gold_ip}:{serve_port}"))
+                    patched_url = urlunparse(parsed._replace(netloc=f"{patched_ip}:{serve_port}"))
+                    logger.info(f"Using visual_test_url (full URL): {visual_test_url} -> {gold_url}")
+                else:
+                    # Path - append to container URL
+                    visual_path = visual_test_url if visual_test_url else "/"
+                    gold_url = f"http://{gold_ip}:{serve_port}{visual_path}"
+                    patched_url = f"http://{patched_ip}:{serve_port}{visual_path}"
+                    logger.info(f"Using visual_test_url (path): {visual_path}")
 
                 # Wait for servers
                 await self._wait_for_url_ready(gold_url)
@@ -766,11 +782,11 @@ class RewardCollector:
 
             # Wait for container to become healthy (max 180s)
             max_wait = 180
-            start_time = asyncio.get_event_loop().time()
+            start_time = time.time()
             logger.info(f"Waiting up to {max_wait}s for emulator to become healthy...")
 
             while True:
-                elapsed = asyncio.get_event_loop().time() - start_time
+                elapsed = time.time() - start_time
                 if elapsed > max_wait:
                     logger.warning(f"Emulator did not become healthy after {max_wait}s, proceeding anyway")
                     break
@@ -823,12 +839,18 @@ class RewardCollector:
         # Apply patch if provided
         if patch.strip():
             # Write patch to container and apply
-            import base64
             encoded = base64.b64encode(patch.encode()).decode()
-            container.exec_run(
+            exit_code, output = container.exec_run(
                 ["sh", "-c", f"echo '{encoded}' | base64 -d | git apply -"],
                 workdir="/testbed",
             )
+            if exit_code != 0:
+                error_msg = output.decode() if output else "unknown error"
+                logger.error(f"Failed to apply patch (exit_code={exit_code}): {error_msg}")
+                # Clean up container on failure
+                container.stop()
+                container.remove()
+                raise RuntimeError(f"git apply failed: {error_msg}")
 
         return container
 
@@ -846,52 +868,85 @@ class RewardCollector:
         # Apply gold patch to get the fixed version
         # NOTE: SWE-bench images start at base_commit (buggy), NOT the fixed version
         if gold_patch and gold_patch.strip():
-            import base64
             encoded = base64.b64encode(gold_patch.encode()).decode()
-            container.exec_run(
+            exit_code, output = container.exec_run(
                 ["sh", "-c", f"echo '{encoded}' | base64 -d | git apply -"],
                 workdir="/testbed",
             )
+            if exit_code != 0:
+                error_msg = output.decode() if output else "unknown error"
+                logger.error(f"Failed to apply gold patch (exit_code={exit_code}): {error_msg}")
+                # Clean up container on failure
+                container.stop()
+                container.remove()
+                raise RuntimeError(f"git apply failed for gold patch: {error_msg}")
 
         return container
 
     async def _start_dev_server(self, container, serve_cmd: str, repo: str, instance_id: str):
         """Start dev server in container."""
-        # Determine correct workdir based on task type
-        # Local tasks (canary, design2code) use /app, SWE-bench tasks use /testbed or /testproject
-        from swe_rl.tasks.docker_builder import get_tasks_dir
-
-        tasks_dir = get_tasks_dir()
-        task_dir = tasks_dir / instance_id
-        is_local_task = (task_dir / "Dockerfile").exists()
-
-        if is_local_task:
-            workdir = "/app"
-        elif repo == "django/django":
-            workdir = "/testproject"
+        # Determine correct workdir based on task type:
+        # - SWE-bench tasks have a repo (e.g., "django/django") and use /testbed or /testproject
+        # - Local tasks (canary, design2code) have no repo and use /app
+        # Note: We check repo first because Dockerfiles may exist for SWE-bench tasks
+        # from image pre-building, but that doesn't make them "local tasks"
+        if repo:
+            # SWE-bench task - use appropriate workdir
+            if repo == "django/django":
+                workdir = "/testproject"
+            else:
+                workdir = "/testbed"
         else:
-            workdir = "/testbed"
+            # Local task (canary, design2code) - use /app
+            workdir = "/app"
+
+        # Django needs migrations before /admin/ works
+        if repo == "django/django":
+            logger.info(f"Running Django migrations in {workdir}")
+            exit_code, output = container.exec_run(
+                ["python", "manage.py", "migrate", "--run-syncdb"],
+                workdir=workdir,
+            )
+            if exit_code != 0:
+                output_str = output.decode("utf-8") if isinstance(output, bytes) else str(output)
+                logger.warning(f"Django migrate failed (exit={exit_code}): {output_str[:500]}")
 
         bg_cmd = f"cd {workdir} && nohup {serve_cmd} > /tmp/server.log 2>&1 &"
         container.exec_run(["sh", "-c", bg_cmd], workdir=workdir)
-        await asyncio.sleep(2)
+        # Give server more time to start (especially Django which needs to load apps)
+        await asyncio.sleep(5)
 
     async def _wait_for_url_ready(self, url: str, timeout: float = 60.0):
         """Wait for URL to be accessible."""
         import aiohttp
 
         start = time.time()
+        last_status = None
         while (time.time() - start) < timeout:
             try:
                 async with aiohttp.ClientSession() as session:
-                    async with session.get(url, timeout=aiohttp.ClientTimeout(total=5)) as resp:
-                        if resp.status in (200, 404, 403):
+                    # Don't follow redirects so we can see 302s from Django /admin/
+                    async with session.get(
+                        url,
+                        timeout=aiohttp.ClientTimeout(total=5),
+                        allow_redirects=False,
+                    ) as resp:
+                        last_status = resp.status
+                        # Accept:
+                        # - 200: Success
+                        # - 301/302: Redirect (Django /admin/ redirects to login)
+                        # - 403: Forbidden (server running, access denied)
+                        # Do NOT accept 404 (page not found = misconfigured)
+                        if resp.status in (200, 301, 302, 403):
+                            logger.debug(f"URL {url} ready with status {resp.status}")
                             return
-            except Exception:
-                pass
+                        # Log unexpected statuses
+                        logger.debug(f"URL {url} returned status {resp.status}, waiting...")
+            except Exception as e:
+                logger.debug(f"URL {url} not ready: {e}")
             await asyncio.sleep(2)
 
-        raise TimeoutError(f"URL not ready after {timeout}s: {url}")
+        raise TimeoutError(f"URL not ready after {timeout}s: {url} (last status: {last_status})")
 
     def _get_container_ip(self, container) -> str:
         """Get container IP address."""
@@ -1044,16 +1099,16 @@ class RewardCollector:
 
         try:
             # 1. Restart Android emulator (MANDATORY per CLAUDE.md)
-            logger.info("Step 1/4: Restarting Android emulator...")
+            logger.info("Step 1/5: Restarting Android emulator...")
             await self._restart_android_emulator()
 
             # 2. Setup CDP connection
-            logger.info("Step 2/4: Setting up CDP connection...")
+            logger.info("Step 2/5: Setting up CDP connection...")
             await self._setup_cdp()
             await verify_chromiumrl_available(self._cdp)
 
             # 3. Collect visual rewards by rendering HTML in WootzApp
-            logger.info("Step 3/4: Rendering HTML and collecting signals...")
+            logger.info("Step 3/5: Rendering HTML and collecting signals...")
             visual, semantic, chromiumrl, generated_screenshot = await self._collect_design2code_visual_rewards(
                 generated_html=generated_html,
                 reference_image_path=reference_image_path,
@@ -1130,7 +1185,6 @@ class RewardCollector:
         Returns:
             Tuple of (visual_reward, semantic_reward, chromiumrl_reward, generated_screenshot_bytes)
         """
-        import base64
         from io import BytesIO
         from PIL import Image
 
@@ -1213,8 +1267,6 @@ class RewardCollector:
 
     async def _create_html_server_container(self, html_content: str):
         """Create a container serving the generated HTML."""
-        import base64
-
         # Use a simple Python HTTP server image
         image_name = "python:3.11-slim"
 

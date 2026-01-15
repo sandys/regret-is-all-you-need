@@ -195,6 +195,9 @@ class EnvActor:
         self.transitions: List[Transition] = []
         self.episode_start_time: Optional[float] = None
 
+        # Current observation reference (for recording transitions with pre-action obs)
+        self._current_obs_ref: Optional[ObsRef] = None
+
         # Fault tracking
         self.cdp_disconnect_count = 0
 
@@ -248,6 +251,17 @@ class EnvActor:
 
             self.state = EnvState.READY
             logger.info(f"Env {self.env_id} ready")
+
+            # Start the episode loop BEFORE notifying master
+            # This ensures we're ready to process tasks when master sends them
+            self.start()
+
+            # Set node_id for placement verification (Issue 2E fix)
+            if ray.is_initialized():
+                try:
+                    self.node_id = ray.get_runtime_context().get_node_id()
+                except Exception:
+                    pass  # node_id remains ""
 
             # Notify master that we're ready for tasks
             if self._master_handle is not None:
@@ -356,15 +370,17 @@ class EnvActor:
 
     async def _episode_loop(self) -> None:
         """
-        Main episode loop: OBSERVING -> WAITING_ACTION -> ACTING -> repeat.
+        Main episode loop: Waits for tasks, processes actions.
 
-        Runs until episode terminates or error occurs.
+        State flow:
+        - READY: Waiting for task assignment (idle, stay in loop)
+        - OBSERVING/WAITING_ACTION/ACTING: Processing episode
+        - TERMINATING: Episode cleanup (exit after cleanup)
+        - DEGRADED: Fatal error (exit permanently)
+
+        The loop stays alive in READY to receive new tasks via start_episode().
         """
-        while self._running and self.state not in (
-            EnvState.TERMINATING,
-            EnvState.DEGRADED,
-            EnvState.READY,
-        ):
+        while self._running and self.state != EnvState.DEGRADED:
             try:
                 if self.state == EnvState.WAITING_ACTION:
                     # Wait for action with timeout
@@ -407,6 +423,9 @@ class EnvActor:
 
         # Capture screenshot
         obs_ref = await self._capture_obs()
+
+        # Save for transition recording (Issue 2C fix: use pre-action observation)
+        self._current_obs_ref = obs_ref
 
         # Create ObsReady message
         obs_ready = ObsReady(
@@ -558,6 +577,9 @@ class EnvActor:
                 # Legacy callback (for non-Ray usage)
                 self._trajectory_submitter(chunk)
 
+        # Save task_id before clearing (needed for worker_ready notification)
+        completed_task_id = self.current_task_id
+
         # Clear episode state
         self.transitions = []
         self.current_task_id = None
@@ -566,28 +588,67 @@ class EnvActor:
         # Transition: TERMINATING -> READY (if not DEGRADED)
         if prev_state != EnvState.DEGRADED:
             self.state = EnvState.READY
+            # Notify master we're ready for a new task (Issue 2B fix)
+            if self._master_handle is not None:
+                self._master_handle.worker_ready.remote(
+                    self.env_id,
+                    previous_task_id=completed_task_id,
+                    outcome=reason,
+                )
+                logger.debug(f"Env {self.env_id} notified master of readiness after termination")
 
     def _record_transition(
         self,
         action: ActionReady,
         result: Dict[str, Any],
+        pre_action_obs: Optional[ObsRef] = None,
     ) -> None:
-        """Record transition in trajectory buffer."""
-        # Get current observation reference
-        obs_ref = ObsRef(
+        """
+        Record transition in trajectory buffer.
+
+        Issue 2C fix: Uses PRE-action observation (the observation that generated
+        this action), not the POST-action observation from result.
+
+        Args:
+            action: The action that was taken
+            result: Result from applying the action (contains reward, signals)
+            pre_action_obs: Optional explicit pre-action observation (for testing)
+        """
+        # Use pre-action observation (Issue 2C fix)
+        # Priority: explicit param > saved obs > fallback to result (legacy)
+        if pre_action_obs is not None:
+            obs_ref = pre_action_obs
+        elif self._current_obs_ref is not None:
+            obs_ref = self._current_obs_ref
+        else:
+            # Fallback: build from result (legacy behavior, shouldn't happen)
+            logger.warning(f"Env {self.env_id} using POST-action obs in transition (no pre-action obs available)")
+            obs_ref = ObsRef(
+                env_id=self.env_id,
+                episode_epoch=self.epoch,
+                step_id=self.step_id,
+                screenshot_path=result.get("screenshot_path", ""),
+                url=result.get("url", ""),
+                signals=result.get("signals", {}),
+            )
+
+        # Build next observation reference from result (POST-action state)
+        next_obs_ref = ObsRef(
             env_id=self.env_id,
             episode_epoch=self.epoch,
-            step_id=self.step_id,
+            step_id=self.step_id + 1,  # Next step
             screenshot_path=result.get("screenshot_path", ""),
             url=result.get("url", ""),
             signals=result.get("signals", {}),
         )
 
+        # Use Transition.next_obs_ref field (not info dict) for proper schema
         transition = Transition(
             step_id=self.step_id,
             obs_ref=obs_ref,
             action=action.action,
             reward=result.get("reward", 0.0),
+            next_obs_ref=next_obs_ref,
             info=result.get("info", {}),
         )
 
@@ -773,10 +834,24 @@ class EnvActor:
                 )
                 await self._op_dispatcher.submit_and_wait(op, timeout=30.0)
             elif action.type == ActionType.SCROLL:
-                x, y = action.x or 0, action.y or 0
+                # Convert direction/amount to x/y delta (Issue 2D fix)
+                dx, dy = 0, 0
+                amount = action.amount or 100  # Default scroll amount in pixels
+                if action.direction == "up":
+                    dy = -amount
+                elif action.direction == "down":
+                    dy = amount
+                elif action.direction == "left":
+                    dx = -amount
+                elif action.direction == "right":
+                    dx = amount
+                else:
+                    # Fallback to raw x/y if direction not specified
+                    dx, dy = action.x or 0, action.y or 0
+
                 op = Operation(
                     op_type=OperationType.EXECUTE,
-                    payload={"js": f"window.scrollBy({x}, {y})"},
+                    payload={"js": f"window.scrollBy({dx}, {dy})"},
                 )
                 await self._op_dispatcher.submit_and_wait(op, timeout=30.0)
             elif action.type == ActionType.NAVIGATE:

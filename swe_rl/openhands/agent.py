@@ -9,7 +9,7 @@ import asyncio
 import json
 import logging
 import os
-import re
+import subprocess
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -174,7 +174,6 @@ class OpenHandsAgent:
         Returns:
             Tuple of (container_path, host_path) for the cloned repository
         """
-        import subprocess
         import shutil
 
         # Use the data directory which is mounted from host
@@ -197,12 +196,14 @@ class OpenHandsAgent:
             shutil.rmtree(container_workspace)
         container_workspace.mkdir(parents=True)
 
-        # Clone the repository
+        # Clone the repository using blobless clone (--filter=blob:none)
+        # This downloads all commits/trees but fetches blobs on-demand during checkout
+        # Much faster than shallow clone + unshallow for repos with old commits (like Django)
         repo_url = f"https://github.com/{repo}.git"
-        logger.info(f"Cloning {repo_url} to {repo_dir}")
+        logger.info(f"Cloning {repo_url} to {repo_dir} (blobless clone)")
 
         result = subprocess.run(
-            ["git", "clone", "--depth", "100", repo_url, str(repo_dir)],
+            ["git", "clone", "--filter=blob:none", repo_url, str(repo_dir)],
             capture_output=True,
             text=True,
             timeout=300,  # 5 minute timeout for clone
@@ -210,44 +211,32 @@ class OpenHandsAgent:
         if result.returncode != 0:
             raise RuntimeError(f"Failed to clone repo: {result.stderr}")
 
-        # Checkout the specific commit
+        # Checkout the specific commit (blobs will be fetched on-demand)
         logger.info(f"Checking out commit {base_commit}")
         result = subprocess.run(
             ["git", "checkout", base_commit],
             cwd=str(repo_dir),
             capture_output=True,
             text=True,
+            timeout=120,  # Checkout may fetch blobs on-demand
         )
         if result.returncode != 0:
-            # Try fetching more history if shallow clone didn't include the commit
-            subprocess.run(["git", "fetch", "--unshallow"], cwd=str(repo_dir), capture_output=True)
-            result = subprocess.run(
-                ["git", "checkout", base_commit],
-                cwd=str(repo_dir),
-                capture_output=True,
-                text=True,
-            )
-            if result.returncode != 0:
-                raise RuntimeError(f"Failed to checkout commit: {result.stderr}")
+            raise RuntimeError(f"Failed to checkout commit {base_commit}: {result.stderr}")
 
-        # Remove .git directory to prevent embedded repo issues
-        # The workspace is a snapshot, not a live git repo
-        git_dir = repo_dir / ".git"
-        if git_dir.exists():
-            shutil.rmtree(git_dir)
-            logger.info(f"Removed .git directory from workspace")
+        # Keep .git directory - needed for _extract_patch_from_host() to compute diff
+        # The workspace is checked out to a specific commit, and we need git to
+        # extract the patch after the agent modifies files.
 
         logger.info(f"Workspace ready: container={repo_dir}, host={host_repo_path}")
         return repo_dir, host_repo_path
 
     def _extract_patch_from_host(self, repo_dir: Path) -> str:
         """
-        Extract git diff from the host directory after agent finishes.
+        Extract git diff from the workspace directory after agent finishes.
 
-        This runs on the HOST, not in the container, so we have full access.
+        Despite the name, this runs inside the ray-worker container on the
+        container's view of the workspace (e.g., /home/ray/app/data/workspaces/...).
         """
-        import subprocess
-
         try:
             # Stage all changes
             subprocess.run(
@@ -331,7 +320,6 @@ class OpenHandsAgent:
             )
             from openhands.controller.state.state import State
             from openhands.events.action import MessageAction
-            from openhands.events.observation import AgentStateChangedObservation
 
             # Configure OpenHands (using pre-built runtime with mounted workspace)
             # Use HOST path for volume mount (sibling container pattern)
@@ -378,8 +366,9 @@ class OpenHandsAgent:
                     timeout=self.timeout_seconds,
                 )
 
-                # Extract patch from container's perspective of the shared directory
-                # (container_repo_dir points to /home/ray/app/data/workspaces/.../repo)
+                # Extract patch from the workspace directory
+                # container_repo_dir is the path inside ray-worker container
+                # (host_repo_path is for Docker volume mounts, not git commands)
                 if container_repo_dir:
                     result.patch = self._extract_patch_from_host(container_repo_dir)
                 else:
@@ -523,7 +512,6 @@ class OpenHandsAgent:
             # Use 'docker buildx build' which always uses BuildKit
             logger.info(f"Building local image from {dockerfile_path}")
             try:
-                import subprocess
                 result = subprocess.run(
                     ["docker", "buildx", "build", "-t", local_image_name, "-f", "Dockerfile", "--load", "."],
                     cwd=str(task_dir),

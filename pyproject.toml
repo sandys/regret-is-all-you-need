@@ -26,7 +26,8 @@ classifiers = [
 
 dependencies = [
     # Core
-    "aiohttp>=3.9.0,<3.10",
+    # NOTE: aiohttp 3.11+ is compatible with Python 3.12 and newer litellm
+    "aiohttp>=3.11.0",
     "docker>=7.0.0",
     "pyyaml>=6.0",
 
@@ -86,7 +87,7 @@ dev = [
 ]
 openhands = [
     "openhands-ai>=0.14.0",
-    "litellm>=1.55.0",  # Fix aiohttp.ConnectionTimeoutError issue (upgraded litellm)
+    "litellm>=1.56.0",  # 1.56+ fixes aiohttp.ConnectionTimeoutError with aiohttp 3.11+
 ]
 
 [project.urls]

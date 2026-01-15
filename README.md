@@ -315,7 +315,7 @@ This section documents recent debugging efforts and fixes applied to the Gemini/
 ### 3. Persistent Network/Logic Issue (ONGOING)
 
 **Issue:** While the `design2code` tasks run and evaluate correctly, the `django__django-10914` task consistently fails to produce a valid solution (Resolve Rate: 0%).
-**Symptoms:** 
+**Symptoms:**
 - **Socket Error:** `Servname not supported for ai_socktype` errors occur when the OpenHands agent attempts to initialize its internal networking (specifically related to the Jupyter requirement).
 - **Pydantic Validation Error:** Attempting to programmatically disable plugins via `OpenHandsConfig(disable_plugins=['jupyter'])` failed because the installed version of the framework uses a strict Pydantic schema that does not yet support this key.
 - **Logic Gap:** Even when the agent runs without crashing, it fails to generate a patch that passes the `FAIL_TO_PASS` tests, suggesting a mismatch between the agent's tool-use capability and the complexity of the Django codebase.
@@ -325,7 +325,155 @@ This section documents recent debugging efforts and fixes applied to the Gemini/
 - **Browser-Specific Verification:** We learned that simply checking if a CDP port (9224) is open is insufficient. Pre-flight checks must verify the **Browser Name/Version** (e.g., WootzApp/Chrome 127) to guarantee that ChromiumRL instrumentation is active. Generic Chrome instances will pass the port check but fail to provide performance rewards.
 - **Sandbox Isolation:** Sibling container patterns require careful host-path mapping (via `HOST_PROJECT_DIR`) to ensure that spawned task containers can access the same workspace as the orchestrator.
 
+### 5. Canary/Design2Code Tasks: Wrong Workdir (SOLVED - January 2026)
+
+**Issue:** Canary tasks (`canary_click`, `canary_scroll`, `canary_type`) and Design2Code tasks failed with "URL not ready after 60.0s" errors. Visual, Semantic, and ChromiumRL rewards were all missing (0% generation rate).
+
+**Cause:** The `_start_dev_server()` function in `reward_collector.py` hardcoded workdir logic:
+```python
+workdir = "/testproject" if repo == "django/django" else "/testbed"
+```
+But canary/design2code tasks use local Dockerfiles with `WORKDIR /app`, not `/testbed`. The server command `cd /testbed && python -m http.server 8000` failed silently because `/testbed` doesn't exist in these containers.
+
+**Fix:** Modified `_start_dev_server()` to detect local tasks and use `/app`:
+```python
+from swe_rl.tasks.docker_builder import get_tasks_dir
+tasks_dir = get_tasks_dir()
+is_local_task = (tasks_dir / instance_id / "Dockerfile").exists()
+
+if is_local_task:
+    workdir = "/app"
+elif repo == "django/django":
+    workdir = "/testproject"
+else:
+    workdir = "/testbed"
+```
+
+**Result:** All canary tasks now achieve 100% reward generation.
+
+### 6. Merge Conflict: Dangling References After TaskExecutor Refactor (SOLVED - January 2026)
+
+**Issue:** After merging origin/skyrl's TaskExecutor refactor, `_get_swebench_image()` had broken code referencing undefined variables `dockerfile_path` and `task_dir`.
+
+**Cause:** Partial merge left orphaned code from before the TaskExecutor abstraction was added.
+
+**Fix:** Resolved by taking origin/skyrl's clean TaskExecutor implementation:
+```python
+from swe_rl.tasks.executor import TaskExecutor
+executor = TaskExecutor(network=self.docker_network)
+try:
+    spec = executor.load_task(instance_id)
+    if executor.image_exists(spec):
+        return spec.image_name
+    return executor.build_image(spec)
+except Exception as e:
+    logger.warning(f"Failed to load or build local task {instance_id}: {e}")
+```
+
+### 7. Runtime Connection Handling: async/sync Mismatch (SOLVED)
+
+**Issue:** OpenHands runtime failed to initialize properly.
+
+**Cause:** origin/skyrl removed the `runtime.connect()` call with a comment "ainit method does not exist", but the runtime DOES need explicit connection.
+
+**Fix:** Kept HEAD's correct implementation:
+```python
+await asyncio.wait_for(runtime.connect(), timeout=120)
+```
+
+### 8. Patch Extraction: Wrong API Usage (SOLVED)
+
+**Issue:** Agent patches weren't being extracted correctly.
+
+**Cause:** origin/skyrl used dict-based actions `{"action": "run", "args": {...}}` instead of proper OpenHands API.
+
+**Fix:** Kept HEAD's correct implementation using `CmdRunAction`:
+```python
+from openhands.events.action import CmdRunAction
+stage_action = CmdRunAction(command="cd /workspace/repo && git add -A")
+runtime.run_action(stage_action)
+action = CmdRunAction(command="cd /workspace/repo && git diff --cached")
+obs = runtime.run_action(action)
+```
+
+### 9. Gold Patch Null Check (SOLVED)
+
+**Issue:** `_create_gold_container()` could crash on tasks without a gold patch.
+
+**Fix:** Added null check from origin/skyrl:
+```python
+if gold_patch and gold_patch.strip():  # Was: if gold_patch.strip():
+```
+
+### 10. Add Verification Tests Before Claiming "Fixed" (LESSON LEARNED)
+
+**Issue:** Code cleanup and fixes were claimed complete without automated verification, leading to broken code being merged.
+
+**Example:** The NodeManager cleanup removed `node_manager.py` and `node_manager_core.py`, but without tests to verify:
+- No stale imports remained
+- Config fields were actually removed
+- The coordinator still worked without NodeManager
+
+**Fix:** Created `tests/rollout/test_cleanup_verification.py` with 18 pytest tests that verify:
+```python
+def test_node_manager_files_deleted():
+    """Verify deprecated node_manager files are gone."""
+    assert not (Path("swe_rl/rollout/node_manager.py")).exists()
+    assert not (Path("swe_rl/rollout/node_manager_core.py")).exists()
+
+def test_no_stale_imports():
+    """Verify no code imports deleted modules."""
+    # grep for 'from swe_rl.rollout.node_manager' should return nothing
+
+def test_coordinator_imports_cleanly():
+    """Verify coordinator works without NodeManager."""
+    from swe_rl.rollout.coordinator import RolloutCoordinator  # Should not raise
+```
+
+**Rule:** Every cleanup or fix should have a corresponding test that can be run to verify the claim.
+
+### 11. Question Merges: Verify Issues Exist Before Merging (LESSON LEARNED)
+
+**Issue:** Merged origin/skyrl without verifying the "fixes" were solving actual problems.
+
+**What happened:**
+- origin/skyrl claimed to fix "aiohttp compatibility" and "initialization issues"
+- Tests were already passing before the merge
+- Merged anyway without asking "what specific failure does this fix?"
+- The merge introduced NEW problems (dangling variable references) that had to be fixed
+
+**What should have been done:**
+1. Ask: "What specific test/command fails without this change?"
+2. Reproduce the failure first
+3. If you can't reproduce it, the "fix" may not be needed
+4. The real bug (canary workdir) was found independently, NOT from the merge
+
+**Rule:** Don't merge "fixes" that don't have a reproducible failure. Code changes should be driven by failing tests, not assumptions.
+
+### 12. CRITICAL: Always Rebuild Before Running (RECURRING MISTAKE)
+
+**Issue:** Tests were run without rebuilding containers after code changes, leading to misleading results where old code was still executing.
+
+**Cause:** Docker containers copy source code at build time via `pip install -e .`. Host code changes are NOT automatically reflected in running containers.
+
+**Symptoms:**
+- Code fix appears correct but tests still fail
+- "Fixed" bug still reproduces
+- Confusion about whether changes had any effect
+
+**Fix:** ALWAYS run the full stack build before any test:
+```bash
+# MANDATORY before ANY execution after code changes:
+docker compose -f docker-compose.ray.yml --profile standalone build
+
+# Then run tests:
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    swe-rl evaluate --task <task_id>
+```
+
+**Why this matters:** Running tests on stale containers wastes time and creates false impressions. This mistake was made multiple times during development - the fix would be implemented correctly but tests would fail because the old code was still running.
+
 ### Summary
 - **Design2Code:** Fully functional.
+- **Canary Tasks:** Fully functional (after workdir fix).
 - **SWE-bench (Django):** Infrastructure works, but agent success rate is 0% due to internal agent logic/networking hurdles.
-

@@ -70,6 +70,9 @@ class RateLimiter:
     Token bucket rate limiter.
 
     Allows bursts up to max_concurrent while respecting rpm_limit.
+
+    NOTE: Semaphore and Lock are created lazily to avoid pickling issues
+    when this object is serialized by Ray (Issue 2F fix).
     """
 
     def __init__(self, max_concurrent: int, rpm_limit: int):
@@ -80,17 +83,31 @@ class RateLimiter:
             max_concurrent: Max concurrent requests
             rpm_limit: Requests per minute limit
         """
-        self.semaphore = asyncio.Semaphore(max_concurrent)
+        self._max_concurrent = max_concurrent
         self.rpm_limit = rpm_limit
         self._request_times: List[float] = []
-        self._lock = asyncio.Lock()
+        # Created lazily to avoid pickling issues (Issue 2F fix)
+        self._semaphore: Optional[asyncio.Semaphore] = None
+        self._lock: Optional[asyncio.Lock] = None
+
+    def _get_semaphore(self) -> asyncio.Semaphore:
+        """Get or create semaphore (lazy initialization for pickling)."""
+        if self._semaphore is None:
+            self._semaphore = asyncio.Semaphore(self._max_concurrent)
+        return self._semaphore
+
+    def _get_lock(self) -> asyncio.Lock:
+        """Get or create lock (lazy initialization for pickling)."""
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        return self._lock
 
     async def acquire(self) -> None:
         """Acquire a rate limit slot."""
-        await self.semaphore.acquire()
+        await self._get_semaphore().acquire()
 
         # Check RPM limit
-        async with self._lock:
+        async with self._get_lock():
             now = time.monotonic()
             # Remove requests older than 60 seconds
             self._request_times = [
@@ -109,7 +126,7 @@ class RateLimiter:
 
     def release(self) -> None:
         """Release a rate limit slot."""
-        self.semaphore.release()
+        self._get_semaphore().release()
 
 
 class PolicyBackend(ABC):
@@ -362,8 +379,16 @@ class LocalVLMBackend(PolicyBackend):
         self.model = model
         self.timeout_s = timeout_s
 
-        self.semaphore = asyncio.Semaphore(config.local_vlm_max_concurrent)
+        # Store config for lazy semaphore creation (Issue 2F fix: avoid pickling issues)
+        self._max_concurrent = config.local_vlm_max_concurrent
+        self._semaphore: Optional[asyncio.Semaphore] = None
         self.metrics = BackendMetrics()
+
+    def _get_semaphore(self) -> asyncio.Semaphore:
+        """Get or create semaphore (lazy initialization for pickling)."""
+        if self._semaphore is None:
+            self._semaphore = asyncio.Semaphore(self._max_concurrent)
+        return self._semaphore
 
     async def infer(self, observations: List[ObsReady]) -> List[ActionReady]:
         """Infer actions using local VLM."""
@@ -376,7 +401,7 @@ class LocalVLMBackend(PolicyBackend):
         success = False
 
         try:
-            async with self.semaphore:
+            async with self._get_semaphore():
                 action = await self._call_vllm(obs)
                 success = True
                 return ActionReady(

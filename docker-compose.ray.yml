@@ -177,8 +177,8 @@ services:
     environment:
       - RAY_ADDRESS=ray-head:6379
       - RAY_NAMESPACE=skyrl
-      - CDP_URL=http://android-sidecar-0:9224
-      - ANDROID_CONTAINER=android-sidecar-0
+      - CDP_URL=http://android-world:9224
+      - ANDROID_CONTAINER=android-world
       - DOCKER_NETWORK=ray-swe-rl
       - SWE_RL_TASKS_DIR=/home/ray/app/tasks
       - DOCKER_BUILDKIT=1

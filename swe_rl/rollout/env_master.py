@@ -318,9 +318,12 @@ class EnvMaster:
             previous_task_id: Task that was completed (if any)
             outcome: Outcome of previous task
         """
-        # Track completion
+        # Track completion - map outcome reasons to success/failure
+        # Success outcomes: "completed", "success", "finished"
+        # Failure outcomes: everything else (timeout, error, aborted, etc.)
         if previous_task_id:
-            if outcome == "success":
+            success_outcomes = {"completed", "success", "finished"}
+            if outcome in success_outcomes:
                 self.metrics.tasks_completed += 1
             else:
                 self.metrics.tasks_failed += 1
