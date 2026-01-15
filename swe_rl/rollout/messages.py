@@ -376,10 +376,16 @@ class StartEpisode:
 class WorkerReady:
     """
     Message from EnvActor to EnvMaster indicating worker is ready for new task.
+
+    Includes optional episode statistics for scheduler feedback:
+    - steps: Number of steps taken in the completed episode
+    - duration_s: Episode duration in seconds
     """
     env_id: int
     previous_task_id: Optional[str] = None
     outcome: Optional[str] = None  # "success", "timeout", "error"
+    steps: Optional[int] = None  # Steps taken in completed episode
+    duration_s: Optional[float] = None  # Episode duration in seconds
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to dictionary."""
@@ -387,6 +393,8 @@ class WorkerReady:
             "env_id": self.env_id,
             "previous_task_id": self.previous_task_id,
             "outcome": self.outcome,
+            "steps": self.steps,
+            "duration_s": self.duration_s,
         }
 
     @classmethod
@@ -396,4 +404,6 @@ class WorkerReady:
             env_id=data["env_id"],
             previous_task_id=data.get("previous_task_id"),
             outcome=data.get("outcome"),
+            steps=data.get("steps"),
+            duration_s=data.get("duration_s"),
         )

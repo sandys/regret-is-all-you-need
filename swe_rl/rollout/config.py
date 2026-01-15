@@ -76,6 +76,29 @@ class RolloutConfig:
     grpo_k: int = 4  # Number of trajectories per task for GRPO
     grpo_task_timeout_s: float = 600.0  # Abandon stale GRPO groups after this
 
+    # Scheduler configuration (SPEC-ROLLOUT)
+    scheduler_type: Literal["fifo", "shds"] = "fifo"
+    horizon_policy: Literal["fixed", "bucketed"] = "fixed"
+    early_stop_policy: Literal["default", "dom_progress"] = "default"
+
+    # Horizon settings
+    max_steps: int = 16  # Default max steps per episode
+    bucket_horizons_easy: int = 8  # Max steps for easy tasks
+    bucket_horizons_medium: int = 16  # Max steps for medium tasks
+    bucket_horizons_hard: int = 32  # Max steps for hard tasks
+
+    # SHDS settings
+    shds_easy_ratio: float = 0.7  # Proportion of easy task samples
+    shds_medium_ratio: float = 0.2  # Proportion of medium task samples
+    shds_hard_ratio: float = 0.1  # Proportion of hard task samples
+    shds_seed: int = 0  # Random seed for SHDS sampling
+
+    # DOM progress early stop
+    dom_patience: int = 3  # Consecutive stale steps before early stop
+
+    # Episode limit (required for SHDS which samples with replacement)
+    max_episodes: Optional[int] = None  # None = run until scheduler exhausted
+
     # Reset escalation
     cdp_disconnect_threshold: int = 3  # Disconnects before DEGRADED state
     action_timeout_s: float = 120.0  # Timeout waiting for action
@@ -149,6 +172,47 @@ class RolloutConfig:
             raise ValueError(
                 f"grpo_task_timeout_s must be > 0, got {self.grpo_task_timeout_s}"
             )
+        # Scheduler validation
+        if self.scheduler_type not in ("fifo", "shds"):
+            raise ValueError(
+                f"scheduler_type must be 'fifo' or 'shds', got {self.scheduler_type!r}"
+            )
+        if self.horizon_policy not in ("fixed", "bucketed"):
+            raise ValueError(
+                f"horizon_policy must be 'fixed' or 'bucketed', got {self.horizon_policy!r}"
+            )
+        if self.early_stop_policy not in ("default", "dom_progress"):
+            raise ValueError(
+                f"early_stop_policy must be 'default' or 'dom_progress', got {self.early_stop_policy!r}"
+            )
+        if self.max_steps <= 0:
+            raise ValueError(f"max_steps must be > 0, got {self.max_steps}")
+        if self.bucket_horizons_easy <= 0:
+            raise ValueError(
+                f"bucket_horizons_easy must be > 0, got {self.bucket_horizons_easy}"
+            )
+        if self.bucket_horizons_medium <= 0:
+            raise ValueError(
+                f"bucket_horizons_medium must be > 0, got {self.bucket_horizons_medium}"
+            )
+        if self.bucket_horizons_hard <= 0:
+            raise ValueError(
+                f"bucket_horizons_hard must be > 0, got {self.bucket_horizons_hard}"
+            )
+        # SHDS ratios should sum to ~1.0
+        shds_sum = self.shds_easy_ratio + self.shds_medium_ratio + self.shds_hard_ratio
+        if not 0.99 <= shds_sum <= 1.01:
+            raise ValueError(
+                f"SHDS ratios must sum to ~1.0, got {shds_sum:.3f}"
+            )
+        # SHDS requires max_episodes (it samples forever otherwise)
+        if self.scheduler_type == "shds" and self.max_episodes is None:
+            raise ValueError(
+                "SHDS scheduler requires --max-episodes to be set (it samples with replacement forever). "
+                "Use --scheduler-type fifo for unbounded evaluation runs."
+            )
+        if self.dom_patience <= 0:
+            raise ValueError(f"dom_patience must be > 0, got {self.dom_patience}")
         if self.cdp_disconnect_threshold <= 0:
             raise ValueError(
                 f"cdp_disconnect_threshold must be > 0, got {self.cdp_disconnect_threshold}"
@@ -277,6 +341,89 @@ class RolloutConfig:
             help="Timeout for GRPO task grouping",
         )
 
+        # Scheduler (SPEC-ROLLOUT)
+        parser.add_argument(
+            "--scheduler-type",
+            type=str,
+            choices=["fifo", "shds"],
+            default="fifo",
+            help="Task scheduler type: fifo or shds (Short-Horizon Diversified)",
+        )
+        parser.add_argument(
+            "--horizon-policy",
+            type=str,
+            choices=["fixed", "bucketed"],
+            default="fixed",
+            help="Horizon policy: fixed (same max_steps) or bucketed (per difficulty)",
+        )
+        parser.add_argument(
+            "--early-stop-policy",
+            type=str,
+            choices=["default", "dom_progress"],
+            default="default",
+            help="Early stop policy: default or dom_progress (stop if DOM unchanged)",
+        )
+        parser.add_argument(
+            "--max-steps",
+            type=int,
+            default=16,
+            help="Default max steps per episode (used by fixed horizon policy)",
+        )
+        parser.add_argument(
+            "--bucket-horizons-easy",
+            type=int,
+            default=8,
+            help="Max steps for easy tasks (bucketed horizon policy)",
+        )
+        parser.add_argument(
+            "--bucket-horizons-medium",
+            type=int,
+            default=16,
+            help="Max steps for medium tasks (bucketed horizon policy)",
+        )
+        parser.add_argument(
+            "--bucket-horizons-hard",
+            type=int,
+            default=32,
+            help="Max steps for hard tasks (bucketed horizon policy)",
+        )
+        parser.add_argument(
+            "--shds-easy-ratio",
+            type=float,
+            default=0.7,
+            help="SHDS: proportion of easy task samples",
+        )
+        parser.add_argument(
+            "--shds-medium-ratio",
+            type=float,
+            default=0.2,
+            help="SHDS: proportion of medium task samples",
+        )
+        parser.add_argument(
+            "--shds-hard-ratio",
+            type=float,
+            default=0.1,
+            help="SHDS: proportion of hard task samples",
+        )
+        parser.add_argument(
+            "--shds-seed",
+            type=int,
+            default=0,
+            help="SHDS: random seed for sampling",
+        )
+        parser.add_argument(
+            "--dom-patience",
+            type=int,
+            default=3,
+            help="DOM progress early stop: consecutive stale steps before termination",
+        )
+        parser.add_argument(
+            "--max-episodes",
+            type=int,
+            default=None,
+            help="Maximum episodes before stopping (required for SHDS; None = run until scheduler exhausted)",
+        )
+
         # Reset
         parser.add_argument(
             "--cdp-disconnect-threshold",
@@ -349,32 +496,6 @@ class RolloutConfig:
             type=int,
             default=2,
             help="Eval operation queue size",
-        )
-
-        # NodeManager
-        parser.add_argument(
-            "--node-manager-enabled",
-            type=bool,
-            default=True,
-            help="Enable NodeManager for infrastructure observability",
-        )
-        parser.add_argument(
-            "--node-manager-health-check-interval-s",
-            type=float,
-            default=30.0,
-            help="Health check interval for NodeManager",
-        )
-        parser.add_argument(
-            "--node-manager-log-tail-lines",
-            type=int,
-            default=100,
-            help="Number of log lines to tail from containers",
-        )
-        parser.add_argument(
-            "--num-android-sidecars",
-            type=int,
-            default=1,
-            help="Number of android-sidecar containers running",
         )
 
         # Output
@@ -461,6 +582,21 @@ class RolloutConfig:
             per_env_queue_size=ns.per_env_queue_size,
             grpo_k=ns.grpo_k,
             grpo_task_timeout_s=ns.grpo_task_timeout_s,
+            # Scheduler config
+            scheduler_type=ns.scheduler_type,
+            horizon_policy=ns.horizon_policy,
+            early_stop_policy=ns.early_stop_policy,
+            max_steps=ns.max_steps,
+            bucket_horizons_easy=ns.bucket_horizons_easy,
+            bucket_horizons_medium=ns.bucket_horizons_medium,
+            bucket_horizons_hard=ns.bucket_horizons_hard,
+            shds_easy_ratio=ns.shds_easy_ratio,
+            shds_medium_ratio=ns.shds_medium_ratio,
+            shds_hard_ratio=ns.shds_hard_ratio,
+            shds_seed=ns.shds_seed,
+            dom_patience=ns.dom_patience,
+            max_episodes=ns.max_episodes,
+            # Reset config
             cdp_disconnect_threshold=ns.cdp_disconnect_threshold,
             action_timeout_s=ns.action_timeout_s,
             userspace_reboot_timeout_s=ns.userspace_reboot_timeout_s,
@@ -492,6 +628,21 @@ class RolloutConfig:
             "per_env_queue_size": self.per_env_queue_size,
             "grpo_k": self.grpo_k,
             "grpo_task_timeout_s": self.grpo_task_timeout_s,
+            # Scheduler config
+            "scheduler_type": self.scheduler_type,
+            "horizon_policy": self.horizon_policy,
+            "early_stop_policy": self.early_stop_policy,
+            "max_steps": self.max_steps,
+            "bucket_horizons_easy": self.bucket_horizons_easy,
+            "bucket_horizons_medium": self.bucket_horizons_medium,
+            "bucket_horizons_hard": self.bucket_horizons_hard,
+            "shds_easy_ratio": self.shds_easy_ratio,
+            "shds_medium_ratio": self.shds_medium_ratio,
+            "shds_hard_ratio": self.shds_hard_ratio,
+            "shds_seed": self.shds_seed,
+            "dom_patience": self.dom_patience,
+            "max_episodes": self.max_episodes,
+            # Reset config
             "cdp_disconnect_threshold": self.cdp_disconnect_threshold,
             "action_timeout_s": self.action_timeout_s,
             "userspace_reboot_timeout_s": self.userspace_reboot_timeout_s,

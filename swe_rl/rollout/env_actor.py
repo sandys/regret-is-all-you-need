@@ -36,6 +36,7 @@ import ray
 from PIL import Image
 
 from swe_rl.rollout.config import RolloutConfig
+from swe_rl.rollout.early_stop import EarlyStopPolicy, DefaultStopPolicy, DomProgressStopPolicy
 from swe_rl.browser.cdp_client import CDPClient, CDPConnectionError
 from swe_rl.rollout.operation_queues import (
     OperationType,
@@ -163,10 +164,11 @@ class EnvActor:
         self._trainer_handle = trainer_handle
         self._master_handle = master_handle
 
-        # Legacy callbacks (for non-Ray usage)
+        # Legacy callbacks (for non-Ray usage / local mode)
         self._obs_submitter: Optional[Callable[[ObsReady], None]] = None
         self._trajectory_submitter: Optional[Callable[[TrajectoryChunk], None]] = None
         self._error_reporter: Optional[Callable[[EnvError], None]] = None
+        self._worker_ready_callback: Optional[Callable[..., None]] = None
 
         # State machine
         self.state = EnvState.BOOTING
@@ -190,6 +192,17 @@ class EnvActor:
         # Current task
         self.current_task_id: Optional[str] = None
         self.current_task_payload: Dict[str, Any] = {}
+
+        # Horizon enforcement (max_steps from payload or config default)
+        self.max_steps: int = config.max_steps
+
+        # Early stop policy (configurable)
+        if config.early_stop_policy == "dom_progress":
+            self._early_stop: EarlyStopPolicy = DomProgressStopPolicy(
+                patience=config.dom_patience
+            )
+        else:
+            self._early_stop: EarlyStopPolicy = DefaultStopPolicy()
 
         # Trajectory buffer
         self.transitions: List[Transition] = []
@@ -267,6 +280,10 @@ class EnvActor:
             if self._master_handle is not None:
                 self._master_handle.worker_ready.remote(self.env_id)
                 logger.debug(f"Env {self.env_id} notified master of readiness")
+            elif self._worker_ready_callback is not None:
+                # Local mode fallback
+                self._worker_ready_callback(self.env_id)
+                logger.debug(f"Env {self.env_id} notified via callback (local mode)")
 
             return True
 
@@ -302,6 +319,12 @@ class EnvActor:
         self.current_task_payload = task_payload
         self.episode_start_time = time.monotonic()
         self.metrics.total_episodes += 1
+
+        # Extract max_steps from payload (set by EnvMaster via horizon policy)
+        self.max_steps = int(task_payload.get("max_steps", self.config.max_steps))
+
+        # Reset early stop policy for new episode
+        self._early_stop.reset()
 
         logger.info(
             f"Env {self.env_id} starting episode {self.epoch} for task {task_id}"
@@ -478,10 +501,16 @@ class EnvActor:
                 )
                 return
 
-            # Check early termination signals
+            # Check early termination signals (legacy method)
             if self._should_terminate(result):
                 self.metrics.early_terminations += 1
                 raise EarlyTerminationSignal("early_fail_detected")
+
+            # Check early stop policy (new SPEC-ROLLOUT method)
+            signals = result.get("signals", {})
+            if self._early_stop.should_stop(signals, self.step_id, self.max_steps):
+                self.metrics.early_terminations += 1
+                raise EarlyTerminationSignal("early_stop_policy")
 
             # Record transition
             self._record_transition(action, result)
@@ -490,6 +519,14 @@ class EnvActor:
             step_time_ms = int((time.monotonic() - step_start) * 1000)
             self.metrics.record_step(step_time_ms)
             self.step_id += 1
+
+            # Check horizon enforcement (terminate if reached max_steps)
+            if self.step_id >= self.max_steps:
+                logger.info(
+                    f"Env {self.env_id} reached max_steps={self.max_steps}, terminating"
+                )
+                await self._terminate("max_steps", f"reached {self.max_steps} steps")
+                return
 
             # Transition: ACTING -> OBSERVING
             self.state = EnvState.OBSERVING
@@ -577,25 +614,53 @@ class EnvActor:
                 # Legacy callback (for non-Ray usage)
                 self._trajectory_submitter(chunk)
 
-        # Save task_id before clearing (needed for worker_ready notification)
+        # Save task_id and episode metrics before clearing (needed for worker_ready notification)
         completed_task_id = self.current_task_id
+        completed_steps = self.step_id
+        completed_duration_s = 0.0
+        if self.episode_start_time is not None:
+            completed_duration_s = time.monotonic() - self.episode_start_time
 
         # Clear episode state
         self.transitions = []
         self.current_task_id = None
         self.current_task_payload = {}
 
+        # Notify master about task completion (always, even when DEGRADED)
+        # This releases the busy slot so is_complete() doesn't get stuck
+        if self._master_handle is not None:
+            # Use outcome "degraded" for DEGRADED envs so master knows not to
+            # add this env to idle_workers
+            actual_outcome = "degraded" if prev_state == EnvState.DEGRADED else reason
+            self._master_handle.worker_ready.remote(
+                self.env_id,
+                previous_task_id=completed_task_id,
+                outcome=actual_outcome,
+                steps=completed_steps,
+                duration_s=completed_duration_s,
+            )
+            logger.debug(
+                f"Env {self.env_id} notified master of task completion "
+                f"(outcome={actual_outcome}, steps={completed_steps}, duration={completed_duration_s:.2f}s)"
+            )
+        elif self._worker_ready_callback is not None:
+            # Local mode fallback
+            actual_outcome = "degraded" if prev_state == EnvState.DEGRADED else reason
+            self._worker_ready_callback(
+                self.env_id,
+                previous_task_id=completed_task_id,
+                outcome=actual_outcome,
+                steps=completed_steps,
+                duration_s=completed_duration_s,
+            )
+            logger.debug(
+                f"Env {self.env_id} notified via callback (local mode) "
+                f"(outcome={actual_outcome}, steps={completed_steps}, duration={completed_duration_s:.2f}s)"
+            )
+
         # Transition: TERMINATING -> READY (if not DEGRADED)
         if prev_state != EnvState.DEGRADED:
             self.state = EnvState.READY
-            # Notify master we're ready for a new task (Issue 2B fix)
-            if self._master_handle is not None:
-                self._master_handle.worker_ready.remote(
-                    self.env_id,
-                    previous_task_id=completed_task_id,
-                    outcome=reason,
-                )
-                logger.debug(f"Env {self.env_id} notified master of readiness after termination")
 
     def _record_transition(
         self,
@@ -962,6 +1027,36 @@ class EnvActor:
             if self._cdp:
                 from swe_rl.rewards.chromiumrl import collect_all_chromiumrl_signals
                 signals = await collect_all_chromiumrl_signals(self._cdp)
+
+                # Also collect DOM hash for early stop detection (DomProgressStopPolicy)
+                # Use a stable fingerprint based on body content, not Python's salted hash()
+                try:
+                    import hashlib
+                    # Get body innerHTML length + textContent for a stable fingerprint
+                    # This is fast and captures meaningful DOM changes
+                    js_fingerprint = """
+                    (function() {
+                        const body = document.body;
+                        if (!body) return '';
+                        const htmlLen = body.innerHTML.length;
+                        const textLen = body.textContent.length;
+                        const childCount = body.childElementCount;
+                        // Include scroll position to detect navigation changes
+                        const scrollY = window.scrollY || 0;
+                        return `${htmlLen}:${textLen}:${childCount}:${scrollY}`;
+                    })()
+                    """
+                    result = await self._cdp.send("Runtime.evaluate", {
+                        "expression": js_fingerprint,
+                        "returnByValue": True,
+                    })
+                    fingerprint = result.get("result", {}).get("value", "")
+                    # Use MD5 for stable, deterministic hash
+                    dom_hash = hashlib.md5(fingerprint.encode()).hexdigest()[:16]
+                    signals["dom_hash"] = dom_hash
+                except Exception as e:
+                    logger.debug(f"Failed to collect DOM hash: {e}")
+
                 return {"signals": signals}
             return {}
 

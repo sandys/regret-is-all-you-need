@@ -983,3 +983,203 @@ def get_chromiumrl_issues(
             issues.append(f"Expensive layer: {selector} uses {mem_mb:.1f}MB ({', '.join(expensive)})")
 
     return issues
+
+
+# ============================================================================
+# CDP-Level Capture Stubs (Future Implementation)
+# ============================================================================
+# These functions are placeholders for future ChromiumRL CDP-level features.
+# They return stub values (0, empty dict, etc.) for now.
+# TODO: Implement these when WootzApp ChromiumRL domain supports them.
+
+
+async def capture_dom_snapshot(cdp_client) -> Dict[str, Any]:
+    """
+    Capture full DOM snapshot via DOMSnapshot.captureSnapshot.
+
+    This provides a complete serialized DOM tree for:
+    - Accurate DOM fingerprinting (vs innerHTML length heuristics)
+    - Visual diffing between states
+    - Accessibility tree extraction
+
+    Args:
+        cdp_client: CDP client connected to WootzApp
+
+    Returns:
+        Dict with DOM snapshot data
+
+    Raises:
+        NotImplementedError: This function is not yet implemented
+    """
+    raise NotImplementedError(
+        "capture_dom_snapshot is not implemented. "
+        "TODO: Implement via DOMSnapshot.captureSnapshot CDP command"
+    )
+
+
+async def capture_dom_hash(cdp_client) -> str:
+    """
+    Capture stable DOM content hash via CDP.
+
+    More accurate than JS-based innerHTML.length heuristics:
+    - Uses DOMSnapshot for complete tree serialization
+    - Deterministic hash (no Python hash() salting)
+    - Captures structural changes, not just content length
+
+    Args:
+        cdp_client: CDP client connected to WootzApp
+
+    Returns:
+        Hex string hash of DOM state
+
+    Raises:
+        NotImplementedError: This function is not yet implemented
+    """
+    raise NotImplementedError(
+        "capture_dom_hash is not implemented. "
+        "TODO: Implement via DOMSnapshot + hashlib"
+    )
+
+
+async def capture_accessibility_tree(cdp_client) -> Dict[str, Any]:
+    """
+    Capture accessibility tree via Accessibility.getFullAXTree.
+
+    Useful for:
+    - Screen reader compatibility signals
+    - Semantic structure analysis
+    - ARIA attribute validation
+
+    Args:
+        cdp_client: CDP client connected to WootzApp
+
+    Returns:
+        Dict with accessibility tree
+
+    Raises:
+        NotImplementedError: This function is not yet implemented
+    """
+    raise NotImplementedError(
+        "capture_accessibility_tree is not implemented. "
+        "TODO: Implement via Accessibility.getFullAXTree CDP command"
+    )
+
+
+async def capture_layout_metrics(cdp_client) -> Dict[str, Any]:
+    """
+    Capture CSS layout metrics via CSS.getLayoutTreeAndStyles.
+
+    Useful for:
+    - Layout thrashing detection
+    - Forced reflow identification
+    - Style recalculation costs
+
+    Args:
+        cdp_client: CDP client connected to WootzApp
+
+    Returns:
+        Dict with layout metrics
+
+    Raises:
+        NotImplementedError: This function is not yet implemented
+    """
+    raise NotImplementedError(
+        "capture_layout_metrics is not implemented. "
+        "TODO: Implement via CSS domain CDP commands"
+    )
+
+
+async def capture_paint_profile(cdp_client) -> Dict[str, Any]:
+    """
+    Capture paint profiling data via LayerTree domain.
+
+    Useful for:
+    - Paint complexity analysis
+    - Rasterization costs
+    - Layer promotion decisions
+
+    Args:
+        cdp_client: CDP client connected to WootzApp
+
+    Returns:
+        Dict with paint metrics
+
+    Raises:
+        NotImplementedError: This function is not yet implemented
+    """
+    raise NotImplementedError(
+        "capture_paint_profile is not implemented. "
+        "TODO: Implement via LayerTree.profileSnapshot CDP command"
+    )
+
+
+async def capture_network_metrics(cdp_client) -> Dict[str, Any]:
+    """
+    Capture network performance metrics via Network/Performance domains.
+
+    Useful for:
+    - Resource loading timing
+    - Request waterfall analysis
+    - Cache hit rates
+
+    Args:
+        cdp_client: CDP client connected to WootzApp
+
+    Returns:
+        Dict with network metrics
+
+    Raises:
+        NotImplementedError: This function is not yet implemented
+    """
+    raise NotImplementedError(
+        "capture_network_metrics is not implemented. "
+        "TODO: Implement via Network.getResponseBody, Performance.getMetrics"
+    )
+
+
+async def capture_memory_metrics(cdp_client) -> Dict[str, Any]:
+    """
+    Capture memory usage metrics via Memory domain.
+
+    Useful for:
+    - JS heap analysis
+    - DOM node counts
+    - Memory leak detection
+
+    Args:
+        cdp_client: CDP client connected to WootzApp
+
+    Returns:
+        Dict with memory metrics
+
+    Raises:
+        NotImplementedError: This function is not yet implemented
+    """
+    raise NotImplementedError(
+        "capture_memory_metrics is not implemented. "
+        "TODO: Implement via Memory.getDOMCounters, HeapProfiler"
+    )
+
+
+async def capture_coverage_metrics(cdp_client) -> Dict[str, Any]:
+    """
+    Capture JS/CSS coverage via Profiler/CSS domains.
+
+    Useful for:
+    - Unused code detection
+    - Code splitting opportunities
+    - Bundle optimization signals
+
+    Args:
+        cdp_client: CDP client connected to WootzApp
+
+    Returns:
+        Dict with coverage metrics
+
+    Raises:
+        NotImplementedError: This function is not yet implemented
+    """
+    raise NotImplementedError(
+        "capture_coverage_metrics is not implemented. "
+        "TODO: Implement via Profiler.startPreciseCoverage, CSS.startRuleUsageTracking"
+    )

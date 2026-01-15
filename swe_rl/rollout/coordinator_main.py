@@ -143,6 +143,89 @@ def main():
         help="GRPO trajectories per task",
     )
 
+    # Scheduler configuration (SPEC-ROLLOUT)
+    parser.add_argument(
+        "--scheduler-type",
+        type=str,
+        choices=["fifo", "shds"],
+        default="fifo",
+        help="Task scheduler: fifo (exhausts queue) or shds (samples with replacement)",
+    )
+    parser.add_argument(
+        "--horizon-policy",
+        type=str,
+        choices=["fixed", "bucketed"],
+        default="fixed",
+        help="Horizon policy: fixed (same max_steps) or bucketed (per difficulty)",
+    )
+    parser.add_argument(
+        "--early-stop-policy",
+        type=str,
+        choices=["default", "dom_progress"],
+        default="default",
+        help="Early stop policy: default or dom_progress (stop if DOM unchanged)",
+    )
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=16,
+        help="Default max steps per episode",
+    )
+    parser.add_argument(
+        "--max-episodes",
+        type=int,
+        default=None,
+        help="Max episodes before stopping (required for SHDS scheduler)",
+    )
+
+    # SHDS ratios (must sum to ~1.0)
+    parser.add_argument(
+        "--shds-easy-ratio",
+        type=float,
+        default=0.7,
+        help="SHDS: proportion of easy task samples",
+    )
+    parser.add_argument(
+        "--shds-medium-ratio",
+        type=float,
+        default=0.2,
+        help="SHDS: proportion of medium task samples",
+    )
+    parser.add_argument(
+        "--shds-hard-ratio",
+        type=float,
+        default=0.1,
+        help="SHDS: proportion of hard task samples",
+    )
+
+    # Bucketed horizon settings
+    parser.add_argument(
+        "--bucket-horizons-easy",
+        type=int,
+        default=8,
+        help="Max steps for easy tasks (bucketed horizon policy)",
+    )
+    parser.add_argument(
+        "--bucket-horizons-medium",
+        type=int,
+        default=16,
+        help="Max steps for medium tasks (bucketed horizon policy)",
+    )
+    parser.add_argument(
+        "--bucket-horizons-hard",
+        type=int,
+        default=32,
+        help="Max steps for hard tasks (bucketed horizon policy)",
+    )
+
+    # DOM progress early stop
+    parser.add_argument(
+        "--dom-patience",
+        type=int,
+        default=3,
+        help="DOM progress early stop: consecutive stale steps before termination",
+    )
+
     # Runtime
     parser.add_argument(
         "--timeout",
@@ -192,6 +275,22 @@ def main():
         ray_namespace=args.ray_namespace,
         workers_per_node=args.workers_per_node,
         grpo_k=args.grpo_k,
+        # Scheduler configuration (SPEC-ROLLOUT)
+        scheduler_type=args.scheduler_type,
+        horizon_policy=args.horizon_policy,
+        early_stop_policy=args.early_stop_policy,
+        max_steps=args.max_steps,
+        max_episodes=args.max_episodes,
+        # SHDS ratios
+        shds_easy_ratio=args.shds_easy_ratio,
+        shds_medium_ratio=args.shds_medium_ratio,
+        shds_hard_ratio=args.shds_hard_ratio,
+        # Bucketed horizons
+        bucket_horizons_easy=args.bucket_horizons_easy,
+        bucket_horizons_medium=args.bucket_horizons_medium,
+        bucket_horizons_hard=args.bucket_horizons_hard,
+        # DOM patience
+        dom_patience=args.dom_patience,
     )
 
     # Create and start coordinator

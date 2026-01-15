@@ -78,6 +78,23 @@ from swe_rl.rollout.coordinator import (
     CoordinatorMetrics,
     RolloutCoordinator,
 )
+from swe_rl.rollout.schedulers import (
+    TaskScheduler,
+    TaskStats,
+    ema_update,
+    FifoScheduler,
+    ShdsScheduler,
+)
+from swe_rl.rollout.horizon import (
+    HorizonPolicy,
+    FixedHorizonPolicy,
+    BucketedHorizonPolicy,
+)
+from swe_rl.rollout.early_stop import (
+    EarlyStopPolicy,
+    DefaultStopPolicy,
+    DomProgressStopPolicy,
+)
 
 __all__ = [
     # Messages
@@ -135,4 +152,18 @@ __all__ = [
     "NodeInfo",
     "CoordinatorMetrics",
     "RolloutCoordinator",
+    # Schedulers (SPEC-ROLLOUT)
+    "TaskScheduler",
+    "TaskStats",
+    "ema_update",
+    "FifoScheduler",
+    "ShdsScheduler",
+    # Horizon Policies (SPEC-ROLLOUT)
+    "HorizonPolicy",
+    "FixedHorizonPolicy",
+    "BucketedHorizonPolicy",
+    # Early Stop Policies (SPEC-ROLLOUT)
+    "EarlyStopPolicy",
+    "DefaultStopPolicy",
+    "DomProgressStopPolicy",
 ]

@@ -19,6 +19,8 @@ import ray
 
 from swe_rl.rollout.config import RolloutConfig
 from swe_rl.rollout.messages import EnvError, StartEpisode
+from swe_rl.rollout.schedulers import FifoScheduler, TaskScheduler
+from swe_rl.rollout.horizon import HorizonPolicy, FixedHorizonPolicy, BucketedHorizonPolicy
 
 if TYPE_CHECKING:
     from ray.util.placement_group import PlacementGroup
@@ -93,9 +95,38 @@ class EnvMaster:
         self.grpo_k = config.grpo_k
         self.flap_threshold = 10  # Errors before node quarantine
 
-        # Task management
-        self.task_queue: List[str] = []
+        # Initialize scheduler based on config
+        if config.scheduler_type == "shds":
+            from swe_rl.rollout.schedulers.shds import ShdsScheduler
+            self.scheduler: TaskScheduler = ShdsScheduler(
+                mix={
+                    "easy": config.shds_easy_ratio,
+                    "medium": config.shds_medium_ratio,
+                    "hard": config.shds_hard_ratio,
+                },
+                seed=config.shds_seed,
+            )
+        else:
+            self.scheduler: TaskScheduler = FifoScheduler()
+
+        # Initialize horizon policy based on config
+        if config.horizon_policy == "bucketed":
+            self.horizon_policy: HorizonPolicy = BucketedHorizonPolicy(
+                bucket_horizons={
+                    "easy": config.bucket_horizons_easy,
+                    "medium": config.bucket_horizons_medium,
+                    "hard": config.bucket_horizons_hard,
+                    "unknown": config.bucket_horizons_medium,
+                }
+            )
+        else:
+            self.horizon_policy: HorizonPolicy = FixedHorizonPolicy(config.max_steps)
+
+        # Task payloads (kept separate from scheduler for dispatch)
         self.task_payloads: Dict[str, Dict[str, Any]] = {}
+
+        # Episode counter for max_episodes limit (needed for SHDS)
+        self.episodes_completed: int = 0
 
         # Worker tracking
         self.idle_workers: Set[int] = set()
@@ -140,16 +171,20 @@ class EnvMaster:
 
     def load_tasks(self, task_ids: List[str], payloads: Optional[Dict[str, Dict[str, Any]]] = None) -> None:
         """
-        Load tasks into the queue.
+        Load tasks into the scheduler.
 
         Args:
             task_ids: List of task IDs
             payloads: Optional map of task_id -> payload
         """
-        self.task_queue.extend(task_ids)
+        # Load into scheduler
+        self.scheduler.load_tasks(task_ids, payloads)
+
+        # Keep local copy of payloads for dispatch
         if payloads:
             self.task_payloads.update(payloads)
-        logger.info(f"Loaded {len(task_ids)} tasks, queue size: {len(self.task_queue)}")
+
+        logger.info(f"Loaded {len(task_ids)} tasks into scheduler")
 
     async def create_node_placement_group(self, node_id: str) -> "PlacementGroup":
         """
@@ -307,6 +342,8 @@ class EnvMaster:
         env_id: int,
         previous_task_id: Optional[str] = None,
         outcome: Optional[str] = None,
+        steps: Optional[int] = None,
+        duration_s: Optional[float] = None,
     ) -> None:
         """
         Worker finished episode, immediately assign new task.
@@ -317,24 +354,42 @@ class EnvMaster:
             env_id: Environment ID
             previous_task_id: Task that was completed (if any)
             outcome: Outcome of previous task
+            steps: Number of steps taken in the episode (for scheduler feedback)
+            duration_s: Episode duration in seconds (for scheduler feedback)
         """
         # Track completion - map outcome reasons to success/failure
         # Success outcomes: "completed", "success", "finished"
         # Failure outcomes: everything else (timeout, error, aborted, etc.)
         if previous_task_id:
+            self.episodes_completed += 1
             success_outcomes = {"completed", "success", "finished"}
             if outcome in success_outcomes:
                 self.metrics.tasks_completed += 1
             else:
                 self.metrics.tasks_failed += 1
 
-        # Move to idle
-        self.idle_workers.add(env_id)
+            # Update scheduler with completion info
+            if steps is not None and duration_s is not None:
+                self.scheduler.on_task_complete(
+                    previous_task_id, outcome or "unknown", steps, duration_s
+                )
+            else:
+                # Backward compatibility: treat as error if no step info
+                self.scheduler.on_task_error(previous_task_id, "no_step_info")
+
+        # Remove from busy_workers (always - releases the slot)
         self.busy_workers.pop(env_id, None)
 
-        # Immediate dispatch if running and tasks available
-        if self.state == MasterState.RUNNING:
-            self._try_dispatch(env_id)
+        # Move to idle (unless env is degraded - it's no longer usable)
+        if outcome != "degraded":
+            self.idle_workers.add(env_id)
+            # Immediate dispatch if running and tasks available
+            if self.state == MasterState.RUNNING:
+                self._try_dispatch(env_id)
+        else:
+            # Degraded env - remove from idle_workers too (won't get new tasks)
+            self.idle_workers.discard(env_id)
+            logger.warning(f"Env {env_id} marked as degraded, removed from active pool")
 
     def worker_error(self, error: EnvError) -> None:
         """
@@ -371,8 +426,14 @@ class EnvMaster:
             logger.debug(f"Env {env_id} on quarantined node {node_id}")
             return False
 
+        # Check max_episodes limit (required for SHDS which samples forever)
+        if self.config.max_episodes is not None:
+            if self.episodes_completed >= self.config.max_episodes:
+                logger.debug(f"max_episodes limit reached ({self.config.max_episodes})")
+                return False
+
         # Get next task
-        task_id = self._get_next_task()
+        task_id = self._get_next_task(env_id)
         if not task_id:
             return False
 
@@ -380,9 +441,16 @@ class EnvMaster:
         self._dispatch_task(env_id, task_id)
         return True
 
-    def _get_next_task(self) -> Optional[str]:
-        """Get next task from queue."""
-        # First check GRPO pending
+    def _get_next_task(self, env_id: int) -> Optional[str]:
+        """Get next task from scheduler.
+
+        GRPO handling stays in EnvMaster - scheduler decides which task,
+        EnvMaster ensures K repetitions for GRPO.
+
+        Args:
+            env_id: Environment requesting a task (passed to scheduler for future affinity)
+        """
+        # First check GRPO pending (unchanged - this is EnvMaster's responsibility)
         for task_id, remaining in list(self._grpo_pending.items()):
             if remaining > 0:
                 self._grpo_pending[task_id] = remaining - 1
@@ -390,9 +458,9 @@ class EnvMaster:
                     del self._grpo_pending[task_id]
                 return task_id
 
-        # Then regular queue
-        if self.task_queue:
-            task_id = self.task_queue.pop(0)
+        # Use scheduler to get next task
+        task_id = self.scheduler.next_task(env_id=env_id)
+        if task_id:
             # Setup GRPO slots (K-1 more needed after this one)
             if self.grpo_k > 1:
                 self._grpo_pending[task_id] = self.grpo_k - 1
@@ -405,7 +473,13 @@ class EnvMaster:
         self.idle_workers.discard(env_id)
         self.busy_workers[env_id] = task_id
 
-        payload = self.task_payloads.get(task_id, {})
+        payload = self.task_payloads.get(task_id, {}).copy()
+
+        # Add max_steps from horizon policy
+        payload["max_steps"] = self.horizon_policy.get_max_steps(
+            task_id, self.scheduler.task_stats
+        )
+
         start = StartEpisode(task_id=task_id, task_payload=payload)
 
         # Try Ray actor handle first
@@ -461,18 +535,30 @@ class EnvMaster:
         logger.info("EnvMaster stopped")
 
     def is_complete(self) -> bool:
-        """Check if all tasks are complete."""
-        return (
-            not self.task_queue
-            and not self._grpo_pending
-            and not self.busy_workers
-        )
+        """Check if all tasks are complete.
+
+        For FIFO: complete when scheduler queue is empty
+        For SHDS: complete when max_episodes reached (since it samples forever)
+        """
+        # Check if max_episodes limit reached
+        if self.config.max_episodes is not None:
+            if self.episodes_completed >= self.config.max_episodes:
+                # Wait for in-flight episodes to finish
+                return not self._grpo_pending and not self.busy_workers
+
+        # Check if scheduler is exhausted (FIFO: empty queue, SHDS: never)
+        if self.scheduler.is_exhausted():
+            return not self._grpo_pending and not self.busy_workers
+
+        return False
 
     def get_stats(self) -> dict:
-        """Get master statistics."""
+        """Get master statistics including scheduler metrics."""
+        scheduler_stats = self.scheduler.get_stats()
         return {
             "state": self.state.value,
-            "tasks_remaining": len(self.task_queue),
+            "episodes_completed": self.episodes_completed,
+            "max_episodes": self.config.max_episodes,
             "grpo_pending": sum(self._grpo_pending.values()),
             "idle_workers": len(self.idle_workers),
             "busy_workers": len(self.busy_workers),
@@ -480,4 +566,10 @@ class EnvMaster:
             "tasks_dispatched": self.metrics.tasks_dispatched,
             "tasks_completed": self.metrics.tasks_completed,
             "tasks_failed": self.metrics.tasks_failed,
+            # Scheduler config
+            "scheduler_type": self.config.scheduler_type,
+            "horizon_policy": self.config.horizon_policy,
+            "scheduler_exhausted": self.scheduler.is_exhausted(),
+            # Scheduler stats
+            **{f"scheduler_{k}": v for k, v in scheduler_stats.items()},
         }

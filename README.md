@@ -270,12 +270,91 @@ swe_rl/
 │   ├── coordinator.py         # Distributed orchestration
 │   ├── env_actor.py           # Async environment FSM
 │   ├── env_master.py          # Task queue management
-│   └── trainer_actor.py       # GRPO trajectory collection
+│   ├── trainer_actor.py       # GRPO trajectory collection
+│   ├── horizon.py             # Horizon policies (fixed, bucketed)
+│   ├── early_stop.py          # Early stop policies (default, dom_progress)
+│   └── schedulers/
+│       ├── base.py            # TaskScheduler protocol, TaskStats
+│       ├── fifo.py            # FifoScheduler (default)
+│       └── shds.py            # ShdsScheduler (difficulty-based)
 ├── openhands/
 │   ├── agent.py               # Gemini-based agent
 │   ├── evaluator.py           # Best-of-K orchestration
 │   └── reward_collector.py    # Multi-signal collection
 └── nodemanager/               # Container lifecycle daemon
+```
+
+---
+
+## Scheduler Abstractions (SPEC-ROLLOUT)
+
+The rollout system uses pluggable schedulers for task selection, horizon enforcement, and early stopping.
+
+### Task Schedulers
+
+| Scheduler | Description | Use Case |
+|-----------|-------------|----------|
+| **FifoScheduler** | Simple FIFO queue (default) | Deterministic task ordering |
+| **ShdsScheduler** | Short-Horizon Diversified Scheduler | Maximizes trajectories/hour with task diversity |
+
+**SHDS** samples tasks from difficulty buckets based on online success rate:
+- **Easy** (success_rate ≥ 0.6): 70% of samples, 8-step horizon
+- **Medium** (0.2 ≤ rate < 0.6): 20% of samples, 16-step horizon
+- **Hard** (rate < 0.2): 10% of samples, 32-step horizon
+
+```bash
+# Use SHDS scheduler with bucketed horizons
+swe-rl evaluate --scheduler-type shds --horizon-policy bucketed
+```
+
+### Horizon Policies
+
+| Policy | Description |
+|--------|-------------|
+| **FixedHorizonPolicy** | Constant max_steps for all tasks (default: 16) |
+| **BucketedHorizonPolicy** | Per-difficulty max_steps (easy=8, medium=16, hard=32) |
+
+```bash
+# Fixed 32-step horizon
+swe-rl evaluate --horizon-policy fixed --max-steps 32
+
+# Bucketed horizon based on task difficulty
+swe-rl evaluate --horizon-policy bucketed \
+    --bucket-horizons-easy 8 \
+    --bucket-horizons-medium 16 \
+    --bucket-horizons-hard 32
+```
+
+### Early Stop Policies
+
+| Policy | Description |
+|--------|-------------|
+| **DefaultStopPolicy** | Stops on task_failed, max_steps_exceeded |
+| **DomProgressStopPolicy** | Also stops if DOM unchanged for N steps (patience=3) |
+
+```bash
+# DOM progress early stopping (detects stuck agents)
+swe-rl evaluate --early-stop-policy dom_progress --dom-patience 3
+```
+
+### Configuration Reference
+
+```python
+# All scheduler-related config options
+RolloutConfig(
+    scheduler_type="fifo",        # fifo | shds
+    horizon_policy="fixed",       # fixed | bucketed
+    early_stop_policy="default",  # default | dom_progress
+    max_steps=16,                 # Default horizon
+    bucket_horizons_easy=8,       # Easy task horizon
+    bucket_horizons_medium=16,    # Medium task horizon
+    bucket_horizons_hard=32,      # Hard task horizon
+    shds_easy_ratio=0.7,          # SHDS easy bucket sample ratio
+    shds_medium_ratio=0.2,        # SHDS medium bucket sample ratio
+    shds_hard_ratio=0.1,          # SHDS hard bucket sample ratio
+    shds_seed=0,                  # SHDS random seed
+    dom_patience=3,               # DOM stale detection patience
+)
 ```
 
 ---

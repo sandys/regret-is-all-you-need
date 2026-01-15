@@ -230,7 +230,11 @@ services:
     networks:
       - ray-swe-rl
 
-  android-sidecar-0:
+  # ============================================
+  # Android Emulator (shared base config)
+  # ============================================
+  # Used by both standalone (android-world) and cluster (android-sidecar-0) profiles
+  android-sidecar-0: &android-base
     build:
       context: ./android_world
       dockerfile: Dockerfile
@@ -338,30 +342,11 @@ services:
   # ============================================
   # Android Emulator for standalone testing
   # ============================================
+  # Inherits from android-base, only overrides name and profile
   android-world:
-    build:
-      context: ./android_world
-      dockerfile: Dockerfile
+    <<: *android-base
     container_name: android-world
     hostname: android-world
-    privileged: true
-    devices:
-      - /dev/kvm:/dev/kvm
-    ports:
-      - "9224:9224"      # CDP port
-      - "5554:5554"      # ADB port
-    environment:
-      - BROWSER=wootzapp
-      - CDP_PORT=9224
-      - CDP_SOCKET_NAME=wootzapp_world_devtools
-    networks:
-      - ray-swe-rl
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9224/json/version"]
-      interval: 30s
-      timeout: 10s
-      retries: 10
-      start_period: 120s
     profiles:
       - standalone
 

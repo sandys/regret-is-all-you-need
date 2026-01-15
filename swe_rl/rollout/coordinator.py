@@ -330,16 +330,19 @@ class RolloutCoordinator:
             self.routers[node_id] = router
 
             # Create EnvActors (per-node) - use class directly
+            # Note: In local mode, we use callbacks instead of Ray handles
+            # The callbacks are set after master/trainer are created
             actors_to_boot = []
             for _ in range(self.config.workers_per_node):
                 actor = EnvActor.__ray_actor_class__(
                     env_id=env_id,
                     config=self.config,
+                    # No Ray handles in local mode - use callbacks instead
                 )
                 self.env_actors[env_id] = actor
                 actors_to_boot.append(actor)
 
-                # Register with router
+                # Register with router for receiving actions
                 router.register_env(env_id, actor.receive_action)
 
                 # Track node mapping
@@ -388,6 +391,57 @@ class RolloutCoordinator:
 
         # Create TrainerActor - use class directly
         self.trainer = TrainerActor.__ray_actor_class__(self.config)
+
+        # Wire legacy callbacks for local mode
+        # These replace Ray handles for obs/trajectory/error/worker_ready submission
+        for node_id, env_ids in self.node_to_envs.items():
+            router = self.routers[node_id]
+            for eid in env_ids:
+                actor = self.env_actors[eid]
+
+                # Observation submission -> Router
+                def make_obs_submitter(router_ref):
+                    def submit(obs_ready):
+                        router_ref.submit_observation(obs_ready)
+                    return submit
+                actor._obs_submitter = make_obs_submitter(router)
+
+                # Trajectory submission -> Trainer
+                def make_traj_submitter(trainer_ref):
+                    def submit(chunk):
+                        trainer_ref.receive_trajectory(chunk)
+                    return submit
+                actor._trajectory_submitter = make_traj_submitter(self.trainer)
+
+                # Error reporting -> Master
+                def make_error_reporter(master_ref):
+                    def report(error):
+                        master_ref.worker_error(error)
+                    return report
+                actor._error_reporter = make_error_reporter(self.master)
+
+                # Worker ready notification -> Master
+                # Create a mock handle-like object for _master_handle
+                # Ray handles have attributes like handle.method that have .remote()
+                # So we need: handle.worker_ready.remote(...) and handle.report_error.remote(...)
+                class MockMethod:
+                    """Mimics a Ray actor method stub with .remote()."""
+                    def __init__(self, target_func):
+                        self._target_func = target_func
+
+                    def remote(self, *args, **kwargs):
+                        """Call the target function synchronously (local mode)."""
+                        return self._target_func(*args, **kwargs)
+
+                class LocalMasterHandle:
+                    """Mimics a Ray actor handle for local mode."""
+                    def __init__(self, master):
+                        # These must be attributes with .remote(), not methods
+                        self.worker_ready = MockMethod(master.worker_ready)
+                        self.report_error = MockMethod(master.worker_error)
+
+                # Set a local handle that mimics Ray handle behavior
+                actor._master_handle = LocalMasterHandle(self.master)
 
         # Start routers
         for router in self.routers.values():
