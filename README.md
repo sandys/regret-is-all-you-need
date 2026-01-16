@@ -168,14 +168,59 @@ cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/
 docker compose -f docker-compose.ray.yml --profile standalone build
 
 # Run evaluation via the run script (RECOMMENDED)
-./scripts/run_all_tasks.sh --limit 1
-
-# Or run directly via docker compose
-docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
-    swe-rl execute --task design2code_0003
+./scripts/run_all_tasks.sh --task django__django-10914
 ```
 
 **CRITICAL:** Always rebuild the ENTIRE stack before running. Never build individual containers. See `CLAUDE.md` for development rules.
+
+### What `run_all_tasks.sh` Does
+
+The script handles the complete execution flow:
+
+1. **Pre-flight checks**: Validates Docker, Gemini credentials, cleans up stale containers, verifies ports are available
+2. **Builds full Docker stack**: Ensures all containers are up-to-date
+3. **Starts Ray head**: Required for Ray dashboard at http://localhost:8265
+4. **Verifies Gemini**: Tests that Gemini API is properly configured in the container
+5. **Runs tasks**: Starts Android emulator, executes task, stops emulator between tasks
+6. **Cleanup**: Removes containers on exit
+
+### Script Options
+
+```bash
+# Run a specific task
+./scripts/run_all_tasks.sh --task django__django-10914
+
+# Run multiple tasks (all tasks with Dockerfiles in tasks/ directory)
+./scripts/run_all_tasks.sh --limit 5
+
+# Force rebuild (no cache)
+./scripts/run_all_tasks.sh --task design2code_0003 --force-rebuild
+
+# Skip visual rewards (faster, for testing)
+./scripts/run_all_tasks.sh --task canary_click --skip-visual
+
+# Use a different model
+./scripts/run_all_tasks.sh --task design2code_0003 --model gemini-2.5-pro
+
+# Use official Design2Code evaluation
+./scripts/run_all_tasks.sh --task design2code_0003 --design2code-official
+```
+
+### Docker Compose Profiles
+
+| Profile | Description | Use Case |
+|---------|-------------|----------|
+| `standalone` | Ray head + single worker + android-world | Development, single-task execution |
+| `cluster` | Ray head + multiple workers + android sidecars | Production, parallel execution |
+| `multi-worker` | Additional workers (ray-worker-1, android-sidecar-1) | Scaling up |
+
+```bash
+# Standalone mode (default, used by run_all_tasks.sh)
+docker compose -f docker-compose.ray.yml --profile standalone up -d
+
+# Cluster mode (for distributed execution)
+docker compose -f docker-compose.ray.yml --profile cluster up -d
+```
 
 ---
 
@@ -427,7 +472,9 @@ RolloutConfig(
 
 ### Ray Dashboard Access
 
-When running distributed mode, access the Ray dashboard at `http://<host>:8265`. All actors (PolicyBackendActor, EnvMaster, InferenceRouter, EnvActors) are visible for monitoring.
+The Ray dashboard is available at `http://localhost:8265` when using `run_all_tasks.sh` (which automatically starts the Ray head node). All actors (PolicyBackendActor, EnvMaster, InferenceRouter, EnvActors) are visible for monitoring.
+
+**Note:** Ray head is REQUIRED for execution. The `run_all_tasks.sh` script handles this automatically.
 
 ```bash
 # Specify dashboard bind address (default: 0.0.0.0)
@@ -1026,4 +1073,5 @@ ray-worker-0:
 ### Summary
 - **Design2Code:** Fully functional.
 - **Canary Tasks:** Fully functional (after workdir fix).
-- **SWE-bench (Django):** Infrastructure works, but agent success rate is 0% due to internal agent logic/networking hurdles.
+- **SWE-bench (Django):** Infrastructure works (100% reward generation), but agent success rate is 0% due to task complexity.
+- **run_all_tasks.sh:** Fully functional with pre-flight checks, automatic Ray head startup, and proper cleanup.
