@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING
 
 import ray
+from ray.util.metrics import Gauge, Counter
 from PIL import Image
 
 from swe_rl.rollout.config import RolloutConfig
@@ -164,12 +165,6 @@ class EnvActor:
         self._trainer_handle = trainer_handle
         self._master_handle = master_handle
 
-        # Legacy callbacks (for non-Ray usage / local mode)
-        self._obs_submitter: Optional[Callable[[ObsReady], None]] = None
-        self._trajectory_submitter: Optional[Callable[[TrajectoryChunk], None]] = None
-        self._error_reporter: Optional[Callable[[EnvError], None]] = None
-        self._worker_ready_callback: Optional[Callable[..., None]] = None
-
         # State machine
         self.state = EnvState.BOOTING
         self.epoch = 0
@@ -220,6 +215,10 @@ class EnvActor:
         # Metrics
         self.metrics = EnvMetrics()
 
+        # Ray metrics for dashboard visibility (initialized in boot())
+        self._cdp_connected_gauge: Optional[Gauge] = None
+        self._cdp_disconnect_counter: Optional[Counter] = None
+
         # Episode loop task
         self._loop_task: Optional[asyncio.Task] = None
         self._running = False
@@ -253,6 +252,18 @@ class EnvActor:
             # Create action queue now (event loop is running)
             self.action_queue = asyncio.Queue()
 
+            # Initialize Ray metrics for dashboard visibility
+            self._cdp_connected_gauge = Gauge(
+                "skyrl_cdp_connected",
+                description="CDP connection status (1=connected, 0=disconnected)",
+                tag_keys=("env_id", "node_id"),
+            )
+            self._cdp_disconnect_counter = Counter(
+                "skyrl_cdp_disconnects",
+                description="Total CDP disconnections",
+                tag_keys=("env_id", "node_id"),
+            )
+
             # In real implementation, this would:
             # - Connect to emulator
             # - Launch browser
@@ -276,14 +287,17 @@ class EnvActor:
                 except Exception:
                     pass  # node_id remains ""
 
-            # Notify master that we're ready for tasks
+            # Set default tags for Ray metrics now that we have node_id
+            tags = {"env_id": str(self.env_id), "node_id": self.node_id or "unknown"}
+            if self._cdp_connected_gauge:
+                self._cdp_connected_gauge.set_default_tags(tags)
+            if self._cdp_disconnect_counter:
+                self._cdp_disconnect_counter.set_default_tags(tags)
+
+            # Notify master that we're ready for tasks (Ray mode required)
             if self._master_handle is not None:
                 self._master_handle.worker_ready.remote(self.env_id)
                 logger.debug(f"Env {self.env_id} notified master of readiness")
-            elif self._worker_ready_callback is not None:
-                # Local mode fallback
-                self._worker_ready_callback(self.env_id)
-                logger.debug(f"Env {self.env_id} notified via callback (local mode)")
 
             return True
 
@@ -464,9 +478,6 @@ class EnvActor:
             # Ray remote call - fire and forget
             print(f"EnvActor {self.env_id}: submitting obs to router", flush=True)
             self._router_handle.submit_observation.remote(obs_ready)
-        elif self._obs_submitter:
-            # Legacy callback (for non-Ray usage)
-            self._obs_submitter(obs_ready)
 
         # Reset action flag for new step
         self.action_received_for_step = False
@@ -553,6 +564,12 @@ class EnvActor:
             f"Env {self.env_id} CDP disconnect #{self.cdp_disconnect_count}"
         )
 
+        # Update Ray metrics
+        if self._cdp_disconnect_counter:
+            self._cdp_disconnect_counter.inc()
+        if self._cdp_connected_gauge:
+            self._cdp_connected_gauge.set(0)
+
         self._report_error("cdp_disconnect", f"count={self.cdp_disconnect_count}")
 
         if self.cdp_disconnect_count >= self.config.cdp_disconnect_threshold:
@@ -566,6 +583,9 @@ class EnvActor:
         # Try recovery: userspace reboot
         try:
             await self._reset_environment()
+            # Update metric after successful recovery
+            if self._cdp_connected_gauge:
+                self._cdp_connected_gauge.set(1)
             self.state = EnvState.OBSERVING
             await self._produce_observation()
         except Exception as e:
@@ -610,9 +630,6 @@ class EnvActor:
             # Submit via Ray (non-blocking)
             if self._trainer_handle is not None:
                 self._trainer_handle.receive_trajectory.remote(chunk)
-            elif self._trajectory_submitter:
-                # Legacy callback (for non-Ray usage)
-                self._trajectory_submitter(chunk)
 
         # Save task_id and episode metrics before clearing (needed for worker_ready notification)
         completed_task_id = self.current_task_id
@@ -641,20 +658,6 @@ class EnvActor:
             )
             logger.debug(
                 f"Env {self.env_id} notified master of task completion "
-                f"(outcome={actual_outcome}, steps={completed_steps}, duration={completed_duration_s:.2f}s)"
-            )
-        elif self._worker_ready_callback is not None:
-            # Local mode fallback
-            actual_outcome = "degraded" if prev_state == EnvState.DEGRADED else reason
-            self._worker_ready_callback(
-                self.env_id,
-                previous_task_id=completed_task_id,
-                outcome=actual_outcome,
-                steps=completed_steps,
-                duration_s=completed_duration_s,
-            )
-            logger.debug(
-                f"Env {self.env_id} notified via callback (local mode) "
                 f"(outcome={actual_outcome}, steps={completed_steps}, duration={completed_duration_s:.2f}s)"
             )
 
@@ -744,9 +747,6 @@ class EnvActor:
         # Submit via Ray (non-blocking)
         if self._master_handle is not None:
             self._master_handle.report_error.remote(error)
-        elif self._error_reporter:
-            # Legacy callback (for non-Ray usage)
-            self._error_reporter(error)
 
     # Real CDP implementations (replacing placeholders)
 
@@ -781,6 +781,10 @@ class EnvActor:
         )
 
         logger.info(f"Env {self.env_id} CDP connected")
+
+        # Update Ray metric
+        if self._cdp_connected_gauge:
+            self._cdp_connected_gauge.set(1)
 
     async def _reset_environment(self) -> None:
         """

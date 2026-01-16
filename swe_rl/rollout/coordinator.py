@@ -130,21 +130,17 @@ class RolloutCoordinator:
             self._ray_initialized = True
             logger.info(f"Ray initialized, dashboard at http://localhost:8265")
         except Exception as e:
-            # If ray_address was explicitly set, fail hard - user intended Ray mode
-            if self.config.ray_address:
-                raise RuntimeError(
-                    f"Ray initialization failed (ray_address={self.config.ray_address}): {e}. "
-                    f"Cannot proceed - user explicitly requested Ray mode."
-                ) from e
-            # If no address set, local mode is acceptable (unit tests, local dev)
-            logger.warning(f"Ray initialization failed: {e}, running in local mode")
+            # Ray is required - fail hard on initialization failure
+            raise RuntimeError(
+                f"Ray initialization failed: {e}. Ray is required."
+            ) from e
 
     def discover_nodes(self) -> List[NodeInfo]:
         """
         Discover available compute nodes.
 
-        In production with Ray, this uses ray.nodes().
-        For testing or local mode, creates a single default node.
+        Uses ray.nodes() to discover cluster nodes.
+        Falls back to a default node if discovery fails.
 
         Returns:
             List of NodeInfo objects
@@ -212,20 +208,14 @@ class RolloutCoordinator:
         nodes = self.discover_nodes()
         self.metrics.total_nodes = len(nodes)
 
-        # Check if we're in Ray mode
-        use_ray = self._ray_initialized and ray.is_initialized()
-
-        if use_ray:
-            self._start_ray_mode(task_list, task_payloads or {}, nodes)
-        else:
-            self._start_local_mode(task_list, task_payloads or {}, nodes)
+        # Start in Ray mode (required)
+        self._start_ray_mode(task_list, task_payloads or {}, nodes)
 
         self._started = True
         self.metrics.tasks_started = len(task_list)
         logger.info(
             f"RolloutCoordinator started: "
-            f"{self.metrics.total_envs} envs on {self.metrics.total_nodes} nodes "
-            f"({'Ray' if use_ray else 'local'} mode)"
+            f"{self.metrics.total_envs} envs on {self.metrics.total_nodes} nodes"
         )
 
     def _start_ray_mode(
@@ -342,155 +332,6 @@ class RolloutCoordinator:
         # Note: Workers will call worker_ready themselves after boot() completes
         # This ensures tasks are only dispatched to actors that are actually ready
 
-    def _start_local_mode(
-        self,
-        task_list: List[str],
-        task_payloads: Dict[str, Dict],
-        nodes: List[NodeInfo],
-    ) -> None:
-        """
-        Start in local mode (no Ray, for testing).
-
-        Creates local Python objects directly.
-        """
-        logger.info("Starting in local mode (no Ray)")
-
-        # Create per-node components
-        env_id = 0
-        for node in nodes:
-            node_id = node.node_id
-            self.node_to_envs[node_id] = []
-
-            # Create backend (per-node for LocalVLM)
-            backend = create_backend(self.config, node_id)
-            self.backends[node_id] = backend
-
-            # Create router (per-node) - use class directly, not Ray actor
-            router = InferenceRouter.__ray_actor_class__(backend, self.config)
-            self.routers[node_id] = router
-
-            # Create EnvActors (per-node) - use class directly
-            # Note: In local mode, we use callbacks instead of Ray handles
-            # The callbacks are set after master/trainer are created
-            actors_to_boot = []
-            for _ in range(self.config.workers_per_node):
-                actor = EnvActor.__ray_actor_class__(
-                    env_id=env_id,
-                    config=self.config,
-                    # No Ray handles in local mode - use callbacks instead
-                )
-                self.env_actors[env_id] = actor
-                actors_to_boot.append(actor)
-
-                # Register with router for receiving actions
-                router.register_env(env_id, actor.receive_action)
-
-                # Track node mapping
-                self.node_to_envs[node_id].append(env_id)
-
-                env_id += 1
-
-            # Boot actors in local mode (Ray mode boots via remote calls)
-            # Use asyncio.run() to handle event loop creation - asyncio.create_task()
-            # requires a running event loop which doesn't exist in sync context
-            import asyncio
-            if actors_to_boot:
-                async def boot_all():
-                    await asyncio.gather(*[actor.boot() for actor in actors_to_boot])
-                asyncio.run(boot_all())
-
-            logger.debug(
-                f"Created {self.config.workers_per_node} envs on node {node_id}"
-            )
-
-        self.metrics.total_envs = env_id
-
-        # Create EnvMaster - use class directly
-        self.master = EnvMaster.__ray_actor_class__(self.config)
-        self.master.load_tasks(task_list, task_payloads)
-
-        # Register envs with master
-        for node_id, env_ids in self.node_to_envs.items():
-            for eid in env_ids:
-                actor = self.env_actors[eid]
-
-                def make_dispatcher(actor_ref):
-                    def dispatch(start_episode):
-                        # Use asyncio.run() to handle event loop creation
-                        # asyncio.create_task() requires a running event loop
-                        import asyncio
-                        asyncio.run(
-                            actor_ref.start_episode(
-                                start_episode.task_id,
-                                start_episode.task_payload
-                            )
-                        )
-                    return dispatch
-
-                self.master.register_env(eid, make_dispatcher(actor), node_id)
-
-        # Create TrainerActor - use class directly
-        self.trainer = TrainerActor.__ray_actor_class__(self.config)
-
-        # Wire legacy callbacks for local mode
-        # These replace Ray handles for obs/trajectory/error/worker_ready submission
-        for node_id, env_ids in self.node_to_envs.items():
-            router = self.routers[node_id]
-            for eid in env_ids:
-                actor = self.env_actors[eid]
-
-                # Observation submission -> Router
-                def make_obs_submitter(router_ref):
-                    def submit(obs_ready):
-                        router_ref.submit_observation(obs_ready)
-                    return submit
-                actor._obs_submitter = make_obs_submitter(router)
-
-                # Trajectory submission -> Trainer
-                def make_traj_submitter(trainer_ref):
-                    def submit(chunk):
-                        trainer_ref.receive_trajectory(chunk)
-                    return submit
-                actor._trajectory_submitter = make_traj_submitter(self.trainer)
-
-                # Error reporting -> Master
-                def make_error_reporter(master_ref):
-                    def report(error):
-                        master_ref.worker_error(error)
-                    return report
-                actor._error_reporter = make_error_reporter(self.master)
-
-                # Worker ready notification -> Master
-                # Create a mock handle-like object for _master_handle
-                # Ray handles have attributes like handle.method that have .remote()
-                # So we need: handle.worker_ready.remote(...) and handle.report_error.remote(...)
-                class MockMethod:
-                    """Mimics a Ray actor method stub with .remote()."""
-                    def __init__(self, target_func):
-                        self._target_func = target_func
-
-                    def remote(self, *args, **kwargs):
-                        """Call the target function synchronously (local mode)."""
-                        return self._target_func(*args, **kwargs)
-
-                class LocalMasterHandle:
-                    """Mimics a Ray actor handle for local mode."""
-                    def __init__(self, master):
-                        # These must be attributes with .remote(), not methods
-                        self.worker_ready = MockMethod(master.worker_ready)
-                        self.report_error = MockMethod(master.worker_error)
-
-                # Set a local handle that mimics Ray handle behavior
-                actor._master_handle = LocalMasterHandle(self.master)
-
-        # Start routers
-        for router in self.routers.values():
-            router.start()
-
-        # Signal workers ready (triggers initial dispatch)
-        for env_id in self.env_actors:
-            self.master.worker_ready(env_id)
-
     def stop(self) -> None:
         """Stop the rollout system."""
         if not self._started:
@@ -498,43 +339,31 @@ class RolloutCoordinator:
 
         logger.info("Stopping RolloutCoordinator")
 
-        use_ray = self._ray_initialized and ray.is_initialized()
+        # Kill Ray actors
+        try:
+            if self._master_handle:
+                ray.kill(self._master_handle)
+                logger.debug("Killed EnvMaster actor")
+        except Exception as e:
+            logger.warning(f"Error killing EnvMaster: {e}")
 
-        if use_ray:
-            # Kill Ray actors
+        try:
+            if self._trainer_handle:
+                ray.kill(self._trainer_handle)
+                logger.debug("Killed TrainerActor")
+        except Exception as e:
+            logger.warning(f"Error killing TrainerActor: {e}")
+
+        # Kill backend actors
+        for node_id, backend_handle in self.backends.items():
             try:
-                if self._master_handle:
-                    ray.kill(self._master_handle)
-                    logger.debug("Killed EnvMaster actor")
+                if hasattr(backend_handle, '_actor_id'):
+                    ray.kill(backend_handle)
+                    logger.debug(f"Killed backend actor for node {node_id}")
             except Exception as e:
-                logger.warning(f"Error killing EnvMaster: {e}")
+                logger.warning(f"Error killing backend for node {node_id}: {e}")
 
-            try:
-                if self._trainer_handle:
-                    ray.kill(self._trainer_handle)
-                    logger.debug("Killed TrainerActor")
-            except Exception as e:
-                logger.warning(f"Error killing TrainerActor: {e}")
-
-            # Kill backend actors
-            for node_id, backend_handle in self.backends.items():
-                try:
-                    if hasattr(backend_handle, '_actor_id'):
-                        ray.kill(backend_handle)
-                        logger.debug(f"Killed backend actor for node {node_id}")
-                except Exception as e:
-                    logger.warning(f"Error killing backend for node {node_id}: {e}")
-
-            # Optionally shutdown Ray
-            # ray.shutdown()  # Don't shutdown - leave cluster running
-        else:
-            # Stop local routers
-            for router in self.routers.values():
-                router.stop()
-
-            # Stop local master
-            if self.master:
-                self.master.stop()
+        # Note: Don't shutdown Ray - leave cluster running
 
         self._started = False
         logger.info("RolloutCoordinator stopped")
@@ -574,62 +403,27 @@ class RolloutCoordinator:
             "started": self._started,
         }
 
-        use_ray = self._ray_initialized and ray.is_initialized()
+        # Get stats from Ray actor handles
+        if self._master_handle:
+            try:
+                stats["master"] = ray.get(self._master_handle.get_stats.remote())
+            except Exception as e:
+                stats["master"] = {"error": str(e)}
 
-        if use_ray:
-            # Ray mode: get stats from actor handles
-            if self._master_handle:
-                try:
-                    stats["master"] = ray.get(self._master_handle.get_stats.remote())
-                except Exception as e:
-                    stats["master"] = {"error": str(e)}
+        if self._trainer_handle:
+            try:
+                stats["trainer"] = ray.get(self._trainer_handle.get_stats.remote())
+            except Exception as e:
+                stats["trainer"] = {"error": str(e)}
 
-            if self._trainer_handle:
-                try:
-                    stats["trainer"] = ray.get(self._trainer_handle.get_stats.remote())
-                except Exception as e:
-                    stats["trainer"] = {"error": str(e)}
-
-            # Get router and env stats from master
-            # In Ray mode, the master spawns and tracks all actors
-            if self._master_handle:
-                try:
-                    master_stats = stats.get("master", {})
-                    # Router stats are included in the spawn
-                    router_handles = master_stats.get("_node_routers", {})
-                    # For now, get all stats from what master knows
-                    stats["routers"] = {}
-                    stats["envs"] = {}
-                except Exception as e:
-                    pass
-
-        else:
-            # Local mode: use local references
-            if self.master:
-                stats["master"] = self.master.get_stats()
-
-            if self.trainer:
-                stats["trainer"] = self.trainer.get_stats()
-
-            router_stats = {}
-            for node_id, router in self.routers.items():
-                router_stats[node_id] = router.get_stats()
-            stats["routers"] = router_stats
-
-            env_stats = {}
-            for env_id, actor in self.env_actors.items():
-                env_stats[env_id] = actor.get_stats()
-            stats["envs"] = env_stats
-
-            # Aggregate metrics
-            total_steps = sum(
-                actor.metrics.total_steps
-                for actor in self.env_actors.values()
-            )
-            stats["total_steps"] = total_steps
-
-            if self.trainer:
-                stats["trajectories_collected"] = self.trainer.metrics.trajectories_received
+        # Get router and env stats from master
+        if self._master_handle:
+            try:
+                master_stats = stats.get("master", {})
+                stats["routers"] = {}
+                stats["envs"] = {}
+            except Exception as e:
+                pass
 
         return stats
 

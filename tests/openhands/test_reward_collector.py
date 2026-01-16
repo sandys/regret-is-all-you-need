@@ -9,7 +9,6 @@ Tests the fixes for:
 
 import pytest
 from pathlib import Path
-from unittest.mock import Mock, patch
 
 from swe_rl.openhands.reward_collector import RewardBundle, RewardCollector
 from swe_rl.rewards.semantic_reward import SemanticReward
@@ -154,42 +153,34 @@ class TestRewardBundleValidation:
 class TestWorkdirDetection:
     """Tests for _get_workdir_for_task method."""
 
-    def test_local_task_uses_app_workdir(self):
-        """Local tasks with Dockerfile should use /app workdir."""
-        # Create a mock RewardCollector
+    def test_canary_task_uses_app_workdir(self):
+        """Canary tasks (canary_*) should use /app workdir."""
         collector = RewardCollector.__new__(RewardCollector)
         collector.docker_network = "test-network"
 
-        # Mock get_tasks_dir - import is inside the method so patch the source module
-        with patch('swe_rl.tasks.docker_builder.get_tasks_dir') as mock_get_tasks_dir:
-            # Create a mock path that has a Dockerfile
-            mock_tasks_dir = Mock()
-            mock_dockerfile_path = Mock()
-            mock_dockerfile_path.exists.return_value = True
-            mock_tasks_dir.__truediv__ = Mock(return_value=Mock(__truediv__=Mock(return_value=mock_dockerfile_path)))
+        assert collector._get_workdir_for_task("canary_click") == "/app"
+        assert collector._get_workdir_for_task("canary_scroll") == "/app"
+        assert collector._get_workdir_for_task("canary_type") == "/app"
 
-            mock_get_tasks_dir.return_value = mock_tasks_dir
+    def test_design2code_task_uses_app_workdir(self):
+        """Design2Code tasks (design2code_*) should use /app workdir."""
+        collector = RewardCollector.__new__(RewardCollector)
+        collector.docker_network = "test-network"
 
-            workdir = collector._get_workdir_for_task("canary_click")
-            assert workdir == "/app"
+        assert collector._get_workdir_for_task("design2code_0000") == "/app"
+        assert collector._get_workdir_for_task("design2code_0001") == "/app"
+        assert collector._get_workdir_for_task("design2code_9999") == "/app"
 
     def test_swebench_task_uses_testbed_workdir(self):
-        """SWE-bench tasks without local Dockerfile should use /testbed."""
+        """SWE-bench tasks should use /testbed workdir."""
         collector = RewardCollector.__new__(RewardCollector)
         collector.docker_network = "test-network"
 
-        # Mock get_tasks_dir - import is inside the method so patch the source module
-        with patch('swe_rl.tasks.docker_builder.get_tasks_dir') as mock_get_tasks_dir:
-            # Create a mock path where Dockerfile does NOT exist
-            mock_tasks_dir = Mock()
-            mock_dockerfile_path = Mock()
-            mock_dockerfile_path.exists.return_value = False
-            mock_tasks_dir.__truediv__ = Mock(return_value=Mock(__truediv__=Mock(return_value=mock_dockerfile_path)))
-
-            mock_get_tasks_dir.return_value = mock_tasks_dir
-
-            workdir = collector._get_workdir_for_task("django__django-10914")
-            assert workdir == "/testbed"
+        # Even though django__django-10914 has a Dockerfile in tasks/,
+        # it should still use /testbed (not /app)
+        assert collector._get_workdir_for_task("django__django-10914") == "/testbed"
+        assert collector._get_workdir_for_task("sphinx-doc__sphinx-9320") == "/testbed"
+        assert collector._get_workdir_for_task("grommet__grommet-2695") == "/testbed"
 
 
 class TestDockerfilesHaveGit:

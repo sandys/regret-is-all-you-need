@@ -1,16 +1,19 @@
 #!/bin/bash
 #
-# Run all SWE-bench tasks with full Docker-based flow.
+# Run all SWE-bench tasks with full Docker-based Ray flow.
 #
 # This script:
 # 1. Verifies prerequisites (secrets, Docker, etc.)
-# 2. Builds the ray-worker container (with smart cache invalidation)
-# 3. For each task:
+# 2. Builds all containers (full stack)
+# 3. Starts Ray head node (required for distributed Ray)
+# 4. For each task:
 #    a. Starts fresh Android emulator
 #    b. Waits for healthy
-#    c. Runs the task in ray-worker container
+#    c. Runs the task in ray-worker container (connected to Ray head)
 #    d. Stops Android emulator
-# 4. Cleans up at the end
+# 5. Cleans up at the end
+#
+# IMPORTANT: Ray head is REQUIRED. The dashboard is available at http://localhost:8265
 #
 # Usage:
 #   ./scripts/run_all_tasks.sh [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild]
@@ -151,10 +154,74 @@ check_docker() {
     log_success "Docker OK"
 }
 
-# Build ray-worker - Docker handles layer caching automatically
-# Code changes in swe_rl/ will invalidate only the relevant layers
-build_ray_worker() {
-    log_info "Building ray-worker container..."
+# Check required ports are available
+# CRITICAL: This prevents "port already allocated" errors that waste time debugging
+check_ports() {
+    log_info "Checking required ports are available..."
+
+    local ports=(
+        "5554:Android emulator ADB"
+        "5555:Android emulator console"
+        "9224:CDP (Chrome DevTools Protocol)"
+        "8265:Ray dashboard"
+        "6379:Ray head GCS"
+    )
+
+    local port_in_use=false
+
+    for port_desc in "${ports[@]}"; do
+        local port="${port_desc%%:*}"
+        local desc="${port_desc#*:}"
+
+        # Check if port is in use (ss is more reliable than netstat)
+        if ss -tuln 2>/dev/null | grep -q ":${port} "; then
+            log_error "Port $port ($desc) is already in use"
+            port_in_use=true
+        fi
+    done
+
+    if [ "$port_in_use" = true ]; then
+        log_error ""
+        log_error "FATAL: Required ports are in use. Common causes:"
+        log_error "  1. Previous containers still running: docker compose -f $COMPOSE_FILE --profile $PROFILE down"
+        log_error "  2. Orphaned containers: docker rm -f \$(docker ps -aq --filter 'name=android\\|ray')"
+        log_error "  3. Other processes using these ports (check with: ss -tuln | grep <port>)"
+        log_error ""
+        exit 1
+    fi
+
+    log_success "All required ports available"
+}
+
+# Clean up any stale containers from previous runs
+# CRITICAL: Prevents port conflicts and ensures clean state
+cleanup_stale_containers() {
+    log_info "Cleaning up any stale containers..."
+
+    # Stop and remove any containers from this compose file
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" down --remove-orphans 2>/dev/null || true
+
+    # Remove any orphaned android/ray containers
+    local stale_containers=$(docker ps -aq --filter "name=android" --filter "name=ray" 2>/dev/null)
+    if [ -n "$stale_containers" ]; then
+        log_warn "Found stale containers, removing..."
+        echo "$stale_containers" | xargs -r docker rm -f 2>/dev/null || true
+    fi
+
+    # Remove any openhands runtime containers
+    local openhands_containers=$(docker ps -aq --filter "name=openhands-runtime-" 2>/dev/null)
+    if [ -n "$openhands_containers" ]; then
+        log_warn "Found openhands runtime containers, removing..."
+        echo "$openhands_containers" | xargs -r docker rm -f 2>/dev/null || true
+    fi
+
+    log_success "Stale containers cleaned up"
+}
+
+# Build FULL stack - Docker handles layer caching automatically
+# CRITICAL: Must build full stack, never individual containers (see CLAUDE.md)
+build_containers() {
+    log_info "Building full Docker stack..."
 
     local build_args=""
 
@@ -164,15 +231,74 @@ build_ray_worker() {
         build_args="--no-cache"
     fi
 
-    # Docker automatically detects file changes and rebuilds affected layers
-    # The Dockerfile is structured so swe_rl/ is copied late, allowing
-    # base layers (apt-get, uv install) to be cached
-    if ! docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" build $build_args ray-worker; then
-        log_error "FATAL: Failed to build ray-worker container"
+    # Build the FULL stack - never individual containers
+    if ! docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" build $build_args; then
+        log_error "FATAL: Failed to build Docker stack"
         exit 1
     fi
 
-    log_success "ray-worker built"
+    log_success "Docker stack built (ray-head, ray-worker, android-world)"
+}
+
+# Start Ray head node - REQUIRED for distributed Ray
+start_ray_head() {
+    log_info "Starting Ray head node..."
+
+    # Remove any existing container first
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f ray-head 2>/dev/null || true
+
+    # Start Ray head
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" up -d ray-head
+
+    # Wait for Ray head to be ready
+    log_info "Waiting for Ray head to start..."
+    local elapsed=0
+    local max_wait=60
+
+    while [ $elapsed -lt $max_wait ]; do
+        # Check if Ray is accepting connections on port 6379
+        if docker exec ray-head ray status 2>/dev/null | grep -q "Node status"; then
+            log_success "Ray head is ready"
+
+            # Verify dashboard is accessible
+            sleep 2
+            if curl -s http://localhost:8265/api/version > /dev/null 2>&1; then
+                log_success "Ray dashboard available at http://localhost:8265"
+            else
+                log_warn "Ray dashboard not responding on :8265 (may need more time)"
+            fi
+            return 0
+        fi
+
+        echo -n "."
+        sleep 2
+        elapsed=$((elapsed + 2))
+    done
+    echo ""
+
+    log_error "FATAL: Ray head failed to start within ${max_wait}s"
+    docker logs ray-head --tail 30
+    exit 1
+}
+
+# Check Ray head is running - fail fast if not
+check_ray_head() {
+    log_info "Verifying Ray head is running..."
+
+    if ! docker ps --filter "name=ray-head" --filter "status=running" | grep -q ray-head; then
+        log_error "FATAL: Ray head is not running"
+        log_error "Ray is REQUIRED for this script. Start it with:"
+        log_error "  docker compose -f $COMPOSE_FILE --profile $PROFILE up -d ray-head"
+        exit 1
+    fi
+
+    # Verify Ray is accepting connections
+    if ! docker exec ray-head ray status 2>/dev/null | grep -q "Node status"; then
+        log_error "FATAL: Ray head is running but not accepting connections"
+        exit 1
+    fi
+
+    log_success "Ray head is running and accepting connections"
 }
 
 # Verify the built container uses Gemini by instantiating the agent
@@ -182,7 +308,9 @@ verify_gemini_in_container() {
 
     # Instantiate the agent to validate credentials and model configuration
     # This catches errors that a simple import would miss
-    local model_check=$(docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm ray-worker \
+    local model_check=$(docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
+        -e RAY_ADDRESS=ray-head:6379 \
+        ray-worker \
         python3 -c "
 from swe_rl.openhands.agent import OpenHandsAgent
 agent = OpenHandsAgent()  # Validates credentials and model
@@ -214,8 +342,15 @@ cleanup() {
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop android-world 2>/dev/null || true
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f android-world 2>/dev/null || true
 
+    # Stop Ray head (comment out to keep Ray running between script runs)
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop ray-head 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f ray-head 2>/dev/null || true
+
     # Remove any leftover task containers
     docker ps -a --filter "label=swe-rl.role=task" -q | xargs -r docker rm -f 2>/dev/null || true
+
+    # Remove any stale openhands runtime containers
+    docker ps -a --filter "name=openhands-runtime-" -q | xargs -r docker rm -f 2>/dev/null || true
 
     log_success "Cleanup complete"
 }
@@ -313,10 +448,11 @@ run_task() {
     log_info "RUNNING TASK: $task_id"
     log_info "============================================================"
 
-    # Run in ray-worker container
+    # Run in ray-worker container, connected to Ray head
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
         --user root \
         -e DOCKER_BUILDKIT=1 \
+        -e RAY_ADDRESS=ray-head:6379 \
         ray-worker \
         swe-rl execute --task "$task_id" $SKIP_VISUAL $DESIGN2CODE_OFFICIAL $MODEL --output /home/ray/app/output
 
@@ -335,7 +471,7 @@ run_task() {
 main() {
     echo ""
     echo "============================================================"
-    echo "       SWE-RL FULL DOCKER EVALUATION"
+    echo "       SWE-RL FULL DOCKER EVALUATION (with Ray)"
     echo "============================================================"
     echo ""
 
@@ -343,17 +479,26 @@ main() {
     log_info "Step 0: Pre-flight checks..."
     check_docker
     check_gemini_credentials
+    cleanup_stale_containers
+    check_ports
     echo ""
 
-    # Step 1: Build ray-worker with smart cache invalidation
-    log_info "Step 1: Building ray-worker container..."
-    build_ray_worker
+    # Step 1: Build full Docker stack
+    log_info "Step 1: Building Docker stack..."
+    build_containers
+    echo ""
 
-    # Step 1b: Verify Gemini is properly configured in container
+    # Step 2: Start Ray head node (REQUIRED)
+    log_info "Step 2: Starting Ray head..."
+    start_ray_head
+    echo ""
+
+    # Step 2b: Verify Gemini is properly configured in container
     verify_gemini_in_container
+    echo ""
 
-    # Step 2: Get list of tasks
-    log_info "Step 2: Getting list of tasks..."
+    # Step 3: Get list of tasks
+    log_info "Step 3: Getting list of tasks..."
 
     if [ -n "$TASKS" ]; then
         # Single task specified
@@ -373,8 +518,8 @@ main() {
     echo "$TASK_LIST" | while read t; do echo "  - $t"; done
     echo ""
 
-    # Step 3: Run each task
-    log_info "Step 3: Running tasks..."
+    # Step 4: Run each task
+    log_info "Step 4: Running tasks..."
 
     PASSED=0
     FAILED=0

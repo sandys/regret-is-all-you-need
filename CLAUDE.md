@@ -401,21 +401,47 @@ WootzApp reads flags from Chrome's path (not its own):
 
 ---
 
+## CRITICAL: Ray Head is Required
+
+**A Ray head node is REQUIRED for all execution. Running only ray-worker is NOT supported.**
+
+This is mandatory for:
+- Distributed Ray cluster functionality
+- Ray dashboard visibility at http://localhost:8265
+- Ray metrics (skyrl_cdp_connected, skyrl_cdp_disconnects)
+
+The `run_all_tasks.sh` script automatically:
+1. Builds the full Docker stack
+2. Starts the Ray head node
+3. Connects workers to the head via RAY_ADDRESS
+
+**If Ray head is not running, execution will fail fast.**
+
+---
+
 ## Entry Points
 
 ```bash
-# Run all tasks (RECOMMENDED)
+# Run all tasks (RECOMMENDED - automatically starts Ray head)
 ./scripts/run_all_tasks.sh
 
-# Run single task
+# Run single task (automatically starts Ray head)
 ./scripts/run_all_tasks.sh --task django__django-10914
 
-# Via docker compose
-docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
+# Manual Ray startup (for debugging or running individual commands)
+docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head
+docker compose -f docker-compose.ray.yml --profile standalone up -d android-world
+
+# Then run commands with RAY_ADDRESS set
+docker compose -f docker-compose.ray.yml --profile standalone run \
+  -e RAY_ADDRESS=ray-head:6379 \
+  ray-worker \
   swe-rl execute --task django__django-10914
 
-# Interactive debugging
-docker compose -f docker-compose.ray.yml --profile standalone run ray-worker bash
+# Interactive debugging (with Ray connection)
+docker compose -f docker-compose.ray.yml --profile standalone run \
+  -e RAY_ADDRESS=ray-head:6379 \
+  ray-worker bash
 ```
 
 ---
@@ -423,6 +449,9 @@ docker compose -f docker-compose.ray.yml --profile standalone run ray-worker bas
 ## Verification Commands
 
 ```bash
+# Check Ray dashboard (REQUIRES ray-head running)
+curl http://localhost:8265/api/version
+
 # Check CDP connection
 curl http://localhost:9224/json/version
 
@@ -430,6 +459,7 @@ curl http://localhost:9224/json/version
 docker compose -f docker-compose.ray.yml --profile standalone ps
 
 # View logs
+docker compose -f docker-compose.ray.yml logs ray-head
 docker compose -f docker-compose.ray.yml logs ray-worker
 docker compose -f docker-compose.ray.yml logs android-world
 ```

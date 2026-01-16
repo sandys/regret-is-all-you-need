@@ -955,6 +955,74 @@ Bash(command="npm run dev", run_in_background=True)
 
 **Lesson:** Background tasks are for services, not for commands you need results from. And always address direct user requests immediately.
 
+### 24. Port Conflicts From Stale Containers (FIXED - January 2026)
+
+**Issue:** `run_all_tasks.sh` failed with "port is already allocated" error when trying to start the Android emulator.
+
+**Error:**
+```
+Error response from daemon: driver failed programming external connectivity on endpoint android-world:
+Bind for 0.0.0.0:5554 failed: port is already allocated
+```
+
+**Cause:** Stale containers from previous runs (e.g., `android-sidecar-0`) were still running and holding onto ports. The script didn't check for or clean up these orphaned containers before starting new ones.
+
+**Why this happens:**
+1. Previous script run crashed or was interrupted
+2. Docker compose `down` wasn't called or didn't complete
+3. Orphaned containers keep running in the background
+4. New containers fail to bind to the same ports
+
+**Fix:** Added pre-flight checks to `run_all_tasks.sh`:
+```bash
+# 1. Clean up stale containers before any operation
+cleanup_stale_containers() {
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" down --remove-orphans 2>/dev/null || true
+    docker ps -aq --filter "name=android" --filter "name=ray" | xargs -r docker rm -f 2>/dev/null || true
+}
+
+# 2. Check ports are available BEFORE trying to start containers
+check_ports() {
+    local ports=("5554:Android ADB" "5555:Android console" "9224:CDP" "8265:Ray dashboard" "6379:Ray head")
+    for port_desc in "${ports[@]}"; do
+        local port="${port_desc%%:*}"
+        if ss -tuln | grep -q ":${port} "; then
+            log_error "FATAL: Port $port is already in use"
+            exit 1
+        fi
+    done
+}
+```
+
+**Additional Fix:** The root cause was docker-compose configuration:
+1. `ray-head` had `depends_on: android-sidecar-0` which started the sidecar when starting ray-head
+2. `android-sidecar-0` had no profile, so it started automatically
+3. When `android-world` (standalone profile) tried to start, port 5554 was already taken
+
+Solution:
+```yaml
+# docker-compose.ray.yml changes:
+# 1. Remove depends_on from ray-head
+ray-head:
+  # depends_on: android-sidecar-0  # REMOVED
+
+# 2. Add profile to android-sidecar-0
+android-sidecar-0:
+  profiles:
+    - cluster  # Now only starts with --profile cluster
+
+# 3. Add profile to ray-worker-0 (depends on android-sidecar-0)
+ray-worker-0:
+  profiles:
+    - cluster
+```
+
+**The key insight:** Don't debug port conflicts in real time - incorporate pre-flight checks into the startup script. Errors should be caught early with clear messages about how to fix them.
+
+**Second insight:** Docker compose profiles must be carefully designed to avoid implicit dependencies starting unwanted services.
+
+**Lesson:** Every error encountered during development should become a pre-flight check in the startup script. If a problem can happen once, it will happen again.
+
 ### Summary
 - **Design2Code:** Fully functional.
 - **Canary Tasks:** Fully functional (after workdir fix).

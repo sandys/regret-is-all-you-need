@@ -847,17 +847,17 @@ class RewardCollector:
         """
         Get the appropriate workdir for a task.
 
-        - Local tasks (canary, design2code with Dockerfile in tasks/): /app
-        - Django SWE-bench tasks: /testbed (source) or /testproject (test runner)
-        - Other SWE-bench tasks: /testbed
-        """
-        from swe_rl.tasks.docker_builder import get_tasks_dir
-        tasks_dir = get_tasks_dir()
-        is_local_task = (tasks_dir / instance_id / "Dockerfile").exists()
+        - Local tasks (canary_*, design2code_*): /app
+        - SWE-bench tasks (everything else): /testbed
 
-        if is_local_task:
+        Note: We check by task prefix, NOT by Dockerfile existence.
+        SWE-bench tasks can have Dockerfiles in tasks/ but still use /testbed.
+        """
+        # Local tasks use /app workdir
+        if instance_id.startswith("canary_") or instance_id.startswith("design2code_"):
             return "/app"
         else:
+            # SWE-bench tasks use /testbed
             return "/testbed"
 
     async def _create_patched_container(self, instance_id: str, patch: str):

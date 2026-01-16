@@ -65,9 +65,9 @@ services:
       - ANDROID_CONTAINER=android-sidecar-0
       # Host project directory for sibling container volume mounts
       - HOST_PROJECT_DIR=${PWD}
-    depends_on:
-      android-sidecar-0:
-        condition: service_healthy
+    # NOTE: Ray head does NOT depend on android-sidecar-0
+    # In standalone mode, android-world is used instead (managed by run_all_tasks.sh)
+    # In cluster mode, workers depend on their respective android sidecars
     networks:
       - ray-swe-rl
     healthcheck:
@@ -229,6 +229,8 @@ services:
         condition: service_healthy
     networks:
       - ray-swe-rl
+    profiles:
+      - cluster  # Only start with: docker compose --profile cluster up
 
   # ============================================
   # Android Emulator (shared base config)
@@ -258,6 +260,8 @@ services:
       timeout: 10s
       retries: 10
       start_period: 120s
+    profiles:
+      - cluster  # Only start with: docker compose --profile cluster up
 
   # ============================================
   # Ray Worker 1 + Android Sidecar (scale up as needed)
