@@ -18,8 +18,16 @@ from swe_rl.rollout.inference_router import RouterState
 
 # Fixture to mock CDP connection and Ray initialization for all coordinator tests
 @pytest.fixture(autouse=True)
-def mock_coordinator_dependencies():
-    """Mock CDP connection, Ray init, and router start to avoid requiring actual infrastructure."""
+def mock_coordinator_dependencies(request):
+    """Mock CDP connection, Ray init, and router start to avoid requiring actual infrastructure.
+
+    Note: Tests in TestRayInitFailure class skip this fixture to test real _init_ray behavior.
+    """
+    # Skip this mock for TestRayInitFailure class - it needs the real _init_ray
+    if request.node.parent and request.node.parent.name == "TestRayInitFailure":
+        yield
+        return
+
     # Get the underlying classes (not Ray actor wrappers)
     from swe_rl.rollout.env_actor import EnvActor
     from swe_rl.rollout.inference_router import InferenceRouter
@@ -441,3 +449,43 @@ class TestFaultInjection:
         result = coordinator.inject_cdp_disconnect(999)
 
         assert result is False
+
+
+class TestRayInitFailure:
+    """Tests for Ray initialization failure handling (Issue 7).
+
+    Note: The autouse fixture skips mocking _init_ray for this class,
+    so we can test the real implementation.
+    """
+
+    def test_ray_init_failure_raises_when_address_set(self):
+        """_init_ray raises RuntimeError when ray_address is set but Ray fails."""
+        config = RolloutConfig(ray_address="ray://nonexistent:10001")
+        coordinator = RolloutCoordinator(config)
+
+        # Mock ray.init to raise an exception
+        def mock_ray_init(*args, **kwargs):
+            raise ConnectionError("Cannot connect to Ray cluster")
+
+        with patch("swe_rl.rollout.coordinator.ray.init", mock_ray_init):
+            with pytest.raises(RuntimeError) as exc_info:
+                coordinator._init_ray()
+
+        assert "Cannot proceed" in str(exc_info.value)
+        assert "ray://nonexistent:10001" in str(exc_info.value)
+
+    def test_ray_init_failure_allows_local_fallback_when_no_address(self):
+        """_init_ray allows local fallback when ray_address is None."""
+        config = RolloutConfig(ray_address=None)
+        coordinator = RolloutCoordinator(config)
+
+        # Mock ray.init to raise an exception
+        def mock_ray_init(*args, **kwargs):
+            raise ConnectionError("Cannot connect to Ray cluster")
+
+        with patch("swe_rl.rollout.coordinator.ray.init", mock_ray_init):
+            # Should NOT raise - should log warning and continue
+            coordinator._init_ray()
+
+        # _ray_initialized should remain False (local mode)
+        assert coordinator._ray_initialized is False

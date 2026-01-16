@@ -115,18 +115,20 @@ class InferenceRouter:
 
     def __init__(
         self,
-        backend: PolicyBackend,
+        backend: Any,  # PolicyBackend or ActorHandle to PolicyBackendActor
         config: RolloutConfig,
     ):
         """
         Initialize InferenceRouter.
 
         Args:
-            backend: PolicyBackend for inference
+            backend: PolicyBackend for inference (or ActorHandle in Ray mode)
             config: RolloutConfig with timing parameters
         """
         self.backend = backend
         self.config = config
+        # Check if backend is a Ray actor handle
+        self._backend_is_actor = hasattr(backend, '_actor_id')
 
         # Flow control
         self.scheduler = FairScheduler(per_env_size=config.per_env_queue_size)
@@ -286,12 +288,37 @@ class InferenceRouter:
                 self.state = RouterState.IDLE
                 await asyncio.sleep(0.1)  # Brief backoff on error
 
+    def _load_screenshot_bytes(self, batch: List[ObsReady]) -> List[ObsReady]:
+        """
+        Load screenshot bytes for each observation in batch.
+
+        Used for remote backends (IMPALA/SEED-RL style) where the backend
+        runs on a different node and cannot access local screenshot files.
+
+        Args:
+            batch: List of ObsReady to enhance with screenshot bytes
+
+        Returns:
+            Same batch with obs_ref.screenshot_bytes populated
+        """
+        from pathlib import Path
+
+        for obs in batch:
+            if obs.obs_ref.screenshot_bytes is None:
+                path = Path(obs.obs_ref.screenshot_path)
+                if path.exists():
+                    obs.obs_ref.screenshot_bytes = path.read_bytes()
+                else:
+                    logger.warning(f"Screenshot not found: {path}")
+        return batch
+
     async def _infer_with_timeout(self, batch: List[ObsReady]) -> List[ActionReady]:
         """
         Call backend with timeout. Return NOOP on timeout.
 
-        Uses asyncio.to_thread pattern for non-blocking Ray wait
-        (though this non-Ray version just uses asyncio.wait_for).
+        Handles both:
+        - Plain PolicyBackend: await self.backend.infer(batch) (local file access)
+        - ActorHandle: Load bytes locally, then ray.get(self.backend.infer.remote(batch))
 
         Args:
             batch: List of ObsReady to infer
@@ -301,10 +328,26 @@ class InferenceRouter:
         """
         try:
             # Call backend with timeout
-            actions = await asyncio.wait_for(
-                self.backend.infer(batch),
-                timeout=self.config.backend_timeout_s,
-            )
+            if self._backend_is_actor:
+                # Ray actor handle - load screenshot bytes locally before sending
+                # This enables multi-node without shared filesystem (IMPALA/SEED-RL style)
+                batch = self._load_screenshot_bytes(batch)
+
+                async def call_actor():
+                    obj_ref = self.backend.infer.remote(batch)
+                    # Use asyncio.to_thread to avoid blocking the event loop
+                    return await asyncio.to_thread(ray.get, obj_ref)
+
+                actions = await asyncio.wait_for(
+                    call_actor(),
+                    timeout=self.config.backend_timeout_s,
+                )
+            else:
+                # Plain PolicyBackend - direct async call (reads files locally)
+                actions = await asyncio.wait_for(
+                    self.backend.infer(batch),
+                    timeout=self.config.backend_timeout_s,
+                )
             return actions
 
         except asyncio.TimeoutError:

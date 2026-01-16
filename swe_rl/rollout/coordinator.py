@@ -23,7 +23,7 @@ from swe_rl.rollout.config import RolloutConfig
 from swe_rl.rollout.env_actor import EnvActor, EnvState
 from swe_rl.rollout.env_master import EnvMaster, MasterState
 from swe_rl.rollout.inference_router import InferenceRouter
-from swe_rl.rollout.policy_backend import create_backend, PolicyBackend
+from swe_rl.rollout.policy_backend import create_backend, PolicyBackend, PolicyBackendActor
 from swe_rl.rollout.trainer_actor import TrainerActor
 
 logger = logging.getLogger(__name__)
@@ -81,7 +81,7 @@ class RolloutCoordinator:
         # Legacy local references (for non-Ray testing)
         self.env_actors: Dict[int, EnvActor] = {}
         self.routers: Dict[str, InferenceRouter] = {}  # node_id -> router
-        self.backends: Dict[str, PolicyBackend] = {}  # node_id -> backend
+        self.backends: Dict[str, Any] = {}  # node_id -> backend (PolicyBackend or ActorHandle)
 
         # Node to env mapping
         self.node_to_envs: Dict[str, List[int]] = {}
@@ -116,20 +116,27 @@ class RolloutCoordinator:
                 ray.init(
                     address=address,
                     namespace=self.config.ray_namespace,
-                    dashboard_host="0.0.0.0",
+                    dashboard_host=self.config.ray_dashboard_host,
                     ignore_reinit_error=True,
                 )
             else:
                 # Start local Ray if no cluster
                 ray.init(
                     namespace=self.config.ray_namespace,
-                    dashboard_host="0.0.0.0",
+                    dashboard_host=self.config.ray_dashboard_host,
                     ignore_reinit_error=True,
                 )
 
             self._ray_initialized = True
             logger.info(f"Ray initialized, dashboard at http://localhost:8265")
         except Exception as e:
+            # If ray_address was explicitly set, fail hard - user intended Ray mode
+            if self.config.ray_address:
+                raise RuntimeError(
+                    f"Ray initialization failed (ray_address={self.config.ray_address}): {e}. "
+                    f"Cannot proceed - user explicitly requested Ray mode."
+                ) from e
+            # If no address set, local mode is acceptable (unit tests, local dev)
             logger.warning(f"Ray initialization failed: {e}, running in local mode")
 
     def discover_nodes(self) -> List[NodeInfo]:
@@ -262,15 +269,48 @@ class RolloutCoordinator:
         # 3. Load tasks into master
         ray.get(self._master_handle.load_tasks.remote(task_list, task_payloads))
 
-        # 4. Create per-node components via placement groups
+        # 4. Create backend actor(s)
+        # - Gemini: Single shared actor (better rate limit coordination)
+        # - LocalVLM: Per-node actors (GPU locality)
+        shared_backend_handle = None
+        if self.config.backend == "gemini":
+            # Kill existing backend if present
+            try:
+                existing = ray.get_actor("policy_backend", namespace=self.config.ray_namespace)
+                logger.info("Killing existing policy_backend actor")
+                ray.kill(existing)
+            except ValueError:
+                pass
+
+            # Create single shared backend (IMPALA/SEED-RL style)
+            shared_backend_handle = PolicyBackendActor.options(
+                name="policy_backend",
+                namespace=self.config.ray_namespace,
+                lifetime="detached",
+            ).remote(self.config, "shared")
+            self.backends["shared"] = shared_backend_handle
+            logger.info("Created shared PolicyBackendActor 'policy_backend' for Gemini")
+
+        # 5. Create per-node components via placement groups
         env_id = 0
         for node in nodes:
             node_id = node.node_id
             self.node_to_envs[node_id] = []
 
-            # Create backend (per-node for LocalVLM)
-            backend = create_backend(self.config, node_id)
-            self.backends[node_id] = backend
+            # Get or create backend for this node
+            if self.config.backend == "gemini":
+                # Use shared backend for Gemini
+                backend_handle = shared_backend_handle
+            else:
+                # Create per-node backend for LocalVLM (GPU locality)
+                backend_name = f"backend_{node_id}"
+                backend_handle = PolicyBackendActor.options(
+                    name=backend_name,
+                    namespace=self.config.ray_namespace,
+                    lifetime="detached",
+                ).remote(self.config, node_id)
+                self.backends[node_id] = backend_handle
+                logger.info(f"Created PolicyBackendActor '{backend_name}' for node {node_id}")
 
             # Create placement group and spawn actors
             pg_future = self._master_handle.create_node_placement_group.remote(node_id)
@@ -278,7 +318,7 @@ class RolloutCoordinator:
 
             # Spawn router and actors on this placement group
             ray.get(self._master_handle.spawn_node_actors.remote(
-                node_id, pg, backend
+                node_id, pg, backend_handle
             ))
 
             # Track env IDs (calculated based on workers_per_node)
@@ -475,6 +515,15 @@ class RolloutCoordinator:
                     logger.debug("Killed TrainerActor")
             except Exception as e:
                 logger.warning(f"Error killing TrainerActor: {e}")
+
+            # Kill backend actors
+            for node_id, backend_handle in self.backends.items():
+                try:
+                    if hasattr(backend_handle, '_actor_id'):
+                        ray.kill(backend_handle)
+                        logger.debug(f"Killed backend actor for node {node_id}")
+                except Exception as e:
+                    logger.warning(f"Error killing backend for node {node_id}: {e}")
 
             # Optionally shutdown Ray
             # ray.shutdown()  # Don't shutdown - leave cluster running

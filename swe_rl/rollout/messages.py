@@ -87,19 +87,19 @@ class ObsRef:
     """
     Reference to an observation (screenshot + metadata).
 
-    LOCALITY CONSTRAINT:
-    -------------------
+    LOCALITY HANDLING:
+    -----------------
     The screenshot_path is a LOCAL filesystem path (e.g., /tmp/rollout/screenshots/...)
-    on the node where the EnvActor runs. This creates an architectural requirement:
+    on the node where the EnvActor runs.
 
-    - InferenceRouter MUST be colocated on the same node as its EnvActors
-    - PolicyBackend reads screenshot files directly from local disk
-    - Multi-node deployment requires either:
-      a) Shared filesystem (NFS) mounted at /tmp/rollout/
-      b) Object storage (S3/GCS) with upload/download in actor/router
-      c) Screenshot data embedded in messages (high bandwidth)
+    For multi-node deployments without shared filesystem, the InferenceRouter
+    loads screenshot bytes locally and populates screenshot_bytes before sending
+    to a centralized PolicyBackendActor. This enables IMPALA/SEED-RL style
+    architecture where a single backend serves all nodes.
 
-    Current implementation assumes single-node or shared filesystem.
+    The backend should:
+    1. Use screenshot_bytes if present (multi-node, bytes sent over wire)
+    2. Fall back to screenshot_path if bytes are None (single-node, local read)
     """
     env_id: int
     episode_epoch: int
@@ -109,6 +109,7 @@ class ObsRef:
     signals: Dict[str, Any] = field(default_factory=dict)
     timestamp_ms: int = field(default_factory=lambda: int(time.time() * 1000))
     dom_ref: Optional[str] = None
+    screenshot_bytes: Optional[bytes] = None  # Loaded by router for remote backends
 
     def __post_init__(self):
         if self.episode_epoch < 0:
@@ -117,7 +118,11 @@ class ObsRef:
             raise ValueError(f"step_id must be >= 0, got {self.step_id}")
 
     def to_dict(self) -> Dict[str, Any]:
-        """Serialize to dictionary."""
+        """Serialize to dictionary.
+
+        Note: screenshot_bytes is NOT serialized - it's transient data
+        populated by the router for remote backend calls via Ray.
+        """
         return {
             "env_id": self.env_id,
             "episode_epoch": self.episode_epoch,
@@ -127,6 +132,7 @@ class ObsRef:
             "signals": self.signals,
             "timestamp_ms": self.timestamp_ms,
             "dom_ref": self.dom_ref,
+            # screenshot_bytes intentionally omitted (transient)
         }
 
     @classmethod
@@ -141,6 +147,7 @@ class ObsRef:
             signals=data.get("signals", {}),
             timestamp_ms=data.get("timestamp_ms", int(time.time() * 1000)),
             dom_ref=data.get("dom_ref"),
+            # screenshot_bytes defaults to None (loaded by router if needed)
         )
 
 

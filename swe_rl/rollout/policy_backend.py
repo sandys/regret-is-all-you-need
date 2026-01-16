@@ -270,22 +270,27 @@ class GeminiBackend(PolicyBackend):
         """
         Call Gemini API with screenshot.
 
-        This is a placeholder - actual implementation would use the
-        Vertex AI SDK to send the image and get action.
+        Supports both:
+        - screenshot_bytes in message (multi-node, loaded by router)
+        - Reading from screenshot_path (single-node, local access)
         """
         from vertexai.generative_models import Part
 
-        # Load screenshot
+        # Get screenshot bytes (prefer from message, fallback to file)
         screenshot_path = Path(obs.obs_ref.screenshot_path)
-        if not screenshot_path.exists():
+        if obs.obs_ref.screenshot_bytes is not None:
+            # Use bytes from message (IMPALA/SEED-RL style, multi-node)
+            screenshot_bytes = obs.obs_ref.screenshot_bytes
+        elif screenshot_path.exists():
+            # Fall back to local file read (single-node)
+            screenshot_bytes = screenshot_path.read_bytes()
+        else:
             raise FileNotFoundError(f"Screenshot not found: {screenshot_path}")
-
-        screenshot_bytes = screenshot_path.read_bytes()
 
         # Create prompt with image
         client = self._get_client()
 
-        # Determine mime type
+        # Determine mime type from path extension
         mime_type = "image/webp"
         if screenshot_path.suffix.lower() == ".png":
             mime_type = "image/png"
@@ -423,15 +428,25 @@ class LocalVLMBackend(PolicyBackend):
             self.metrics.record_request(latency_ms, success)
 
     async def _call_vllm(self, obs: ObsReady) -> ActionSpec:
-        """Call vLLM server with screenshot."""
+        """Call vLLM server with screenshot.
+
+        Supports both:
+        - screenshot_bytes in message (multi-node, loaded by router)
+        - Reading from screenshot_path (single-node, local access)
+        """
         import aiohttp
 
-        # Load and encode screenshot
+        # Get screenshot bytes (prefer from message, fallback to file)
         screenshot_path = Path(obs.obs_ref.screenshot_path)
-        if not screenshot_path.exists():
+        if obs.obs_ref.screenshot_bytes is not None:
+            # Use bytes from message (IMPALA/SEED-RL style, multi-node)
+            screenshot_bytes = obs.obs_ref.screenshot_bytes
+        elif screenshot_path.exists():
+            # Fall back to local file read (single-node)
+            screenshot_bytes = screenshot_path.read_bytes()
+        else:
             raise FileNotFoundError(f"Screenshot not found: {screenshot_path}")
 
-        screenshot_bytes = screenshot_path.read_bytes()
         screenshot_b64 = base64.b64encode(screenshot_bytes).decode()
 
         # Build request for OpenAI-compatible endpoint
@@ -508,9 +523,89 @@ JSON only:"""
         return self.metrics
 
 
+import ray
+
+
+@ray.remote(num_cpus=0.5)
+class PolicyBackendActor:
+    """
+    Ray actor wrapper for PolicyBackend.
+
+    Makes policy backends visible on the Ray dashboard for monitoring.
+    Delegates all inference calls to the underlying backend.
+
+    Ray Configuration:
+    - num_cpus=0.5: Light CPU usage (most work is async I/O)
+    - Should be colocated with InferenceRouter via placement group
+    """
+
+    def __init__(self, config: RolloutConfig, node_id: str = ""):
+        """
+        Initialize PolicyBackendActor.
+
+        Args:
+            config: RolloutConfig with backend selection
+            node_id: Node ID for placement (used for LocalVLM)
+        """
+        self.config = config
+        self.node_id = node_id
+        self._backend: Optional[PolicyBackend] = None
+
+    def _get_backend(self) -> PolicyBackend:
+        """Lazy-initialize the underlying backend."""
+        if self._backend is None:
+            if self.config.backend == "gemini":
+                self._backend = GeminiBackend(self.config.flow_config)
+            elif self.config.backend == "local_vlm":
+                self._backend = LocalVLMBackend(
+                    vllm_url=self.config.vllm_url,
+                    config=self.config.flow_config,
+                )
+            else:
+                raise ValueError(f"Unknown backend: {self.config.backend}")
+        return self._backend
+
+    async def infer(self, observations: List[ObsReady]) -> List[ActionReady]:
+        """
+        Infer actions for observations.
+
+        Delegates to the underlying backend.
+
+        Args:
+            observations: List of ObsReady with screenshot paths
+
+        Returns:
+            List of ActionReady with actions for each observation
+        """
+        return await self._get_backend().infer(observations)
+
+    def get_metrics(self) -> Dict[str, Any]:
+        """Get backend metrics as dict (for Ray serialization)."""
+        backend = self._get_backend()
+        metrics = backend.get_metrics()
+        return {
+            "total_requests": metrics.total_requests,
+            "successful_requests": metrics.successful_requests,
+            "failed_requests": metrics.failed_requests,
+            "timeouts": metrics.timeouts,
+            "rate_limit_waits": metrics.rate_limit_waits,
+            "p50_latency_ms": metrics.get_p50_latency(),
+            "p95_latency_ms": metrics.get_p95_latency(),
+            "backend_type": self.config.backend,
+            "node_id": self.node_id,
+        }
+
+    def get_stats(self) -> Dict[str, Any]:
+        """Get stats for dashboard display."""
+        return self.get_metrics()
+
+
 def create_backend(config: RolloutConfig, node_id: str = "") -> PolicyBackend:
     """
     Create policy backend from configuration.
+
+    NOTE: This returns a plain Python object (not a Ray actor).
+    For Ray dashboard visibility, use create_backend_actor() instead.
 
     Args:
         config: RolloutConfig with backend selection

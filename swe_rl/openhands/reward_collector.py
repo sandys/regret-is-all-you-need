@@ -189,23 +189,41 @@ class RewardBundle:
         elif not (0.0 <= self.visual <= 1.0):
             issues.append(f"Visual reward invalid: {self.visual}")
 
-        # Semantic reward (all 6 dimensions)
-        if self.semantic is None:
-            issues.append("Semantic reward missing")
+        # Semantic reward validation depends on task type
+        # Design2Code doesn't have a reference accessibility tree, so semantic is optional
+        if self.is_design2code_task:
+            # Semantic is optional for D2C (can be None)
+            if self.semantic is not None:
+                # If provided, validate it
+                semantic_vals = self.semantic.all_values() if hasattr(self.semantic, 'all_values') else [
+                    self.semantic.role_distribution,
+                    self.semantic.text_content,
+                    self.semantic.interactive_elements,
+                    self.semantic.landmark_coverage,
+                    self.semantic.hierarchical_structure,
+                    self.semantic.form_state,
+                ]
+                for i, val in enumerate(semantic_vals):
+                    if val is None:
+                        issues.append(f"Semantic dimension {i} missing")
         else:
-            semantic_vals = self.semantic.all_values() if hasattr(self.semantic, 'all_values') else [
-                self.semantic.role_distribution,
-                self.semantic.text_content,
-                self.semantic.interactive_elements,
-                self.semantic.landmark_coverage,
-                self.semantic.hierarchical_structure,
-                self.semantic.form_state,
-            ]
-            for i, val in enumerate(semantic_vals):
-                if val is None:
-                    issues.append(f"Semantic dimension {i} missing")
+            # SWE-bench requires semantic reward
+            if self.semantic is None:
+                issues.append("Semantic reward missing")
+            else:
+                semantic_vals = self.semantic.all_values() if hasattr(self.semantic, 'all_values') else [
+                    self.semantic.role_distribution,
+                    self.semantic.text_content,
+                    self.semantic.interactive_elements,
+                    self.semantic.landmark_coverage,
+                    self.semantic.hierarchical_structure,
+                    self.semantic.form_state,
+                ]
+                for i, val in enumerate(semantic_vals):
+                    if val is None:
+                        issues.append(f"Semantic dimension {i} missing")
 
-        # ChromiumRL reward (all 4 dimensions)
+        # ChromiumRL reward (required for all tasks)
         if self.chromiumrl is None:
             issues.append("ChromiumRL reward missing")
         else:
@@ -825,6 +843,23 @@ class RewardCollector:
 
         logger.info(f"CDP connected: {self.cdp_url}")
 
+    def _get_workdir_for_task(self, instance_id: str, repo: str = "") -> str:
+        """
+        Get the appropriate workdir for a task.
+
+        - Local tasks (canary, design2code with Dockerfile in tasks/): /app
+        - Django SWE-bench tasks: /testbed (source) or /testproject (test runner)
+        - Other SWE-bench tasks: /testbed
+        """
+        from swe_rl.tasks.docker_builder import get_tasks_dir
+        tasks_dir = get_tasks_dir()
+        is_local_task = (tasks_dir / instance_id / "Dockerfile").exists()
+
+        if is_local_task:
+            return "/app"
+        else:
+            return "/testbed"
+
     async def _create_patched_container(self, instance_id: str, patch: str):
         """Create container with patch applied."""
         image_name = self._get_swebench_image(instance_id)
@@ -838,19 +873,22 @@ class RewardCollector:
 
         # Apply patch if provided
         if patch.strip():
+            # Determine correct workdir for this task type
+            workdir = self._get_workdir_for_task(instance_id)
+
             # Write patch to container and apply
             encoded = base64.b64encode(patch.encode()).decode()
             exit_code, output = container.exec_run(
                 ["sh", "-c", f"echo '{encoded}' | base64 -d | git apply -"],
-                workdir="/testbed",
+                workdir=workdir,
             )
             if exit_code != 0:
                 error_msg = output.decode() if output else "unknown error"
-                logger.error(f"Failed to apply patch (exit_code={exit_code}): {error_msg}")
+                logger.error(f"Failed to apply patch in {workdir} (exit_code={exit_code}): {error_msg}")
                 # Clean up container on failure
                 container.stop()
                 container.remove()
-                raise RuntimeError(f"git apply failed: {error_msg}")
+                raise RuntimeError(f"git apply failed in {workdir}: {error_msg}")
 
         return container
 
@@ -868,18 +906,21 @@ class RewardCollector:
         # Apply gold patch to get the fixed version
         # NOTE: SWE-bench images start at base_commit (buggy), NOT the fixed version
         if gold_patch and gold_patch.strip():
+            # Determine correct workdir for this task type
+            workdir = self._get_workdir_for_task(instance_id)
+
             encoded = base64.b64encode(gold_patch.encode()).decode()
             exit_code, output = container.exec_run(
                 ["sh", "-c", f"echo '{encoded}' | base64 -d | git apply -"],
-                workdir="/testbed",
+                workdir=workdir,
             )
             if exit_code != 0:
                 error_msg = output.decode() if output else "unknown error"
-                logger.error(f"Failed to apply gold patch (exit_code={exit_code}): {error_msg}")
+                logger.error(f"Failed to apply gold patch in {workdir} (exit_code={exit_code}): {error_msg}")
                 # Clean up container on failure
                 container.stop()
                 container.remove()
-                raise RuntimeError(f"git apply failed for gold patch: {error_msg}")
+                raise RuntimeError(f"git apply failed for gold patch in {workdir}: {error_msg}")
 
         return container
 

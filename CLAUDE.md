@@ -244,6 +244,47 @@ docker system df
 
 ---
 
+## CRITICAL: Never Run Tests/Builds in Background
+
+**NEVER use `run_in_background=true` for commands where you need the results.**
+
+This is a strict rule:
+- **NEVER** run `pytest` in background
+- **NEVER** run `docker compose build` in background
+- **NEVER** run any command in background if you need to verify its output
+- **ONLY** use background for long-running services (dev servers, watchers)
+
+### Why This Is Critical
+
+1. **Lost tracking**: Background tasks survive context compaction but you lose their task IDs
+2. **No verification**: You can't verify tests passed if you don't wait for results
+3. **Orphaned processes**: Background tasks keep running with no way to check on them
+4. **User frustration**: Creates zombie processes the user has to clean up
+
+### The Rule
+
+```python
+# WRONG - pytest in background (can't verify results, loses tracking)
+Bash(command="pytest tests/", run_in_background=True)
+
+# CORRECT - wait for pytest results
+Bash(command="pytest tests/")
+
+# ACCEPTABLE - dev server in background (meant to keep running)
+Bash(command="npm run dev", run_in_background=True)
+```
+
+### If You Must Use Background
+
+If you absolutely must use background (rare), IMMEDIATELY:
+1. Record the task ID in TodoWrite
+2. Check on it before doing other work
+3. Clean it up when done
+
+**Past Mistake (2026-01-16):** Ran pytest in background to "save time", then context was compacted, lost the task ID, and left an orphaned docker compose process running. User had to clean it up manually.
+
+---
+
 ## CRITICAL: Git Push Restrictions
 
 **NEVER run `git push` under any circumstances.**

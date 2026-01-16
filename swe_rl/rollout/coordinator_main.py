@@ -128,6 +128,12 @@ def main():
         default=os.environ.get("RAY_NAMESPACE", "skyrl"),
         help="Ray namespace",
     )
+    parser.add_argument(
+        "--ray-dashboard-host",
+        type=str,
+        default="0.0.0.0",
+        help="Ray dashboard bind address (only used when starting local Ray)",
+    )
 
     # Worker configuration
     parser.add_argument(
@@ -279,6 +285,7 @@ def main():
     config = RolloutConfig(
         ray_address=args.ray_address,
         ray_namespace=args.ray_namespace,
+        ray_dashboard_host=args.ray_dashboard_host,
         workers_per_node=args.workers_per_node,
         grpo_k=args.grpo_k,
         # Scheduler configuration (SPEC-ROLLOUT)
