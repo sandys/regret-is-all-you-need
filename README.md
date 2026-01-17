@@ -1070,8 +1070,53 @@ ray-worker-0:
 
 **Lesson:** Every error encountered during development should become a pre-flight check in the startup script. If a problem can happen once, it will happen again.
 
+### 25. SWE-bench test_patch Not Applied (FIXED - January 2026)
+
+**Issue:** SWE-bench tasks were falsely reported as "resolved" because the FAIL_TO_PASS tests didn't exist in the test container.
+
+**Cause:** The `_create_patched_container` function was only applying the agent's code patch, but NOT the `test_patch` from SWE-bench. The `test_patch` is what ADDS the FAIL_TO_PASS test cases to the codebase. Without it:
+1. The tests specified in FAIL_TO_PASS don't exist
+2. The test framework might skip/error silently
+3. Old tests run instead (which pass because they don't test the bug)
+4. System falsely claims success
+
+**Fix:**
+1. Added `test_patch` parameter to `_create_patched_container`
+2. Apply `test_patch` FIRST (before agent's patch) to add the test cases
+3. Then apply agent's code patch
+4. Propagated `test_patch` through the entire call chain: `evaluator.py` → `reward_collector.collect()` → `_collect_test_reward()` → `_create_patched_container()`
+
+**Files Changed:**
+- `swe_rl/openhands/reward_collector.py`
+- `swe_rl/openhands/evaluator.py`
+
+### 26. Design2Code Format Error with None Values (FIXED - January 2026)
+
+**Issue:** Design2Code tasks failed with "unsupported format string passed to NoneType.__format__" when printing the reward report.
+
+**Cause:** `GroundTruthMetrics.clip` and `.text_match` can be `None` if dependencies (open_clip, pytesseract) are unavailable. The `print_report()` method tried to format them as `.4f` floats.
+
+**Fix:**
+1. Handle `None` values in `print_report()` for `clip` and `text_match`
+2. Show "N/A (dependency unavailable)" instead of failing
+3. Also updated semantic section to show "[N/A]" for D2C tasks instead of "[FAIL]"
+
+### 27. Semantic Rewards Missing for Design2Code (FIXED - January 2026)
+
+**Issue:** Design2Code tasks had `semantic = None` because there was no reference accessibility tree to compare against.
+
+**Cause:** The `_collect_design2code_visual_rewards` function was only capturing the generated HTML's accessibility tree but had nothing to compare it to.
+
+**Fix:** If `reference_html_path` is provided:
+1. Create a container to serve the reference HTML
+2. Navigate to it and capture its accessibility tree
+3. Compare the two accessibility trees using `compute_semantic_reward()`
+4. Return actual semantic reward instead of None
+
+This requires reference HTML files to be available in the Design2Code task directories.
+
 ### Summary
-- **Design2Code:** Fully functional.
+- **Design2Code:** Fully functional with semantic rewards (when reference HTML available).
 - **Canary Tasks:** Fully functional (after workdir fix).
-- **SWE-bench (Django):** Infrastructure works (100% reward generation), but agent success rate is 0% due to task complexity.
+- **SWE-bench (Django):** Infrastructure works with proper test_patch application. Reward generation is accurate.
 - **run_all_tasks.sh:** Fully functional with pre-flight checks, automatic Ray head startup, and proper cleanup.

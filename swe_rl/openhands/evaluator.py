@@ -354,6 +354,7 @@ class OpenHandsEvaluator:
         task_type: Optional[str] = None,
         reference_image_path: Optional[str] = None,
         reference_html_path: Optional[str] = None,
+        test_patch: Optional[str] = None,
     ) -> BestOfKResult:
         """
         Evaluate a single instance with best-of-K sampling.
@@ -427,6 +428,7 @@ class OpenHandsEvaluator:
                 )
             else:
                 # SWE-bench: Standard rewards
+                # CRITICAL: test_patch MUST be passed to add FAIL_TO_PASS test cases
                 rewards = await self.reward_collector.collect(
                     instance_id=instance_id,
                     problem_statement=problem_statement,
@@ -440,6 +442,7 @@ class OpenHandsEvaluator:
                     visual_test_url=visual_test_url,
                     attempt=k + 1,
                     temperature=temperature,
+                    test_patch=test_patch,
                 )
 
             # 3. Create sample result
@@ -518,6 +521,8 @@ class OpenHandsEvaluator:
                     task_type=instance.get("task_type"),
                     reference_image_path=instance.get("reference_image_path"),
                     reference_html_path=instance.get("reference_html_path"),  # For official eval
+                    # SWE-bench test patch - CRITICAL for test rewards
+                    test_patch=instance.get("test_patch"),
                 )
                 summary.results.append(result)
 

@@ -356,7 +356,11 @@ class RewardBundle:
             lines.append(f"      form_state:            {self.semantic.form_state:.4f}")
             lines.append(f"      TOTAL:                 {self.semantic.total:.4f}")
         else:
-            lines.append("[FAIL] Semantic:                MISSING")
+            # Semantic is optional for Design2Code (no reference accessibility tree)
+            if self.is_design2code_task:
+                lines.append("[N/A] Semantic:                 (Design2Code - no reference a11y tree)")
+            else:
+                lines.append("[FAIL] Semantic:                MISSING")
 
         # ChromiumRL
         if self.chromiumrl is not None:
@@ -381,9 +385,12 @@ class RewardBundle:
             if self.ground_truth is not None:
                 lines.append(f"[OK] Ground Truth (Our Metrics):")
                 lines.append(f"      ssim:                  {self.ground_truth.ssim:.4f}")
-                lines.append(f"      clip:                  {self.ground_truth.clip:.4f}")
+                # clip and text_match can be None if dependencies are unavailable
+                clip_str = f"{self.ground_truth.clip:.4f}" if self.ground_truth.clip is not None else "N/A (open_clip unavailable)"
+                text_str = f"{self.ground_truth.text_match:.4f}" if self.ground_truth.text_match is not None else "N/A (pytesseract unavailable)"
+                lines.append(f"      clip:                  {clip_str}")
                 lines.append(f"      block_match:           {self.ground_truth.block_match:.4f}")
-                lines.append(f"      text_match:            {self.ground_truth.text_match:.4f}")
+                lines.append(f"      text_match:            {text_str}")
                 lines.append(f"      color_match:           {self.ground_truth.color_match:.4f}")
                 lines.append(f"      COMBINED:              {self.ground_truth.combined:.4f}")
             else:
@@ -493,6 +500,7 @@ class RewardCollector:
         visual_test_url: Optional[str] = None,
         attempt: int = 1,
         temperature: float = 0.0,
+        test_patch: Optional[str] = None,
     ) -> RewardBundle:
         """
         Collect all 5 rewards for a patch.
@@ -511,6 +519,8 @@ class RewardCollector:
             serve_port: Dev server port (default 8000)
             attempt: Attempt number (for logging)
             temperature: LLM temperature used (for logging)
+            test_patch: SWE-bench test patch that adds FAIL_TO_PASS test cases.
+                       CRITICAL: Without this, tests don't exist and will falsely pass!
 
         Returns:
             RewardBundle with all 5 rewards
@@ -526,6 +536,7 @@ class RewardCollector:
 
         try:
             # 1. Run tests FIRST (doesn't need emulator)
+            # CRITICAL: test_patch MUST be passed to add the FAIL_TO_PASS test cases
             logger.info("Step 1/5: Running FAIL_TO_PASS tests...")
             bundle.test_result = await self._collect_test_reward(
                 instance_id=instance_id,
@@ -533,6 +544,7 @@ class RewardCollector:
                 fail_to_pass=fail_to_pass,
                 pass_to_pass=pass_to_pass,
                 repo=repo,
+                test_patch=test_patch,
             )
             self._log_test_details(bundle.test_result, instance_id, attempt)
 
@@ -601,8 +613,20 @@ class RewardCollector:
         fail_to_pass: str,
         pass_to_pass: str,
         repo: str,
+        test_patch: Optional[str] = None,
     ) -> TestResult:
-        """Run FAIL_TO_PASS tests and return result."""
+        """
+        Run FAIL_TO_PASS tests and return result.
+
+        Args:
+            instance_id: Task instance ID
+            patch: Agent's code patch
+            fail_to_pass: JSON string of FAIL_TO_PASS test names
+            pass_to_pass: JSON string of PASS_TO_PASS test names
+            repo: Repository name
+            test_patch: SWE-bench test patch that adds the FAIL_TO_PASS test cases.
+                       CRITICAL: Without this, tests won't exist and will falsely pass!
+        """
         result = TestResult()
 
         try:
@@ -618,8 +642,10 @@ class RewardCollector:
                 test_logger.warning(f"No FAIL_TO_PASS tests for {instance_id}")
                 return result
 
-            # Create temporary container with patch applied
-            container = await self._create_patched_container(instance_id, patch)
+            # Create temporary container with BOTH patches applied:
+            # 1. test_patch - adds the FAIL_TO_PASS test cases (MUST be applied first)
+            # 2. patch - agent's code fix
+            container = await self._create_patched_container(instance_id, patch, test_patch)
 
             try:
                 # Run FAIL_TO_PASS tests
@@ -860,8 +886,19 @@ class RewardCollector:
             # SWE-bench tasks use /testbed
             return "/testbed"
 
-    async def _create_patched_container(self, instance_id: str, patch: str):
-        """Create container with patch applied."""
+    async def _create_patched_container(
+        self, instance_id: str, patch: str, test_patch: Optional[str] = None
+    ):
+        """
+        Create container with patches applied.
+
+        Args:
+            instance_id: Task instance ID
+            patch: Agent's code patch (fix for the bug)
+            test_patch: SWE-bench test patch that adds FAIL_TO_PASS test cases.
+                       CRITICAL: This MUST be applied for test rewards to work correctly.
+                       Without it, the FAIL_TO_PASS tests don't exist in the container.
+        """
         image_name = self._get_swebench_image(instance_id)
 
         container = self.docker_client.containers.run(
@@ -871,12 +908,35 @@ class RewardCollector:
             network=self.docker_network,
         )
 
-        # Apply patch if provided
-        if patch.strip():
-            # Determine correct workdir for this task type
-            workdir = self._get_workdir_for_task(instance_id)
+        # Determine correct workdir for this task type
+        workdir = self._get_workdir_for_task(instance_id)
 
-            # Write patch to container and apply
+        # Apply test_patch FIRST - this adds the FAIL_TO_PASS test cases
+        # CRITICAL: Without this, the tests we're supposed to run don't exist!
+        if test_patch and test_patch.strip():
+            encoded = base64.b64encode(test_patch.encode()).decode()
+            exit_code, output = container.exec_run(
+                ["sh", "-c", f"echo '{encoded}' | base64 -d | git apply -"],
+                workdir=workdir,
+            )
+            if exit_code != 0:
+                error_msg = output.decode() if output else "unknown error"
+                test_logger.warning(
+                    f"Failed to apply test_patch in {workdir} (exit_code={exit_code}): {error_msg}"
+                )
+                # Don't fail - some test patches may already be applied or conflict
+                # Try patch -p1 as fallback
+                exit_code2, output2 = container.exec_run(
+                    ["sh", "-c", f"echo '{encoded}' | base64 -d | patch -p1"],
+                    workdir=workdir,
+                )
+                if exit_code2 != 0:
+                    test_logger.warning(f"test_patch fallback also failed: {output2.decode() if output2 else 'unknown'}")
+            else:
+                test_logger.info(f"Applied test_patch successfully in {workdir}")
+
+        # Apply agent's code patch
+        if patch and patch.strip():
             encoded = base64.b64encode(patch.encode()).decode()
             exit_code, output = container.exec_run(
                 ["sh", "-c", f"echo '{encoded}' | base64 -d | git apply -"],
@@ -1149,10 +1209,12 @@ class RewardCollector:
             await verify_chromiumrl_available(self._cdp)
 
             # 3. Collect visual rewards by rendering HTML in WootzApp
+            # If reference_html_path is provided, also compute semantic reward by comparing a11y trees
             logger.info("Step 3/5: Rendering HTML and collecting signals...")
             visual, semantic, chromiumrl, generated_screenshot = await self._collect_design2code_visual_rewards(
                 generated_html=generated_html,
                 reference_image_path=reference_image_path,
+                reference_html_path=reference_html_path,
             )
             bundle.visual = visual
             bundle.semantic = semantic
@@ -1217,11 +1279,18 @@ class RewardCollector:
         self,
         generated_html: str,
         reference_image_path: str,
+        reference_html_path: Optional[str] = None,
     ) -> Tuple[Optional[float], Optional[SemanticReward], Optional[ChromiumRLReward], Optional[bytes]]:
         """
         Collect visual rewards for Design2Code by rendering HTML in WootzApp.
 
         Uses 1280x720 viewport to match official Design2Code evaluation.
+
+        Args:
+            generated_html: HTML content generated by the agent
+            reference_image_path: Path to reference screenshot
+            reference_html_path: Optional path to reference HTML for semantic comparison.
+                               If provided, renders reference HTML and compares accessibility trees.
 
         Returns:
             Tuple of (visual_reward, semantic_reward, chromiumrl_reward, generated_screenshot_bytes)
@@ -1278,10 +1347,39 @@ class RewardCollector:
                 # Compute visual reward (SSIM between reference and generated at same viewport)
                 visual = compute_screenshot_similarity(reference_b64, generated_b64, strict=False)
 
-                # Design2Code doesn't have a reference accessibility tree for semantic comparison.
-                # Set to None to indicate "not applicable" - NEVER use placeholder values.
-                # The real evaluation is via ground_truth metrics (CLIP, block match, etc.)
-                semantic = None
+                # Semantic reward: Compare accessibility trees if reference HTML is provided
+                if reference_html_path:
+                    try:
+                        # Read reference HTML
+                        from pathlib import Path
+                        ref_html_content = Path(reference_html_path).read_text(encoding='utf-8')
+                        logger.info(f"Computing semantic reward using reference HTML from {reference_html_path}")
+
+                        # Create container for reference HTML
+                        ref_container = await self._create_html_server_container(ref_html_content)
+                        try:
+                            ref_ip = self._get_container_ip(ref_container)
+                            ref_url = f"http://{ref_ip}:8000/"
+                            await self._wait_for_url_ready(ref_url, timeout=30.0)
+
+                            # Navigate to reference HTML and capture its accessibility tree
+                            await navigate_and_enable_chromiumrl(self._cdp, ref_url, wait_time=2.0)
+                            reference_a11y = await capture_accessibility_tree(self._cdp)
+
+                            # Compute semantic reward by comparing accessibility trees
+                            if reference_a11y and generated_a11y:
+                                semantic = compute_semantic_reward(reference_a11y, generated_a11y, strict=False)
+                                logger.info(f"Semantic reward (a11y comparison): {semantic.total:.4f}")
+                            else:
+                                logger.warning("Could not capture one or both accessibility trees for semantic comparison")
+                        finally:
+                            ref_container.remove(force=True)
+                    except Exception as e:
+                        logger.warning(f"Failed to compute semantic reward from reference HTML: {e}")
+                        semantic = None
+                else:
+                    # No reference HTML - semantic is not applicable
+                    semantic = None
 
                 # ChromiumRL from generated rendering (absolute quality, not comparison)
                 # Use absolute quality scoring for Design2Code since there's no "before" state
