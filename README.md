@@ -1115,6 +1115,24 @@ ray-worker-0:
 
 This requires reference HTML files to be available in the Design2Code task directories.
 
+### Regression Test Suite
+
+To prevent these bugs from recurring, run the regression tests:
+
+```bash
+# Run reward collector regression tests (26 tests)
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    pytest tests/openhands/test_reward_collector.py -v
+
+# Key test classes:
+# - TestTestPatchApplication: Verifies test_patch is accepted throughout call chain
+# - TestRewardBundlePrintReport: Verifies None values don't cause format errors
+# - TestD2CSemanticRewards: Verifies semantic comparison with reference HTML
+# - TestEvaluatorTestPatchPropagation: Verifies test_patch flows from evaluator to collector
+```
+
+**IMPORTANT:** Run these tests before any release. If any test fails, a regression has been introduced.
+
 ### Summary
 - **Design2Code:** Fully functional with semantic rewards (when reference HTML available).
 - **Canary Tasks:** Fully functional (after workdir fix).
