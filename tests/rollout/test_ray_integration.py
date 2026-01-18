@@ -46,7 +46,7 @@ async def run_test():
         workers_per_node=1,  # Single worker for testing
         max_batch_size=1,
         max_wait_ms=100,
-        max_episode_steps=3,
+        max_steps=3,
         action_timeout_s=30,
         grpo_k=1,  # Single trajectory for testing
         ray_namespace="skyrl-test",
@@ -59,7 +59,7 @@ async def run_test():
     task_ids = ["test-task-1"]
     task_payloads = {
         "test-task-1": {
-            "url": "http://google.com",  # Simple test URL
+            "serve_url": "http://google.com",  # Simple test URL (EnvActor expects serve_url)
             "reference_html_path": None,
         }
     }

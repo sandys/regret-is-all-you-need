@@ -260,7 +260,7 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worke
 ### Integration Validation
 
 ```bash
-# Run a single Design2Code task (fastest validation)
+# Run one task (first available task with Dockerfile in tasks/)
 ./scripts/run_all_tasks.sh --limit 1
 
 # Verify ChromiumRL signals are captured (look for CHROMIUMRL_TOTAL in output)
@@ -328,7 +328,7 @@ Example `summary.json` shows reward generation health:
 
 | Type | Description | Example |
 |------|-------------|---------|
-| **SWE-bench** | Real GitHub issues from popular repos | `django__django-10914` |
+| **SWE-bench Verified** | Curated GitHub issues from popular repos | `django__django-10914` |
 | **Canary** | Simple UI interaction tests | `canary_click`, `canary_scroll`, `canary_type` |
 | **Design2Code** | HTML/CSS generation from reference images | `design2code_0000` |
 
@@ -339,20 +339,23 @@ All task types generate the same 5 reward signals, enabling unified training acr
 ## CLI Reference
 
 ```bash
-# Evaluate tasks with Best-of-K sampling
-swe-rl evaluate --task <task_id> --best-of-k 3 --model gemini-2.0-flash
-
-# Run all available local tasks
-swe-rl evaluate --run-all --limit 10
-
 # List available tasks
-swe-rl evaluate --list-tasks
-
-# Validate task configurations
-swe-rl evaluate --validate-tasks
+swe-rl execute --list
 
 # Check environment setup
-swe-rl evaluate --check-env
+swe-rl execute --check
+
+# Validate task directories
+swe-rl execute --validate
+
+# Execute specific task
+swe-rl execute --task django__django-10914
+
+# Execute all available tasks (with limit)
+swe-rl execute --all --limit 10
+
+# Execute with best-of-K sampling
+swe-rl execute --task django__django-10914 --best-of-k 3 --model gemini-2.0-flash
 ```
 
 ---
@@ -408,7 +411,7 @@ The rollout system uses pluggable schedulers for task selection, horizon enforce
 
 ```bash
 # Use SHDS scheduler with bucketed horizons
-swe-rl evaluate --scheduler-type shds --horizon-policy bucketed
+python -m swe_rl.rollout.coordinator_main --scheduler-type shds --horizon-policy bucketed
 ```
 
 ### Horizon Policies
@@ -420,10 +423,10 @@ swe-rl evaluate --scheduler-type shds --horizon-policy bucketed
 
 ```bash
 # Fixed 32-step horizon
-swe-rl evaluate --horizon-policy fixed --max-steps 32
+python -m swe_rl.rollout.coordinator_main --horizon-policy fixed --max-steps 32
 
 # Bucketed horizon based on task difficulty
-swe-rl evaluate --horizon-policy bucketed \
+python -m swe_rl.rollout.coordinator_main --horizon-policy bucketed \
     --bucket-horizons-easy 8 \
     --bucket-horizons-medium 16 \
     --bucket-horizons-hard 32
@@ -438,7 +441,7 @@ swe-rl evaluate --horizon-policy bucketed \
 
 ```bash
 # DOM progress early stopping (detects stuck agents)
-swe-rl evaluate --early-stop-policy dom_progress --dom-patience 3
+python -m swe_rl.rollout.coordinator_main --early-stop-policy dom_progress --dom-patience 3
 ```
 
 ### Configuration Reference
@@ -452,7 +455,7 @@ RolloutConfig(
     ray_dashboard_host="0.0.0.0", # Ray dashboard bind address
 
     # Backend configuration
-    backend="gemini",             # gemini | localvlm
+    backend="gemini",             # gemini | local_vlm
 
     # Scheduler configuration
     scheduler_type="fifo",        # fifo | shds
@@ -1115,23 +1118,108 @@ ray-worker-0:
 
 This requires reference HTML files to be available in the Design2Code task directories.
 
+### 28. Unit Tests Hanging Due to Incomplete Ray Mocking (FIXED - January 2026)
+
+**Issue:** `test_coordinator.py` tests hung indefinitely (~45 seconds per test), causing CI timeouts and wasted developer time.
+
+**Symptoms:**
+- Tests passed the first few (6/31) then hung
+- No error output - just silence
+- `docker logs` showed test stuck at ~20%
+- Container had to be killed manually
+
+**Root Cause Analysis:**
+
+The test fixture only partially mocked Ray:
+```python
+# INCOMPLETE - only mocks initialization, not usage
+def mock_init_ray(self):
+    self._ray_initialized = False  # Set flag but don't init Ray
+
+with patch.object(RolloutCoordinator, '_init_ray', mock_init_ray):
+    yield  # Tests run here
+```
+
+But `coordinator.start()` calls `_start_ray_mode()` which makes actual Ray API calls:
+```python
+def _start_ray_mode(self, ...):
+    # These trigger Ray's auto-init feature!
+    existing = ray.get_actor(actor_name, ...)  # Auto-inits Ray
+    self._trainer_handle = TrainerActor.options().remote(...)  # Auto-inits Ray
+```
+
+**The hidden trap: Ray auto-init**
+
+When you call ANY Ray API without explicitly initializing Ray, Ray automatically tries to connect:
+1. Checks `RAY_ADDRESS` environment variable
+2. In Docker, `RAY_ADDRESS=ray-head:6379` is set
+3. No Ray head is running during unit tests
+4. Ray waits 45 seconds trying to connect, then fails
+5. Each test that calls `start()` hangs for 45 seconds
+
+**Why this wasn't caught:**
+1. Tests "passed" locally when Ray was running (integration environment)
+2. Unit tests ran in isolation without Ray but nobody noticed the timeout
+3. No timeout enforcement in pytest configuration
+4. The fixture appeared to work (first tests passed) before hanging
+
+**Fix:** Mock ALL Ray API entry points, not just initialization:
+```python
+# COMPLETE - mock all methods that use Ray APIs
+def mock_start_ray_mode(self, task_list, task_payloads, nodes):
+    # Create local test components without Ray
+    self.master = EnvMasterClass(self.config)
+    self.trainer = TrainerActorClass(self.config)
+    # ... create routers, envs locally
+
+def mock_stop(self):
+    # Stop without ray.kill() calls
+    for router in self.routers.values():
+        router.stop()
+    self._started = False
+
+with patch.object(RolloutCoordinator, '_init_ray', mock_init_ray):
+    with patch.object(RolloutCoordinator, '_start_ray_mode', mock_start_ray_mode):
+        with patch.object(RolloutCoordinator, 'stop', mock_stop):
+            yield
+```
+
+**Key Lessons:**
+1. **Ray auto-init is silent and blocking** - Any Ray API call can trigger a 45-second timeout
+2. **Environment variables leak into tests** - `RAY_ADDRESS` was set in Docker, affecting unit tests
+3. **Partial mocking is dangerous** - If you mock init, you must mock ALL downstream usage
+4. **Tests need timeouts** - A test that hangs is worse than one that fails fast
+
+**Prevention:** Added regression tests that verify unit tests complete within timeout (see `test_coordinator_no_ray_hang.py`).
+
 ### Regression Test Suite
 
 To prevent these bugs from recurring, run the regression tests:
 
 ```bash
+# Run coordinator tests (31 tests) - verifies Ray mocking is complete
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    pytest tests/rollout/test_coordinator.py -v
+
+# Run Ray hang prevention tests (8 tests) - catches incomplete mocking
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    pytest tests/rollout/test_coordinator_no_ray_hang.py -v
+
 # Run reward collector regression tests (26 tests)
 docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
     pytest tests/openhands/test_reward_collector.py -v
 
 # Key test classes:
+# - TestNoRayAutoInit: Verifies coordinator tests complete quickly (no Ray hang)
+# - TestMockingCompleteness: Verifies all Ray API entry points are mockable
+# - TestRegressionPrevention: Meta-tests verifying test_coordinator.py has proper mocks
 # - TestTestPatchApplication: Verifies test_patch is accepted throughout call chain
 # - TestRewardBundlePrintReport: Verifies None values don't cause format errors
-# - TestD2CSemanticRewards: Verifies semantic comparison with reference HTML
-# - TestEvaluatorTestPatchPropagation: Verifies test_patch flows from evaluator to collector
 ```
 
 **IMPORTANT:** Run these tests before any release. If any test fails, a regression has been introduced.
+
+**If coordinator tests hang:** Check `test_coordinator_no_ray_hang.py` - it will identify missing Ray mocks.
 
 ### Summary
 - **Design2Code:** Fully functional with semantic rewards (when reference HTML available).
