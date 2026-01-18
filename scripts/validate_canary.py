@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Dict, Any, Tuple
 
-# Add swe_rl to path
+# Add w8_rl to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 logging.basicConfig(
@@ -164,7 +164,7 @@ async def start_task_container(task_id: str) -> Tuple[bool, str, Any]:
         if not task_dir.exists():
             return False, f"Task directory not found: {task_dir}", None
 
-        image_name = f"swe-rl/{task_id.lower()}:latest"
+        image_name = f"w8-rl/{task_id.lower()}:latest"
         container_name = f"canary-{task_id}"
 
         # Build image
@@ -194,7 +194,7 @@ async def start_task_container(task_id: str) -> Tuple[bool, str, Any]:
             pass
 
         # Start container
-        network = os.environ.get("DOCKER_NETWORK", "ray-swe-rl")
+        network = os.environ.get("DOCKER_NETWORK", "ray-w8-rl")
         container = client.containers.run(
             image_name,
             name=container_name,
@@ -383,7 +383,7 @@ async def main():
         sys.exit(1)
 
     # Create CDP client
-    from swe_rl.browser.cdp_client import CDPClient
+    from w8_rl.browser.cdp_client import CDPClient
 
     cdp_client = CDPClient(ws_url=cdp_url)
 

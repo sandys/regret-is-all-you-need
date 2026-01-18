@@ -10,14 +10,14 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from swe_rl.rollout.config import RolloutConfig
-from swe_rl.rollout.flow_control import FairScheduler
-from swe_rl.rollout.inference_router import (
+from w8_rl.rollout.config import RolloutConfig
+from w8_rl.rollout.flow_control import FairScheduler
+from w8_rl.rollout.inference_router import (
     RouterState,
     RouterMetrics,
     InferenceRouter,
 )
-from swe_rl.rollout.messages import ActionReady, ActionSpec, ActionType, ObsRef, ObsReady
+from w8_rl.rollout.messages import ActionReady, ActionSpec, ActionType, ObsRef, ObsReady
 
 
 def create_obs(env_id: int = 0, epoch: int = 0, step_id: int = 0) -> ObsReady:

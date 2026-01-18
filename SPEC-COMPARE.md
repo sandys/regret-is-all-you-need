@@ -70,7 +70,7 @@ output/analysis/
 
 ### Behavior
 1) Build full stack (mandatory)
-2) Run `swe-rl evaluate` for the selected suite
+2) Run `w8-rl evaluate` for the selected suite
 3) Run sample-efficiency analysis
 4) Run density/gradient analysis
 5) Emit combined report
@@ -114,11 +114,11 @@ Required fields per attempt:
 - `design2code_official.final_score`
 
 New module:
-- `swe_rl/analysis/sample_efficiency.py`
+- `w8_rl/analysis/sample_efficiency.py`
 
 CLI:
 ```
-python -m swe_rl.analysis.sample_efficiency \
+python -m w8_rl.analysis.sample_efficiency \
   --input output \
   --suite design2code \
   --max-k 16 \
@@ -146,12 +146,12 @@ Acceptance criteria:
 Generate deterministic HTML perturbations and compare reward monotonicity and near-miss separation.
 
 New modules:
-- `swe_rl/analysis/perturb_design2code.py`
-- `swe_rl/analysis/perturbations.py`
+- `w8_rl/analysis/perturb_design2code.py`
+- `w8_rl/analysis/perturbations.py`
 
 CLI:
 ```
-python -m swe_rl.analysis.perturb_design2code \
+python -m w8_rl.analysis.perturb_design2code \
   --tasks design2code_0000 design2code_0001 \
   --variants small:3 medium:3 large:2 \
   --run-official \
@@ -214,7 +214,7 @@ Required fields per attempt:
 
 CLI:
 ```
-python -m swe_rl.analysis.sample_efficiency \
+python -m w8_rl.analysis.sample_efficiency \
   --input output \
   --suite swe-bench-verified \
   --max-k 16 \

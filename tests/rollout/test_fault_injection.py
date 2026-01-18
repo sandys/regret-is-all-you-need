@@ -18,9 +18,9 @@ import time
 from unittest.mock import Mock, AsyncMock, patch, MagicMock
 import pytest
 
-from swe_rl.rollout.config import RolloutConfig
-from swe_rl.rollout.env_actor import EnvActor, EnvState, EnvMetrics
-from swe_rl.rollout.messages import ActionReady, ActionSpec, ActionType
+from w8_rl.rollout.config import RolloutConfig
+from w8_rl.rollout.env_actor import EnvActor, EnvState, EnvMetrics
+from w8_rl.rollout.messages import ActionReady, ActionSpec, ActionType
 
 
 # =============================================================================
@@ -385,7 +385,7 @@ class TestFaultInjectionIntegration:
 
         Pass criteria: MTTR < 30 seconds
         """
-        from swe_rl.rollout.coordinator import RolloutCoordinator
+        from w8_rl.rollout.coordinator import RolloutCoordinator
 
         config = RolloutConfig(
             workers_per_node=1,

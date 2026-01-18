@@ -3,14 +3,14 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "swe-rl"
+name = "w8-rl"
 version = "0.1.0"
 description = "Real Code-Fixing RL Environment with Visual Rewards"
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
 authors = [
-    {name = "SWE-RL Team"}
+    {name = "W8-RL Team"}
 ]
 keywords = ["reinforcement-learning", "code-fixing", "swe-bench", "visual-rewards"]
 classifiers = [
@@ -91,18 +91,18 @@ openhands = [
 ]
 
 [project.urls]
-"Homepage" = "https://github.com/swe-rl/swe-rl"
-"Bug Reports" = "https://github.com/swe-rl/swe-rl/issues"
+"Homepage" = "https://github.com/w8-rl/w8-rl"
+"Bug Reports" = "https://github.com/w8-rl/w8-rl/issues"
 
 [project.scripts]
-swe-rl = "swe_rl.openhands.cli:main"
-swe-rl-build = "swe_rl.tasks.docker_builder:main"
-swe-rl-prepare-data = "swe_rl.skyrl.data.parquet_converter:main"
-nodemanager = "swe_rl.nodemanager.cli:main"
+w8-rl = "w8_rl.openhands.cli:main"
+w8-rl-build = "w8_rl.tasks.docker_builder:main"
+w8-rl-prepare-data = "w8_rl.skyrl.data.parquet_converter:main"
+nodemanager = "w8_rl.nodemanager.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["swe_rl*"]
+include = ["w8_rl*"]
 
 [tool.ruff]
 line-length = 100

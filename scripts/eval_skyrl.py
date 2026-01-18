@@ -134,7 +134,7 @@ class SWEBenchEvaluator:
     def _get_generator(self):
         """Get or create the SWEBenchGenerator with proper emulator config."""
         if self._generator is None:
-            from swe_rl.skyrl.generator import SWEBenchGenerator
+            from w8_rl.skyrl.generator import SWEBenchGenerator
 
             # Get reward weights from config if available
             reward_weights = None
@@ -144,7 +144,7 @@ class SWEBenchEvaluator:
             self._generator = SWEBenchGenerator(
                 max_turns=self.max_turns,
                 cdp_url=self.cdp_url,
-                docker_network="ray-swe-rl",  # Network from docker-compose.ray.yml
+                docker_network="ray-w8-rl",  # Network from docker-compose.ray.yml
                 android_container_name=self.android_container,
                 reward_weights=reward_weights,
                 restart_emulator=True,  # CRITICAL: Always restart between tasks

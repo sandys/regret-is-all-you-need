@@ -25,8 +25,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 import ray
 
-from swe_rl.rollout.config import RolloutConfig
-from swe_rl.rollout.coordinator import RolloutCoordinator
+from w8_rl.rollout.config import RolloutConfig
+from w8_rl.rollout.coordinator import RolloutCoordinator
 
 logging.basicConfig(
     level=logging.DEBUG,

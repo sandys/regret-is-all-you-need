@@ -7,8 +7,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from swe_rl.rollout.messages import TrajectoryChunk
-from swe_rl.rollout.trainer_actor import (
+from w8_rl.rollout.messages import TrajectoryChunk
+from w8_rl.rollout.trainer_actor import (
     Trajectory,
     TrainerMetrics,
     TrainerActor,

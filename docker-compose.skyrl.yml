@@ -16,7 +16,7 @@
 #
 #   # Run training
 #   docker compose -f docker-compose.skyrl.yml run skyrl-worker \
-#     python -m swe_rl.skyrl.train --config configs/swebench.yaml
+#     python -m w8_rl.skyrl.train --config configs/swebench.yaml
 #
 #   # Parallel mode (4 concurrent rollouts)
 #   ENV_LOCK_COUNT=4 docker compose -f docker-compose.skyrl.yml up -d

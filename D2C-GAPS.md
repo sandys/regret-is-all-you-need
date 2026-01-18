@@ -4,7 +4,7 @@
 
 ### 1. [FIXED] Broken Data Flow for Reference HTML
 **Previous Status:** CRITICAL REGRESSION
-**Resolution:** Field name mismatch fixed in `swe_rl/tasks/spec.py`
+**Resolution:** Field name mismatch fixed in `w8_rl/tasks/spec.py`
 
 The issue was:
 - Builder wrote `reference_html_path` to metadata.json

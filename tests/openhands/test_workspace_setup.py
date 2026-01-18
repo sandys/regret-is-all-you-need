@@ -29,7 +29,7 @@ class TestGitCloneOldCommits:
                 MagicMock(returncode=0, stderr=""),  # checkout succeeds
             ]
 
-            from swe_rl.openhands.agent import OpenHandsAgent
+            from w8_rl.openhands.agent import OpenHandsAgent
 
             # We can't easily test the private method, but we can verify
             # the subprocess.run was called with --unshallow
@@ -104,7 +104,7 @@ class TestDjangoMigrations:
     @pytest.mark.asyncio
     async def test_migrate_called_for_django(self):
         """migrate --run-syncdb should be called for Django repos."""
-        from swe_rl.openhands.reward_collector import RewardCollector
+        from w8_rl.openhands.reward_collector import RewardCollector
 
         with patch.object(RewardCollector, '__init__', lambda x: None):
             collector = object.__new__(RewardCollector)
@@ -114,7 +114,7 @@ class TestDjangoMigrations:
             container.exec_run = MagicMock(return_value=(0, b"OK"))
 
             # Mock get_tasks_dir to return a non-existent path (not local task)
-            with patch('swe_rl.tasks.docker_builder.get_tasks_dir') as mock_get_tasks:
+            with patch('w8_rl.tasks.docker_builder.get_tasks_dir') as mock_get_tasks:
                 mock_get_tasks.return_value = Path("/nonexistent")
 
                 await collector._start_dev_server(
@@ -135,7 +135,7 @@ class TestDjangoMigrations:
     @pytest.mark.asyncio
     async def test_migrate_not_called_for_non_django(self):
         """migrate should NOT be called for non-Django repos."""
-        from swe_rl.openhands.reward_collector import RewardCollector
+        from w8_rl.openhands.reward_collector import RewardCollector
 
         with patch.object(RewardCollector, '__init__', lambda x: None):
             collector = object.__new__(RewardCollector)
@@ -144,7 +144,7 @@ class TestDjangoMigrations:
             container = MagicMock()
             container.exec_run = MagicMock(return_value=(0, b"OK"))
 
-            with patch('swe_rl.tasks.docker_builder.get_tasks_dir') as mock_get_tasks:
+            with patch('w8_rl.tasks.docker_builder.get_tasks_dir') as mock_get_tasks:
                 mock_get_tasks.return_value = Path("/nonexistent")
 
                 await collector._start_dev_server(
@@ -202,7 +202,7 @@ class TestSemaphorePickling:
 
     def test_rate_limiter_lazy_semaphore(self):
         """RateLimiter should create semaphore lazily."""
-        from swe_rl.rollout.policy_backend import RateLimiter
+        from w8_rl.rollout.policy_backend import RateLimiter
 
         limiter = RateLimiter(max_concurrent=10, rpm_limit=100)
 
@@ -212,7 +212,7 @@ class TestSemaphorePickling:
 
     def test_rate_limiter_creates_semaphore_on_use(self):
         """RateLimiter should create semaphore when first used."""
-        from swe_rl.rollout.policy_backend import RateLimiter
+        from w8_rl.rollout.policy_backend import RateLimiter
 
         limiter = RateLimiter(max_concurrent=10, rpm_limit=100)
 
@@ -224,8 +224,8 @@ class TestSemaphorePickling:
 
     def test_local_vlm_backend_lazy_semaphore(self):
         """LocalVLMBackend should create semaphore lazily."""
-        from swe_rl.rollout.policy_backend import LocalVLMBackend
-        from swe_rl.rollout.config import FlowConfig
+        from w8_rl.rollout.policy_backend import LocalVLMBackend
+        from w8_rl.rollout.config import FlowConfig
 
         config = FlowConfig()
         backend = LocalVLMBackend(
@@ -239,8 +239,8 @@ class TestSemaphorePickling:
 
     def test_local_vlm_backend_creates_semaphore_on_use(self):
         """LocalVLMBackend should create semaphore when first used."""
-        from swe_rl.rollout.policy_backend import LocalVLMBackend
-        from swe_rl.rollout.config import FlowConfig
+        from w8_rl.rollout.policy_backend import LocalVLMBackend
+        from w8_rl.rollout.config import FlowConfig
 
         config = FlowConfig()
         backend = LocalVLMBackend(

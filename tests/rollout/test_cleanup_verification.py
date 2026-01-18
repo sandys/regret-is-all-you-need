@@ -19,15 +19,15 @@ class TestNodeManagerFilesDeleted:
 
     def test_node_manager_py_deleted(self):
         """The deprecated node_manager.py file must not exist."""
-        deprecated_file = Path("swe_rl/rollout/node_manager.py")
+        deprecated_file = Path("w8_rl/rollout/node_manager.py")
         assert not deprecated_file.exists(), (
             f"Deprecated file {deprecated_file} still exists! "
-            "This file was replaced by swe_rl/nodemanager/ daemon."
+            "This file was replaced by w8_rl/nodemanager/ daemon."
         )
 
     def test_node_manager_core_py_deleted(self):
         """The orphaned node_manager_core.py file must not exist."""
-        deprecated_file = Path("swe_rl/rollout/node_manager_core.py")
+        deprecated_file = Path("w8_rl/rollout/node_manager_core.py")
         assert not deprecated_file.exists(), (
             f"Orphaned file {deprecated_file} still exists! "
             "This file was never imported anywhere."
@@ -39,7 +39,7 @@ class TestCoordinatorImportsWork:
 
     GAPS-ROLLOUT.md claims:
     > "The system crashes on startup with ImportError: cannot import name
-    > 'NodeManager' from 'swe_rl.rollout.node_manager'"
+    > 'NodeManager' from 'w8_rl.rollout.node_manager'"
 
     These tests prove that claim is FALSE.
     """
@@ -47,12 +47,12 @@ class TestCoordinatorImportsWork:
     def test_coordinator_imports_successfully(self):
         """RolloutCoordinator can be imported without errors."""
         # This would raise ImportError if GAPS-ROLLOUT.md claim was true
-        from swe_rl.rollout.coordinator import RolloutCoordinator
+        from w8_rl.rollout.coordinator import RolloutCoordinator
         assert RolloutCoordinator is not None
 
     def test_coordinator_classes_import_successfully(self):
         """All coordinator classes can be imported."""
-        from swe_rl.rollout.coordinator import (
+        from w8_rl.rollout.coordinator import (
             NodeInfo,
             CoordinatorMetrics,
             RolloutCoordinator,
@@ -63,8 +63,8 @@ class TestCoordinatorImportsWork:
 
     def test_coordinator_instantiates(self):
         """RolloutCoordinator can be instantiated."""
-        from swe_rl.rollout.config import RolloutConfig
-        from swe_rl.rollout.coordinator import RolloutCoordinator
+        from w8_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.coordinator import RolloutCoordinator
 
         config = RolloutConfig()
         coordinator = RolloutCoordinator(config)
@@ -78,7 +78,7 @@ class TestNoStaleNodeManagerReferences:
 
     def test_coordinator_has_no_node_manager_import(self):
         """coordinator.py must not import NodeManager."""
-        coordinator_path = Path("swe_rl/rollout/coordinator.py")
+        coordinator_path = Path("w8_rl/rollout/coordinator.py")
         source = coordinator_path.read_text()
 
         # Parse the AST to check imports
@@ -102,8 +102,8 @@ class TestNoStaleNodeManagerReferences:
 
     def test_coordinator_has_no_node_manager_attribute(self):
         """RolloutCoordinator must not have _node_managers attribute."""
-        from swe_rl.rollout.config import RolloutConfig
-        from swe_rl.rollout.coordinator import RolloutCoordinator
+        from w8_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.coordinator import RolloutCoordinator
 
         coordinator = RolloutCoordinator(RolloutConfig())
 
@@ -113,8 +113,8 @@ class TestNoStaleNodeManagerReferences:
         )
 
     def test_no_node_manager_imports_in_rollout_package(self):
-        """No file in swe_rl/rollout/ should import from node_manager."""
-        rollout_dir = Path("swe_rl/rollout")
+        """No file in w8_rl/rollout/ should import from node_manager."""
+        rollout_dir = Path("w8_rl/rollout")
 
         for py_file in rollout_dir.glob("*.py"):
             if py_file.name.startswith("__"):
@@ -123,10 +123,10 @@ class TestNoStaleNodeManagerReferences:
             source = py_file.read_text()
 
             # Quick string check first (faster)
-            if "from swe_rl.rollout.node_manager" in source:
+            if "from w8_rl.rollout.node_manager" in source:
                 pytest.fail(
                     f"{py_file} contains stale import: "
-                    "'from swe_rl.rollout.node_manager'"
+                    "'from w8_rl.rollout.node_manager'"
                 )
 
 
@@ -135,7 +135,7 @@ class TestConfigCleanup:
 
     def test_no_node_manager_enabled_field(self):
         """RolloutConfig must not have node_manager_enabled field."""
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.config import RolloutConfig
 
         config = RolloutConfig()
         assert not hasattr(config, "node_manager_enabled"), (
@@ -144,7 +144,7 @@ class TestConfigCleanup:
 
     def test_no_node_manager_health_check_field(self):
         """RolloutConfig must not have node_manager_health_check_interval_s field."""
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.config import RolloutConfig
 
         config = RolloutConfig()
         assert not hasattr(config, "node_manager_health_check_interval_s"), (
@@ -154,7 +154,7 @@ class TestConfigCleanup:
 
     def test_no_node_manager_log_tail_field(self):
         """RolloutConfig must not have node_manager_log_tail_lines field."""
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.config import RolloutConfig
 
         config = RolloutConfig()
         assert not hasattr(config, "node_manager_log_tail_lines"), (
@@ -169,7 +169,7 @@ class TestCLIModelDefault:
     def test_cli_model_default_is_gemini(self):
         """CLI evaluate command must default to Gemini model."""
         import click
-        from swe_rl.openhands.cli import evaluate
+        from w8_rl.openhands.cli import evaluate
 
         model_param = None
         for param in evaluate.params:
@@ -190,26 +190,26 @@ class TestNodeManagerDaemonExists:
 
     def test_nodemanager_package_exists(self):
         """The new nodemanager package must exist."""
-        nodemanager_dir = Path("swe_rl/nodemanager")
+        nodemanager_dir = Path("w8_rl/nodemanager")
         assert nodemanager_dir.exists(), (
-            "swe_rl/nodemanager/ directory missing! "
+            "w8_rl/nodemanager/ directory missing! "
             "This is the FastAPI daemon that replaces the old Ray actor."
         )
 
     def test_nodemanager_api_exists(self):
         """The nodemanager API module must exist."""
-        api_file = Path("swe_rl/nodemanager/api.py")
-        assert api_file.exists(), "swe_rl/nodemanager/api.py missing!"
+        api_file = Path("w8_rl/nodemanager/api.py")
+        assert api_file.exists(), "w8_rl/nodemanager/api.py missing!"
 
     def test_nodemanager_manager_exists(self):
         """The nodemanager manager module must exist."""
-        manager_file = Path("swe_rl/nodemanager/manager.py")
-        assert manager_file.exists(), "swe_rl/nodemanager/manager.py missing!"
+        manager_file = Path("w8_rl/nodemanager/manager.py")
+        assert manager_file.exists(), "w8_rl/nodemanager/manager.py missing!"
 
     def test_nodemanager_client_exists(self):
         """The nodemanager client module must exist."""
-        client_file = Path("swe_rl/nodemanager/client.py")
-        assert client_file.exists(), "swe_rl/nodemanager/client.py missing!"
+        client_file = Path("w8_rl/nodemanager/client.py")
+        assert client_file.exists(), "w8_rl/nodemanager/client.py missing!"
 
     def test_nodemanager_modules_are_valid_python(self):
         """The nodemanager modules are valid Python syntax."""
@@ -217,9 +217,9 @@ class TestNodeManagerDaemonExists:
 
         # Verify each module parses correctly (valid Python)
         modules = [
-            Path("swe_rl/nodemanager/api.py"),
-            Path("swe_rl/nodemanager/manager.py"),
-            Path("swe_rl/nodemanager/client.py"),
+            Path("w8_rl/nodemanager/api.py"),
+            Path("w8_rl/nodemanager/manager.py"),
+            Path("w8_rl/nodemanager/client.py"),
         ]
 
         for module_path in modules:
@@ -232,5 +232,5 @@ class TestNodeManagerDaemonExists:
     def test_nodemanager_client_imports_work(self):
         """The nodemanager client can be imported (no external deps)."""
         # Client module has fewer dependencies and should import cleanly
-        from swe_rl.nodemanager.client import NodeManagerClient
+        from w8_rl.nodemanager.client import NodeManagerClient
         assert NodeManagerClient is not None

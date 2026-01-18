@@ -23,10 +23,10 @@ from typing import Dict, List, Tuple
 from unittest.mock import Mock, AsyncMock, MagicMock
 import pytest
 
-from swe_rl.rollout.config import RolloutConfig
-from swe_rl.rollout.env_actor import EnvActor, EnvState
-from swe_rl.rollout.flow_control import FairScheduler, BatchCollector
-from swe_rl.rollout.messages import ObsReady, ObsRef, ActionReady, ActionSpec, ActionType
+from w8_rl.rollout.config import RolloutConfig
+from w8_rl.rollout.env_actor import EnvActor, EnvState
+from w8_rl.rollout.flow_control import FairScheduler, BatchCollector
+from w8_rl.rollout.messages import ObsReady, ObsRef, ActionReady, ActionSpec, ActionType
 
 
 # =============================================================================
@@ -353,7 +353,7 @@ class TestAsyncProofIntegration:
         Pass: Throughput drops ~2x (not collapse)
         Fail: Throughput collapses to 1/10
         """
-        from swe_rl.rollout.coordinator import RolloutCoordinator
+        from w8_rl.rollout.coordinator import RolloutCoordinator
 
         config = RolloutConfig(workers_per_node=8)
         coordinator = RolloutCoordinator(config)
@@ -415,7 +415,7 @@ class TestAsyncProofIntegration:
         Pass: Total throughput drops ~2x, stays stable
         Fail: Throughput collapses to slowest env speed
         """
-        from swe_rl.rollout.coordinator import RolloutCoordinator
+        from w8_rl.rollout.coordinator import RolloutCoordinator
 
         config = RolloutConfig(workers_per_node=64)
         coordinator = RolloutCoordinator(config)
@@ -463,7 +463,7 @@ class TestAsyncProofIntegration:
 
         Pass: Fast envs continue at normal speed when slow env queue fills
         """
-        from swe_rl.rollout.coordinator import RolloutCoordinator
+        from w8_rl.rollout.coordinator import RolloutCoordinator
 
         config = RolloutConfig(
             workers_per_node=4,

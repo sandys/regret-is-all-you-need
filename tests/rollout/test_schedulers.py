@@ -11,21 +11,21 @@ Tests:
 
 import pytest
 
-from swe_rl.rollout.schedulers import (
+from w8_rl.rollout.schedulers import (
     TaskStats,
     ema_update,
     FifoScheduler,
     ShdsScheduler,
 )
-from swe_rl.rollout.horizon import (
+from w8_rl.rollout.horizon import (
     FixedHorizonPolicy,
     BucketedHorizonPolicy,
 )
-from swe_rl.rollout.early_stop import (
+from w8_rl.rollout.early_stop import (
     DefaultStopPolicy,
     DomProgressStopPolicy,
 )
-from swe_rl.rollout.config import RolloutConfig
+from w8_rl.rollout.config import RolloutConfig
 
 
 class TestTaskStats:
@@ -300,7 +300,7 @@ class TestEnvMasterCompletion:
 
     def test_fifo_completes_when_queue_empty(self):
         """FIFO scheduler allows completion when queue drained."""
-        from swe_rl.rollout.env_master import EnvMaster
+        from w8_rl.rollout.env_master import EnvMaster
 
         config = RolloutConfig(scheduler_type="fifo", grpo_k=1)
         # Can't easily test the Ray actor without Ray, but we can test the scheduler

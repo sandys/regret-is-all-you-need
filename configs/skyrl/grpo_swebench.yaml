@@ -6,12 +6,12 @@
 # Usage:
 #   # Sequential mode (default)
 #   docker compose -f docker-compose.skyrl.yml run skyrl-worker \
-#     python -m swe_rl.skyrl.train --config configs/skyrl/grpo_swebench.yaml
+#     python -m w8_rl.skyrl.train --config configs/skyrl/grpo_swebench.yaml
 #
 #   # Parallel mode (4 concurrent rollouts)
 #   ENV_LOCK_COUNT=4 docker compose -f docker-compose.skyrl.yml up -d
 #   docker compose -f docker-compose.skyrl.yml run skyrl-worker \
-#     python -m swe_rl.skyrl.train --config configs/skyrl/grpo_swebench.yaml
+#     python -m w8_rl.skyrl.train --config configs/skyrl/grpo_swebench.yaml
 
 # Model configuration
 model:
@@ -109,7 +109,7 @@ generator:
 logging:
   wandb:
     enabled: false
-    project: "swe-rl-skyrl"
+    project: "w8-rl-skyrl"
   tensorboard:
     log_dir: "logs/tensorboard"
   output_dir: "output"

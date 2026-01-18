@@ -11,11 +11,11 @@
 #
 #   # Run evaluation (10 instances, best-of-5)
 #   docker compose -f docker-compose.openhands.yml run openhands-eval \
-#     python -m swe_rl.openhands.cli evaluate --limit 10 --best-of-k 5
+#     python -m w8_rl.openhands.cli evaluate --limit 10 --best-of-k 5
 #
 #   # Validate setup
 #   docker compose -f docker-compose.openhands.yml run openhands-eval \
-#     python -m swe_rl.openhands.cli validate_setup
+#     python -m w8_rl.openhands.cli validate_setup
 
 services:
   # ============================================
@@ -49,12 +49,12 @@ services:
       # Android container name for restart between tasks
       - ANDROID_CONTAINER=android-world
       # Docker network for task containers
-      - DOCKER_NETWORK=openhands-swe-rl
+      - DOCKER_NETWORK=openhands-w8-rl
     depends_on:
       android-world:
         condition: service_healthy
     networks:
-      - openhands-swe-rl
+      - openhands-w8-rl
     # Resource limits for intensive LLM calls
     deploy:
       resources:
@@ -81,7 +81,7 @@ services:
       - CDP_PORT=9224
       - CDP_SOCKET_NAME=wootzapp_world_devtools
     networks:
-      - openhands-swe-rl
+      - openhands-w8-rl
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9224/json/version"]
       interval: 30s
@@ -90,6 +90,6 @@ services:
       start_period: 180s  # Android emulator needs time to boot
 
 networks:
-  openhands-swe-rl:
-    name: openhands-swe-rl
+  openhands-w8-rl:
+    name: openhands-w8-rl
     driver: bridge

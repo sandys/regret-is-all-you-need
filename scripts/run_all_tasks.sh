@@ -312,7 +312,7 @@ verify_gemini_in_container() {
         -e RAY_ADDRESS=ray-head:6379 \
         ray-worker \
         python3 -c "
-from swe_rl.openhands.agent import OpenHandsAgent
+from w8_rl.openhands.agent import OpenHandsAgent
 agent = OpenHandsAgent()  # Validates credentials and model
 print(f'OK: model={agent.model}, project={agent.gcp_project}')
 agent.close()
@@ -347,7 +347,7 @@ cleanup() {
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f ray-head 2>/dev/null || true
 
     # Remove any leftover task containers
-    docker ps -a --filter "label=swe-rl.role=task" -q | xargs -r docker rm -f 2>/dev/null || true
+    docker ps -a --filter "label=w8-rl.role=task" -q | xargs -r docker rm -f 2>/dev/null || true
 
     # Remove any stale openhands runtime containers
     docker ps -a --filter "name=openhands-runtime-" -q | xargs -r docker rm -f 2>/dev/null || true
@@ -454,7 +454,7 @@ run_task() {
         -e DOCKER_BUILDKIT=1 \
         -e RAY_ADDRESS=ray-head:6379 \
         ray-worker \
-        swe-rl execute --task "$task_id" $SKIP_VISUAL $DESIGN2CODE_OFFICIAL $MODEL --output /home/ray/app/output
+        w8-rl execute --task "$task_id" $SKIP_VISUAL $DESIGN2CODE_OFFICIAL $MODEL --output /home/ray/app/output
 
     local exit_code=$?
 
@@ -471,7 +471,7 @@ run_task() {
 main() {
     echo ""
     echo "============================================================"
-    echo "       SWE-RL FULL DOCKER EVALUATION (with Ray)"
+    echo "       W8-RL FULL DOCKER EVALUATION (with Ray)"
     echo "============================================================"
     echo ""
 

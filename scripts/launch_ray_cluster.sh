@@ -197,16 +197,16 @@ validate_env() {
     print_status "Running environment validation..."
     docker compose -f "$COMPOSE_FILE" run --rm --no-deps ray-head \
         python -c "
-from swe_rl.skyrl import (
+from w8_rl.skyrl import (
     SWEBenchSkyRLEnv,
     flatten_reward,
     DEFAULT_REWARD_WEIGHTS,
     convert_swebench_to_parquet,
 )
-from swe_rl.skyrl.env import SWEBenchSkyRLEnv
-from swe_rl.skyrl.reward import RewardWeights, flatten_reward, extract_reward_components
-from swe_rl.skyrl.generator import SWEBenchGenerator, TrajectoryResult
-from swe_rl.skyrl.data import SWEBENCH_PARQUET_SCHEMA
+from w8_rl.skyrl.env import SWEBenchSkyRLEnv
+from w8_rl.skyrl.reward import RewardWeights, flatten_reward, extract_reward_components
+from w8_rl.skyrl.generator import SWEBenchGenerator, TrajectoryResult
+from w8_rl.skyrl.data import SWEBENCH_PARQUET_SCHEMA
 print('✓ All SkyRL imports successful')
 print('✓ Environment ready for training')
 "
@@ -232,7 +232,7 @@ prepare_data() {
 
     print_status "Converting data to parquet format..."
     docker compose -f "$COMPOSE_FILE" run --rm --no-deps ray-head \
-        python -m swe_rl.skyrl.data.parquet_converter \
+        python -m w8_rl.skyrl.data.parquet_converter \
             --input "$input" \
             --output "$output"
 }

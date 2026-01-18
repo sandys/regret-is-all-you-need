@@ -45,12 +45,12 @@ class TestNoRayAutoInit:
         If this test times out, the fixture is not properly mocking Ray APIs.
         """
         # Import here to trigger any module-level Ray usage
-        from swe_rl.rollout.config import RolloutConfig
-        from swe_rl.rollout.coordinator import RolloutCoordinator
-        from swe_rl.rollout.env_actor import EnvActor
-        from swe_rl.rollout.env_master import EnvMaster
-        from swe_rl.rollout.inference_router import InferenceRouter
-        from swe_rl.rollout.trainer_actor import TrainerActor
+        from w8_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.coordinator import RolloutCoordinator
+        from w8_rl.rollout.env_actor import EnvActor
+        from w8_rl.rollout.env_master import EnvMaster
+        from w8_rl.rollout.inference_router import InferenceRouter
+        from w8_rl.rollout.trainer_actor import TrainerActor
 
         # Get underlying classes
         EnvActorClass = EnvActor.__ray_actor_class__
@@ -136,8 +136,8 @@ class TestNoRayAutoInit:
         start_time = time.time()
 
         # Import should be fast
-        from swe_rl.rollout.coordinator import RolloutCoordinator
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.coordinator import RolloutCoordinator
+        from w8_rl.rollout.config import RolloutConfig
 
         elapsed = time.time() - start_time
 
@@ -168,7 +168,7 @@ class TestMockingCompleteness:
 
     def test_start_ray_mode_is_separate_method(self):
         """_start_ray_mode should be a separate method for mockability."""
-        from swe_rl.rollout.coordinator import RolloutCoordinator
+        from w8_rl.rollout.coordinator import RolloutCoordinator
 
         assert hasattr(RolloutCoordinator, '_start_ray_mode'), (
             "_start_ray_mode method missing - Ray calls may be inline in start()"
@@ -176,7 +176,7 @@ class TestMockingCompleteness:
 
     def test_stop_is_separate_method(self):
         """stop() should be a separate method for mockability."""
-        from swe_rl.rollout.coordinator import RolloutCoordinator
+        from w8_rl.rollout.coordinator import RolloutCoordinator
 
         assert hasattr(RolloutCoordinator, 'stop'), (
             "stop method missing"
@@ -184,7 +184,7 @@ class TestMockingCompleteness:
 
     def test_init_ray_is_separate_method(self):
         """_init_ray should be a separate method for mockability."""
-        from swe_rl.rollout.coordinator import RolloutCoordinator
+        from w8_rl.rollout.coordinator import RolloutCoordinator
 
         assert hasattr(RolloutCoordinator, '_init_ray'), (
             "_init_ray method missing - Ray init may be inline"

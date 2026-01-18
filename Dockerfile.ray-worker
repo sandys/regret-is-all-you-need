@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Dockerfile.ray-worker
-# Ray worker with Docker-in-Docker support for SWE-RL training
+# Ray worker with Docker-in-Docker support for W8-RL training
 #
 # This container runs SkyRL training workers that need:
 # - Docker client to spawn SWE-bench task containers
@@ -10,7 +10,7 @@
 FROM rayproject/ray:2.40.0-py312-cu121
 
 # Labels
-LABEL maintainer="SWE-RL Team"
+LABEL maintainer="W8-RL Team"
 LABEL description="Ray worker for SkyRL training with Docker-in-Docker"
 
 # Install system dependencies (as root)
@@ -50,12 +50,12 @@ WORKDIR /home/ray/app
 
 # Copy project files needed for pip install (as root)
 # Order matters for layer caching:
-# 1. pyproject.toml + swe_rl/ - needed for pip install
+# 1. pyproject.toml + w8_rl/ - needed for pip install
 # 2. pip install
 # 3. scripts/, configs/ - not needed for pip, copied last
 COPY pyproject.toml .
 COPY README.md .
-COPY swe_rl/ ./swe_rl/
+COPY w8_rl/ ./w8_rl/
 
 # Install Python dependencies using uv (as root, to system Python)
 # Install with [openhands,dev] extras for SWE-bench task execution and testing

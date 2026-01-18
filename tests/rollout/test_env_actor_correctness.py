@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, AsyncMock, patch, PropertyMock
 from dataclasses import dataclass
 
 # We import these at module level to ensure they exist
-from swe_rl.rollout.messages import ActionSpec, ActionType, ActionReady, ObsRef
+from w8_rl.rollout.messages import ActionSpec, ActionType, ActionReady, ObsRef
 
 
 # =============================================================================
@@ -25,12 +25,12 @@ class TestEpisodeLoopStartup:
     @pytest.fixture
     def env_actor(self):
         """Create EnvActor with mocked dependencies."""
-        from swe_rl.rollout.env_actor import EnvActor
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.env_actor import EnvActor
+        from w8_rl.rollout.config import RolloutConfig
 
         config = RolloutConfig()
 
-        with patch('swe_rl.rollout.env_actor.CDPClient'):
+        with patch('w8_rl.rollout.env_actor.CDPClient'):
             actor = EnvActor(env_id=1, config=config)
             actor._master_handle = MagicMock()
             actor._connect_cdp = AsyncMock()
@@ -41,7 +41,7 @@ class TestEpisodeLoopStartup:
     @pytest.mark.asyncio
     async def test_boot_calls_start(self, env_actor):
         """After boot(), the episode loop should be running."""
-        from swe_rl.rollout.env_actor import EnvState
+        from w8_rl.rollout.env_actor import EnvState
 
         # Track if start() was called
         start_called = False
@@ -88,12 +88,12 @@ class TestTerminateNotifiesMaster:
     @pytest.fixture
     def running_env_actor(self):
         """Create EnvActor in ACTING state (mid-episode)."""
-        from swe_rl.rollout.env_actor import EnvActor, EnvState
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.env_actor import EnvActor, EnvState
+        from w8_rl.rollout.config import RolloutConfig
 
         config = RolloutConfig()
 
-        with patch('swe_rl.rollout.env_actor.CDPClient'):
+        with patch('w8_rl.rollout.env_actor.CDPClient'):
             actor = EnvActor(env_id=1, config=config)
             actor._master_handle = MagicMock()
             actor._trainer_handle = None
@@ -124,7 +124,7 @@ class TestTerminateNotifiesMaster:
     @pytest.mark.asyncio
     async def test_terminate_no_notify_if_degraded(self, running_env_actor):
         """DEGRADED actors should not notify master."""
-        from swe_rl.rollout.env_actor import EnvState
+        from w8_rl.rollout.env_actor import EnvState
 
         running_env_actor.state = EnvState.DEGRADED
 
@@ -143,12 +143,12 @@ class TestScrollSemantics:
     @pytest.fixture
     def env_actor(self):
         """Create EnvActor with mocked dispatcher."""
-        from swe_rl.rollout.env_actor import EnvActor
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.env_actor import EnvActor
+        from w8_rl.rollout.config import RolloutConfig
 
         config = RolloutConfig()
 
-        with patch('swe_rl.rollout.env_actor.CDPClient'):
+        with patch('w8_rl.rollout.env_actor.CDPClient'):
             actor = EnvActor(env_id=1, config=config)
             actor._cdp = MagicMock()
             actor._op_dispatcher = MagicMock()
@@ -232,12 +232,12 @@ class TestTransitionObservationAlignment:
     @pytest.fixture
     def env_actor(self):
         """Create EnvActor with tracked observations."""
-        from swe_rl.rollout.env_actor import EnvActor
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.env_actor import EnvActor
+        from w8_rl.rollout.config import RolloutConfig
 
         config = RolloutConfig()
 
-        with patch('swe_rl.rollout.env_actor.CDPClient'):
+        with patch('w8_rl.rollout.env_actor.CDPClient'):
             actor = EnvActor(env_id=1, config=config)
             actor._cdp = MagicMock()
             actor.transitions = []
@@ -359,12 +359,12 @@ class TestNodeIdSet:
     @pytest.fixture
     def env_actor(self):
         """Create EnvActor with mocked dependencies."""
-        from swe_rl.rollout.env_actor import EnvActor
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.env_actor import EnvActor
+        from w8_rl.rollout.config import RolloutConfig
 
         config = RolloutConfig()
 
-        with patch('swe_rl.rollout.env_actor.CDPClient'):
+        with patch('w8_rl.rollout.env_actor.CDPClient'):
             actor = EnvActor(env_id=1, config=config)
             actor._master_handle = MagicMock()
             actor._connect_cdp = AsyncMock()

@@ -10,11 +10,11 @@ Tests the fixes for:
 import pytest
 from pathlib import Path
 
-from swe_rl.openhands.reward_collector import RewardBundle, RewardCollector
-from swe_rl.rewards.semantic_reward import SemanticReward
-from swe_rl.rewards.chromiumrl import ChromiumRLReward
-from swe_rl.rewards.ground_truth import GroundTruthMetrics
-from swe_rl.rewards.test_verification import TestResult
+from w8_rl.openhands.reward_collector import RewardBundle, RewardCollector
+from w8_rl.rewards.semantic_reward import SemanticReward
+from w8_rl.rewards.chromiumrl import ChromiumRLReward
+from w8_rl.rewards.ground_truth import GroundTruthMetrics
+from w8_rl.rewards.test_verification import TestResult
 
 
 class TestRewardBundleValidation:
@@ -348,7 +348,7 @@ class TestTestPatchApplication:
     def test_collect_accepts_test_patch_parameter(self):
         """collect() method should accept test_patch parameter."""
         import inspect
-        from swe_rl.openhands.reward_collector import RewardCollector
+        from w8_rl.openhands.reward_collector import RewardCollector
 
         sig = inspect.signature(RewardCollector.collect)
         params = list(sig.parameters.keys())
@@ -359,7 +359,7 @@ class TestTestPatchApplication:
     def test_collect_test_reward_accepts_test_patch_parameter(self):
         """_collect_test_reward() method should accept test_patch parameter."""
         import inspect
-        from swe_rl.openhands.reward_collector import RewardCollector
+        from w8_rl.openhands.reward_collector import RewardCollector
 
         sig = inspect.signature(RewardCollector._collect_test_reward)
         params = list(sig.parameters.keys())
@@ -370,7 +370,7 @@ class TestTestPatchApplication:
     def test_create_patched_container_accepts_test_patch_parameter(self):
         """_create_patched_container() method should accept test_patch parameter."""
         import inspect
-        from swe_rl.openhands.reward_collector import RewardCollector
+        from w8_rl.openhands.reward_collector import RewardCollector
 
         sig = inspect.signature(RewardCollector._create_patched_container)
         params = list(sig.parameters.keys())
@@ -390,7 +390,7 @@ class TestEvaluatorTestPatchPropagation:
     def test_evaluate_instance_accepts_test_patch_parameter(self):
         """evaluate_instance() method should accept test_patch parameter."""
         import inspect
-        from swe_rl.openhands.evaluator import OpenHandsEvaluator
+        from w8_rl.openhands.evaluator import OpenHandsEvaluator
 
         sig = inspect.signature(OpenHandsEvaluator.evaluate_instance)
         params = list(sig.parameters.keys())
@@ -401,11 +401,11 @@ class TestEvaluatorTestPatchPropagation:
     def test_evaluate_dataset_passes_test_patch(self):
         """evaluate_dataset() should extract and pass test_patch from instance."""
         import inspect
-        from swe_rl.openhands.evaluator import OpenHandsEvaluator
+        from w8_rl.openhands.evaluator import OpenHandsEvaluator
 
         # Check that evaluate_dataset extracts test_patch from instance dict
         # This is verified by inspecting the source code
-        import swe_rl.openhands.evaluator as evaluator_module
+        import w8_rl.openhands.evaluator as evaluator_module
         source = inspect.getsource(evaluator_module.OpenHandsEvaluator.evaluate_dataset)
 
         assert 'test_patch' in source, \
@@ -429,7 +429,7 @@ class TestD2CSemanticRewards:
     def test_collect_design2code_visual_rewards_accepts_reference_html_path(self):
         """_collect_design2code_visual_rewards() should accept reference_html_path."""
         import inspect
-        from swe_rl.openhands.reward_collector import RewardCollector
+        from w8_rl.openhands.reward_collector import RewardCollector
 
         sig = inspect.signature(RewardCollector._collect_design2code_visual_rewards)
         params = list(sig.parameters.keys())

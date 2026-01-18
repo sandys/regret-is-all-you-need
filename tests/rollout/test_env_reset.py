@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from swe_rl.rollout.env_reset import (
+from w8_rl.rollout.env_reset import (
     ResetMetrics,
     CDPReconnectFailed,
     UserspaceRebootFailed,
@@ -107,7 +107,7 @@ class TestAdbIsOnline:
             mock_create.return_value = mock_proc
 
             with patch(
-                "swe_rl.rollout.env_reset.adb_shell",
+                "w8_rl.rollout.env_reset.adb_shell",
                 new_callable=AsyncMock,
                 return_value="ok",
             ):
@@ -162,7 +162,7 @@ class TestUserspaceReboot:
             mock_create.return_value = mock_proc
 
             with patch(
-                "swe_rl.rollout.env_reset.adb_is_online",
+                "w8_rl.rollout.env_reset.adb_is_online",
                 side_effect=mock_is_online,
             ):
                 success, metrics = await userspace_reboot(
@@ -184,7 +184,7 @@ class TestUserspaceReboot:
             mock_create.return_value = mock_proc
 
             with patch(
-                "swe_rl.rollout.env_reset.adb_is_online",
+                "w8_rl.rollout.env_reset.adb_is_online",
                 new_callable=AsyncMock,
                 return_value=False,  # Never comes online
             ):
@@ -223,7 +223,7 @@ class TestUserspaceReboot:
             mock_create.return_value = mock_proc
 
             with patch(
-                "swe_rl.rollout.env_reset.adb_is_online",
+                "w8_rl.rollout.env_reset.adb_is_online",
                 new_callable=AsyncMock,
                 return_value=True,
             ):
@@ -244,7 +244,7 @@ class TestAppReset:
     async def test_app_reset_success(self):
         """app_reset returns True on success."""
         with patch(
-            "swe_rl.rollout.env_reset.adb_shell",
+            "w8_rl.rollout.env_reset.adb_shell",
             new_callable=AsyncMock,
             return_value="Success",
         ):
@@ -258,7 +258,7 @@ class TestAppReset:
     async def test_app_reset_failure(self):
         """app_reset returns False on failure."""
         with patch(
-            "swe_rl.rollout.env_reset.adb_shell",
+            "w8_rl.rollout.env_reset.adb_shell",
             new_callable=AsyncMock,
             side_effect=RuntimeError("pm clear failed"),
         ):
@@ -277,7 +277,7 @@ class TestAppReset:
             return "Success"
 
         with patch(
-            "swe_rl.rollout.env_reset.adb_shell",
+            "w8_rl.rollout.env_reset.adb_shell",
             side_effect=mock_adb_shell,
         ):
             await app_reset("localhost:5555", package="com.custom.browser")
@@ -408,17 +408,17 @@ class TestResetEnvironment:
     async def test_reset_environment_userspace_reboot_success(self):
         """reset_environment succeeds with userspace reboot."""
         with patch(
-            "swe_rl.rollout.env_reset.userspace_reboot",
+            "w8_rl.rollout.env_reset.userspace_reboot",
             new_callable=AsyncMock,
             return_value=(True, ResetMetrics(userspace_reboot_success=True)),
         ):
             with patch(
-                "swe_rl.rollout.env_reset.start_browser",
+                "w8_rl.rollout.env_reset.start_browser",
                 new_callable=AsyncMock,
                 return_value=True,
             ):
                 with patch(
-                    "swe_rl.rollout.env_reset.reconnect_cdp",
+                    "w8_rl.rollout.env_reset.reconnect_cdp",
                     new_callable=AsyncMock,
                     return_value=(True, ResetMetrics(cdp_reconnect_attempts=1)),
                 ):
@@ -436,22 +436,22 @@ class TestResetEnvironment:
     async def test_reset_environment_fallback_to_app_reset(self):
         """reset_environment falls back to app_reset when userspace reboot fails."""
         with patch(
-            "swe_rl.rollout.env_reset.userspace_reboot",
+            "w8_rl.rollout.env_reset.userspace_reboot",
             new_callable=AsyncMock,
             return_value=(False, ResetMetrics()),  # Userspace reboot fails
         ):
             with patch(
-                "swe_rl.rollout.env_reset.app_reset",
+                "w8_rl.rollout.env_reset.app_reset",
                 new_callable=AsyncMock,
                 return_value=(True, ResetMetrics(app_reset_fallback=True)),
             ):
                 with patch(
-                    "swe_rl.rollout.env_reset.start_browser",
+                    "w8_rl.rollout.env_reset.start_browser",
                     new_callable=AsyncMock,
                     return_value=True,
                 ):
                     with patch(
-                        "swe_rl.rollout.env_reset.reconnect_cdp",
+                        "w8_rl.rollout.env_reset.reconnect_cdp",
                         new_callable=AsyncMock,
                         return_value=(True, ResetMetrics()),
                     ):
@@ -468,17 +468,17 @@ class TestResetEnvironment:
     async def test_reset_environment_cdp_failure(self):
         """reset_environment fails when CDP reconnect fails."""
         with patch(
-            "swe_rl.rollout.env_reset.userspace_reboot",
+            "w8_rl.rollout.env_reset.userspace_reboot",
             new_callable=AsyncMock,
             return_value=(True, ResetMetrics()),
         ):
             with patch(
-                "swe_rl.rollout.env_reset.start_browser",
+                "w8_rl.rollout.env_reset.start_browser",
                 new_callable=AsyncMock,
                 return_value=True,
             ):
                 with patch(
-                    "swe_rl.rollout.env_reset.reconnect_cdp",
+                    "w8_rl.rollout.env_reset.reconnect_cdp",
                     new_callable=AsyncMock,
                     return_value=(False, ResetMetrics(cdp_reconnect_attempts=10)),
                 ):
@@ -499,7 +499,7 @@ class TestEnvironmentResetter:
     async def test_resetter_tracks_stats(self):
         """EnvironmentResetter accumulates statistics."""
         with patch(
-            "swe_rl.rollout.env_reset.reset_environment",
+            "w8_rl.rollout.env_reset.reset_environment",
             new_callable=AsyncMock,
             return_value=(
                 True,
@@ -533,7 +533,7 @@ class TestEnvironmentResetter:
     async def test_resetter_tracks_failures(self):
         """EnvironmentResetter tracks failed resets."""
         with patch(
-            "swe_rl.rollout.env_reset.reset_environment",
+            "w8_rl.rollout.env_reset.reset_environment",
             new_callable=AsyncMock,
             return_value=(False, ResetMetrics(reset_time_ms=3000)),
         ):
@@ -555,7 +555,7 @@ class TestEnvironmentResetter:
     async def test_resetter_tracks_fallbacks(self):
         """EnvironmentResetter tracks app reset fallbacks."""
         with patch(
-            "swe_rl.rollout.env_reset.reset_environment",
+            "w8_rl.rollout.env_reset.reset_environment",
             new_callable=AsyncMock,
             return_value=(
                 True,

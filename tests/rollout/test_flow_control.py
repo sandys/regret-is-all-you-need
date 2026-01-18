@@ -9,12 +9,12 @@ import time
 
 import pytest
 
-from swe_rl.rollout.flow_control import (
+from w8_rl.rollout.flow_control import (
     FlowMetrics,
     FairScheduler,
     BatchCollector,
 )
-from swe_rl.rollout.messages import ObsRef, ObsReady
+from w8_rl.rollout.messages import ObsRef, ObsReady
 
 
 def create_obs(env_id: int = 0, epoch: int = 0, step_id: int = 0) -> ObsReady:

@@ -4,9 +4,9 @@ import asyncio
 from unittest.mock import Mock, AsyncMock, patch
 import pytest
 
-from swe_rl.rollout.config import RolloutConfig
-from swe_rl.rollout.env_actor import EnvState, EnvActor, EnvMetrics
-from swe_rl.rollout.messages import ActionReady, ActionSpec, ActionType
+from w8_rl.rollout.config import RolloutConfig
+from w8_rl.rollout.env_actor import EnvState, EnvActor, EnvMetrics
+from w8_rl.rollout.messages import ActionReady, ActionSpec, ActionType
 
 
 # Get the underlying class (not the Ray actor wrapper)

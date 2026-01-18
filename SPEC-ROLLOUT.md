@@ -140,7 +140,7 @@ Required:
 - Call `self.scheduler.on_task_complete()` from `worker_ready()`
 - Call `self.scheduler.on_task_error()` from `worker_error()`
 
-File: `swe_rl/rollout/env_master.py`
+File: `w8_rl/rollout/env_master.py`
 
 ### EnvActor
 
@@ -153,7 +153,7 @@ Required:
 - Enforce `max_steps` in loop
 - Use `EarlyStopPolicy` in `_should_terminate`
 
-File: `swe_rl/rollout/env_actor.py`
+File: `w8_rl/rollout/env_actor.py`
 
 ### RolloutConfig + CLI
 
@@ -165,7 +165,7 @@ Required:
 - Add `horizon_policy` enum
 - Expose in CLI
 
-File: `swe_rl/rollout/config.py`
+File: `w8_rl/rollout/config.py`
 
 ---
 
@@ -193,11 +193,11 @@ This allows selecting algorithms at execution time without code changes.
 
 ## Draft Code Skeletons (Docker-only)
 
-These are implementation drafts to be added under `swe_rl/rollout/`. They are not intended to run on the host. All execution must happen inside Docker.
+These are implementation drafts to be added under `w8_rl/rollout/`. They are not intended to run on the host. All execution must happen inside Docker.
 
 ### 1) Scheduler Interfaces and Implementations
 
-File: `swe_rl/rollout/schedulers/base.py`
+File: `w8_rl/rollout/schedulers/base.py`
 ```python
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Protocol
@@ -236,7 +236,7 @@ class TaskScheduler(Protocol):
         ...
 ```
 
-File: `swe_rl/rollout/schedulers/fifo.py`
+File: `w8_rl/rollout/schedulers/fifo.py`
 ```python
 from collections import deque
 from typing import Dict, List, Optional
@@ -280,7 +280,7 @@ def _ema(prev: float, new: float, alpha: float = 0.2) -> float:
     return (1 - alpha) * prev + alpha * new
 ```
 
-File: `swe_rl/rollout/schedulers/shds.py`
+File: `w8_rl/rollout/schedulers/shds.py`
 ```python
 import random
 import time
@@ -360,7 +360,7 @@ def _ema(prev: float, new: float, alpha: float = 0.2) -> float:
 
 ### 2) Horizon Policies
 
-File: `swe_rl/rollout/horizon.py`
+File: `w8_rl/rollout/horizon.py`
 ```python
 from typing import Dict, Protocol
 from .schedulers.base import TaskStats
@@ -391,7 +391,7 @@ class BucketedHorizonPolicy:
 
 ### 3) Early Stop Policies
 
-File: `swe_rl/rollout/early_stop.py`
+File: `w8_rl/rollout/early_stop.py`
 ```python
 from typing import Any, Dict, Protocol
 
@@ -422,12 +422,12 @@ class DomProgressStopPolicy:
 
 ### 4) EnvMaster Wiring (Draft)
 
-File: `swe_rl/rollout/env_master.py`
+File: `w8_rl/rollout/env_master.py`
 ```python
 # In __init__:
-from swe_rl.rollout.schedulers.fifo import FifoScheduler
-from swe_rl.rollout.schedulers.shds import ShdsScheduler
-from swe_rl.rollout.horizon import FixedHorizonPolicy, BucketedHorizonPolicy
+from w8_rl.rollout.schedulers.fifo import FifoScheduler
+from w8_rl.rollout.schedulers.shds import ShdsScheduler
+from w8_rl.rollout.horizon import FixedHorizonPolicy, BucketedHorizonPolicy
 
 if config.rollout_scheduler == "shds":
     self.scheduler = ShdsScheduler(mix=config.shds_bucket_mix, seed=config.seed)
@@ -458,7 +458,7 @@ self.scheduler.on_task_complete(previous_task_id, outcome, steps, duration_s)
 
 ### 5) EnvActor Wiring (Draft)
 
-File: `swe_rl/rollout/env_actor.py`
+File: `w8_rl/rollout/env_actor.py`
 ```python
 # On start_episode:
 self.max_steps = int(task_payload.get("max_steps", self.config.max_steps))
@@ -471,7 +471,7 @@ if self.step_id >= self.max_steps:
 
 ### 6) Messages (Draft)
 
-File: `swe_rl/rollout/messages.py`
+File: `w8_rl/rollout/messages.py`
 ```python
 # Extend WorkerReady to include steps and duration
 @dataclass
@@ -485,7 +485,7 @@ class WorkerReady:
 
 ### 7) Config and CLI (Draft)
 
-File: `swe_rl/rollout/config.py`
+File: `w8_rl/rollout/config.py`
 ```python
 rollout_scheduler: str = "fifo"  # fifo|grpo|shds|bandit
 horizon_policy: str = "fixed"    # fixed|bucketed

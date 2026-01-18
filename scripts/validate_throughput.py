@@ -105,8 +105,8 @@ async def run_scripted_policy_validation(
     Returns:
         ThroughputMetrics with collected data
     """
-    from swe_rl.rollout.coordinator import RolloutCoordinator
-    from swe_rl.rollout.config import RolloutConfig
+    from w8_rl.rollout.coordinator import RolloutCoordinator
+    from w8_rl.rollout.config import RolloutConfig
 
     metrics = ThroughputMetrics()
     metrics.start_time = time.time()

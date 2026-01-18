@@ -50,7 +50,7 @@ A patch that fixes the bug but regresses performance scores 0.55, not 1.0. A pat
 ChromiumRL is a custom Chrome DevTools Protocol domain we embedded in WootzApp. It exposes browser internals as reward signals:
 
 ```python
-# From swe_rl/rewards/chromiumrl.py
+# From w8_rl/rewards/chromiumrl.py
 signals = {
     'layout_timing': 38,      # ms for DOM layout
     'style_recalc': 12,       # ms for CSS recalculation
@@ -250,7 +250,7 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worke
 ```bash
 # Verify all CLI args are present
 docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
-    python -m swe_rl.rollout.coordinator_main --help
+    python -m w8_rl.rollout.coordinator_main --help
 
 # Expected: Should show --scheduler-type, --horizon-policy, --early-stop-policy,
 #           --max-steps, --max-episodes, --shds-easy-ratio, --shds-medium-ratio,
@@ -340,22 +340,22 @@ All task types generate the same 5 reward signals, enabling unified training acr
 
 ```bash
 # List available tasks
-swe-rl execute --list
+w8-rl execute --list
 
 # Check environment setup
-swe-rl execute --check
+w8-rl execute --check
 
 # Validate task directories
-swe-rl execute --validate
+w8-rl execute --validate
 
 # Execute specific task
-swe-rl execute --task django__django-10914
+w8-rl execute --task django__django-10914
 
 # Execute all available tasks (with limit)
-swe-rl execute --all --limit 10
+w8-rl execute --all --limit 10
 
 # Execute with best-of-K sampling
-swe-rl execute --task django__django-10914 --best-of-k 3 --model gemini-2.0-flash
+w8-rl execute --task django__django-10914 --best-of-k 3 --model gemini-2.0-flash
 ```
 
 ---
@@ -363,7 +363,7 @@ swe-rl execute --task django__django-10914 --best-of-k 3 --model gemini-2.0-flas
 ## Project Structure
 
 ```
-swe_rl/
+w8_rl/
 ├── rewards/
 │   ├── chromiumrl.py          # 9-dimensional browser metrics
 │   ├── visual.py              # SSIM screenshot comparison
@@ -411,7 +411,7 @@ The rollout system uses pluggable schedulers for task selection, horizon enforce
 
 ```bash
 # Use SHDS scheduler with bucketed horizons
-python -m swe_rl.rollout.coordinator_main --scheduler-type shds --horizon-policy bucketed
+python -m w8_rl.rollout.coordinator_main --scheduler-type shds --horizon-policy bucketed
 ```
 
 ### Horizon Policies
@@ -423,10 +423,10 @@ python -m swe_rl.rollout.coordinator_main --scheduler-type shds --horizon-policy
 
 ```bash
 # Fixed 32-step horizon
-python -m swe_rl.rollout.coordinator_main --horizon-policy fixed --max-steps 32
+python -m w8_rl.rollout.coordinator_main --horizon-policy fixed --max-steps 32
 
 # Bucketed horizon based on task difficulty
-python -m swe_rl.rollout.coordinator_main --horizon-policy bucketed \
+python -m w8_rl.rollout.coordinator_main --horizon-policy bucketed \
     --bucket-horizons-easy 8 \
     --bucket-horizons-medium 16 \
     --bucket-horizons-hard 32
@@ -441,7 +441,7 @@ python -m swe_rl.rollout.coordinator_main --horizon-policy bucketed \
 
 ```bash
 # DOM progress early stopping (detects stuck agents)
-python -m swe_rl.rollout.coordinator_main --early-stop-policy dom_progress --dom-patience 3
+python -m w8_rl.rollout.coordinator_main --early-stop-policy dom_progress --dom-patience 3
 ```
 
 ### Configuration Reference
@@ -481,7 +481,7 @@ The Ray dashboard is available at `http://localhost:8265` when using `run_all_ta
 
 ```bash
 # Specify dashboard bind address (default: 0.0.0.0)
-python -m swe_rl.rollout.coordinator_main --ray-dashboard-host 0.0.0.0
+python -m w8_rl.rollout.coordinator_main --ray-dashboard-host 0.0.0.0
 ```
 
 ---
@@ -543,7 +543,7 @@ But canary/design2code tasks use local Dockerfiles with `WORKDIR /app`, not `/te
 
 **Fix:** Modified `_start_dev_server()` to detect local tasks and use `/app`:
 ```python
-from swe_rl.tasks.docker_builder import get_tasks_dir
+from w8_rl.tasks.docker_builder import get_tasks_dir
 tasks_dir = get_tasks_dir()
 is_local_task = (tasks_dir / instance_id / "Dockerfile").exists()
 
@@ -565,7 +565,7 @@ else:
 
 **Fix:** Resolved by taking origin/skyrl's clean TaskExecutor implementation:
 ```python
-from swe_rl.tasks.executor import TaskExecutor
+from w8_rl.tasks.executor import TaskExecutor
 executor = TaskExecutor(network=self.docker_network)
 try:
     spec = executor.load_task(instance_id)
@@ -624,16 +624,16 @@ if gold_patch and gold_patch.strip():  # Was: if gold_patch.strip():
 ```python
 def test_node_manager_files_deleted():
     """Verify deprecated node_manager files are gone."""
-    assert not (Path("swe_rl/rollout/node_manager.py")).exists()
-    assert not (Path("swe_rl/rollout/node_manager_core.py")).exists()
+    assert not (Path("w8_rl/rollout/node_manager.py")).exists()
+    assert not (Path("w8_rl/rollout/node_manager_core.py")).exists()
 
 def test_no_stale_imports():
     """Verify no code imports deleted modules."""
-    # grep for 'from swe_rl.rollout.node_manager' should return nothing
+    # grep for 'from w8_rl.rollout.node_manager' should return nothing
 
 def test_coordinator_imports_cleanly():
     """Verify coordinator works without NodeManager."""
-    from swe_rl.rollout.coordinator import RolloutCoordinator  # Should not raise
+    from w8_rl.rollout.coordinator import RolloutCoordinator  # Should not raise
 ```
 
 **Rule:** Every cleanup or fix should have a corresponding test that can be run to verify the claim.
@@ -674,7 +674,7 @@ docker compose -f docker-compose.ray.yml --profile standalone build
 
 # Then run tests:
 docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
-    swe-rl evaluate --task <task_id>
+    w8-rl evaluate --task <task_id>
 ```
 
 **Why this matters:** Running tests on stale containers wastes time and creates false impressions. This mistake was made multiple times during development - the fix would be implemented correctly but tests would fail because the old code was still running.
@@ -1090,8 +1090,8 @@ ray-worker-0:
 4. Propagated `test_patch` through the entire call chain: `evaluator.py` → `reward_collector.collect()` → `_collect_test_reward()` → `_create_patched_container()`
 
 **Files Changed:**
-- `swe_rl/openhands/reward_collector.py`
-- `swe_rl/openhands/evaluator.py`
+- `w8_rl/openhands/reward_collector.py`
+- `w8_rl/openhands/evaluator.py`
 
 ### 26. Design2Code Format Error with None Values (FIXED - January 2026)
 

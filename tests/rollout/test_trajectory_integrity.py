@@ -22,9 +22,9 @@ from typing import Any, Dict, List, Set, Tuple
 from unittest.mock import Mock, AsyncMock, patch
 import pytest
 
-from swe_rl.rollout.config import RolloutConfig
-from swe_rl.rollout.env_actor import EnvActor, EnvState
-from swe_rl.rollout.messages import (
+from w8_rl.rollout.config import RolloutConfig
+from w8_rl.rollout.env_actor import EnvActor, EnvState
+from w8_rl.rollout.messages import (
     ActionReady,
     ActionSpec,
     ActionType,
@@ -546,7 +546,7 @@ class TestTrajectoryIntegrityIntegration:
            - screenshots exist
            - causal ordering
         """
-        from swe_rl.rollout.coordinator import RolloutCoordinator
+        from w8_rl.rollout.coordinator import RolloutCoordinator
 
         collector = TrajectoryCollector()
         config = RolloutConfig(

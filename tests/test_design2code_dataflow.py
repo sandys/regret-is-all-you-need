@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from swe_rl.tasks.spec import TaskSpec
+from w8_rl.tasks.spec import TaskSpec
 
 
 class TestTaskSpecDesign2CodeFields:
@@ -210,7 +210,7 @@ class TestMetadataJsonCompatibility:
             task_dir = Path(tmpdir)
 
             # This is the EXACT format Design2CodeBuilder writes
-            # See: swe_rl/tasks/builders/design2code.py lines 237-252
+            # See: w8_rl/tasks/builders/design2code.py lines 237-252
             metadata = {
                 "instance_id": "design2code_0001",
                 "problem_statement": "Generate HTML/CSS code...",

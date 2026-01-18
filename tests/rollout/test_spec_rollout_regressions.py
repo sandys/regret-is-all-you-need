@@ -37,7 +37,7 @@ class TestCLIArgsWiring:
 
     def test_scheduler_type_arg_exists(self):
         """CLI has --scheduler-type argument."""
-        from swe_rl.rollout.coordinator_main import main
+        from w8_rl.rollout.coordinator_main import main
         import argparse
 
         # Parse empty args to get parser
@@ -51,7 +51,7 @@ class TestCLIArgsWiring:
         """All scheduler-related CLI args must exist in coordinator_main."""
         # Get help output from coordinator_main
         result = subprocess.run(
-            [sys.executable, "-m", "swe_rl.rollout.coordinator_main", "--help"],
+            [sys.executable, "-m", "w8_rl.rollout.coordinator_main", "--help"],
             capture_output=True,
             text=True,
         )
@@ -67,7 +67,7 @@ class TestCLIArgsWiring:
     def test_all_rollout_knobs_cli_args_exist(self):
         """All rollout knob CLI args must exist (Issue 5 regression)."""
         result = subprocess.run(
-            [sys.executable, "-m", "swe_rl.rollout.coordinator_main", "--help"],
+            [sys.executable, "-m", "w8_rl.rollout.coordinator_main", "--help"],
             capture_output=True,
             text=True,
         )
@@ -89,7 +89,7 @@ class TestCLIArgsWiring:
 
     def test_rollout_config_accepts_scheduler_args(self):
         """RolloutConfig must accept all scheduler-related kwargs."""
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.config import RolloutConfig
 
         # This should not raise
         config = RolloutConfig(
@@ -132,7 +132,7 @@ class TestSHDSUnknownTaskSampling:
 
     def test_unknown_tasks_sampled_when_medium_targeted(self):
         """Unknown tasks must be sampled when medium bucket is targeted."""
-        from swe_rl.rollout.schedulers.shds import ShdsScheduler
+        from w8_rl.rollout.schedulers.shds import ShdsScheduler
 
         # 100% medium sampling
         scheduler = ShdsScheduler(
@@ -153,7 +153,7 @@ class TestSHDSUnknownTaskSampling:
 
     def test_unknown_and_medium_tasks_mixed(self):
         """Unknown tasks are sampled alongside medium tasks."""
-        from swe_rl.rollout.schedulers.shds import ShdsScheduler
+        from w8_rl.rollout.schedulers.shds import ShdsScheduler
 
         scheduler = ShdsScheduler(
             mix={"easy": 0.0, "medium": 1.0, "hard": 0.0},
@@ -181,7 +181,7 @@ class TestSHDSUnknownTaskSampling:
 
     def test_fallback_to_unknown_when_bucket_empty(self):
         """When a bucket is empty, fall back to medium+unknown."""
-        from swe_rl.rollout.schedulers.shds import ShdsScheduler
+        from w8_rl.rollout.schedulers.shds import ShdsScheduler
 
         scheduler = ShdsScheduler(
             mix={"easy": 1.0, "medium": 0.0, "hard": 0.0},  # Only easy
@@ -205,8 +205,8 @@ class TestDegradedEnvSlotRelease:
 
     def test_degraded_outcome_releases_busy_slot(self):
         """worker_ready with outcome='degraded' must release the busy slot."""
-        from swe_rl.rollout.env_master import EnvMaster as EnvMasterActor
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.env_master import EnvMaster as EnvMasterActor
+        from w8_rl.rollout.config import RolloutConfig
 
         EnvMaster = EnvMasterActor.__ray_actor_class__
 
@@ -237,8 +237,8 @@ class TestDegradedEnvSlotRelease:
 
     def test_normal_outcome_moves_to_idle(self):
         """Normal outcome releases busy and moves to idle."""
-        from swe_rl.rollout.env_master import EnvMaster as EnvMasterActor
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.env_master import EnvMaster as EnvMasterActor
+        from w8_rl.rollout.config import RolloutConfig
 
         EnvMaster = EnvMasterActor.__ray_actor_class__
 
@@ -263,8 +263,8 @@ class TestDegradedEnvSlotRelease:
 
     def test_busy_slot_always_released_regardless_of_outcome(self):
         """Busy slot is released for any outcome: success, failed, timeout, degraded."""
-        from swe_rl.rollout.env_master import EnvMaster as EnvMasterActor
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.env_master import EnvMaster as EnvMasterActor
+        from w8_rl.rollout.config import RolloutConfig
 
         EnvMaster = EnvMasterActor.__ray_actor_class__
 
@@ -298,56 +298,56 @@ class TestChromiumRLStubsFailFast:
 
     def test_capture_dom_snapshot_raises(self):
         """capture_dom_snapshot must raise NotImplementedError."""
-        from swe_rl.rewards.chromiumrl import capture_dom_snapshot
+        from w8_rl.rewards.chromiumrl import capture_dom_snapshot
 
         with pytest.raises(NotImplementedError):
             asyncio.run(capture_dom_snapshot(None))
 
     def test_capture_dom_hash_raises(self):
         """capture_dom_hash must raise NotImplementedError."""
-        from swe_rl.rewards.chromiumrl import capture_dom_hash
+        from w8_rl.rewards.chromiumrl import capture_dom_hash
 
         with pytest.raises(NotImplementedError):
             asyncio.run(capture_dom_hash(None))
 
     def test_capture_accessibility_tree_raises(self):
         """capture_accessibility_tree must raise NotImplementedError."""
-        from swe_rl.rewards.chromiumrl import capture_accessibility_tree
+        from w8_rl.rewards.chromiumrl import capture_accessibility_tree
 
         with pytest.raises(NotImplementedError):
             asyncio.run(capture_accessibility_tree(None))
 
     def test_capture_layout_metrics_raises(self):
         """capture_layout_metrics must raise NotImplementedError."""
-        from swe_rl.rewards.chromiumrl import capture_layout_metrics
+        from w8_rl.rewards.chromiumrl import capture_layout_metrics
 
         with pytest.raises(NotImplementedError):
             asyncio.run(capture_layout_metrics(None))
 
     def test_capture_paint_profile_raises(self):
         """capture_paint_profile must raise NotImplementedError."""
-        from swe_rl.rewards.chromiumrl import capture_paint_profile
+        from w8_rl.rewards.chromiumrl import capture_paint_profile
 
         with pytest.raises(NotImplementedError):
             asyncio.run(capture_paint_profile(None))
 
     def test_capture_network_metrics_raises(self):
         """capture_network_metrics must raise NotImplementedError."""
-        from swe_rl.rewards.chromiumrl import capture_network_metrics
+        from w8_rl.rewards.chromiumrl import capture_network_metrics
 
         with pytest.raises(NotImplementedError):
             asyncio.run(capture_network_metrics(None))
 
     def test_capture_memory_metrics_raises(self):
         """capture_memory_metrics must raise NotImplementedError."""
-        from swe_rl.rewards.chromiumrl import capture_memory_metrics
+        from w8_rl.rewards.chromiumrl import capture_memory_metrics
 
         with pytest.raises(NotImplementedError):
             asyncio.run(capture_memory_metrics(None))
 
     def test_capture_coverage_metrics_raises(self):
         """capture_coverage_metrics must raise NotImplementedError."""
-        from swe_rl.rewards.chromiumrl import capture_coverage_metrics
+        from w8_rl.rewards.chromiumrl import capture_coverage_metrics
 
         with pytest.raises(NotImplementedError):
             asyncio.run(capture_coverage_metrics(None))
@@ -362,7 +362,7 @@ class TestConfigValidationRegressions:
 
     def test_shds_requires_max_episodes(self):
         """SHDS scheduler requires max_episodes to be set."""
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.config import RolloutConfig
 
         with pytest.raises(ValueError, match="SHDS scheduler requires"):
             RolloutConfig(
@@ -372,7 +372,7 @@ class TestConfigValidationRegressions:
 
     def test_shds_ratios_must_sum_to_one(self):
         """SHDS ratios must sum to ~1.0."""
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.config import RolloutConfig
 
         with pytest.raises(ValueError, match="SHDS ratios must sum"):
             RolloutConfig(
@@ -385,7 +385,7 @@ class TestConfigValidationRegressions:
 
     def test_fifo_does_not_require_max_episodes(self):
         """FIFO scheduler does not require max_episodes."""
-        from swe_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.config import RolloutConfig
 
         # Should not raise
         config = RolloutConfig(

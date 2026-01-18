@@ -346,7 +346,7 @@ An iteration is successful if it achieves ANY of:
 
 ### A.1 CDP Signals Extraction
 
-Current implementation in `swe_rl/rewards/chromium_rl.py`:
+Current implementation in `w8_rl/rewards/chromium_rl.py`:
 
 ```python
 # compositor: GPU compositing efficiency

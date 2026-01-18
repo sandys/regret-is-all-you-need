@@ -5,15 +5,15 @@ from unittest.mock import Mock, patch, AsyncMock
 
 import pytest
 
-from swe_rl.rollout.config import RolloutConfig
-from swe_rl.rollout.coordinator import (
+from w8_rl.rollout.config import RolloutConfig
+from w8_rl.rollout.coordinator import (
     NodeInfo,
     CoordinatorMetrics,
     RolloutCoordinator,
 )
-from swe_rl.rollout.env_actor import EnvState
-from swe_rl.rollout.env_master import MasterState
-from swe_rl.rollout.inference_router import RouterState
+from w8_rl.rollout.env_actor import EnvState
+from w8_rl.rollout.env_master import MasterState
+from w8_rl.rollout.inference_router import RouterState
 
 
 # Fixture to mock CDP connection and Ray initialization for all coordinator tests
@@ -34,10 +34,10 @@ def mock_coordinator_dependencies(request):
         return
 
     # Get the underlying classes (not Ray actor wrappers)
-    from swe_rl.rollout.env_actor import EnvActor
-    from swe_rl.rollout.env_master import EnvMaster
-    from swe_rl.rollout.inference_router import InferenceRouter
-    from swe_rl.rollout.trainer_actor import TrainerActor
+    from w8_rl.rollout.env_actor import EnvActor
+    from w8_rl.rollout.env_master import EnvMaster
+    from w8_rl.rollout.inference_router import InferenceRouter
+    from w8_rl.rollout.trainer_actor import TrainerActor
 
     EnvActorClass = EnvActor.__ray_actor_class__
     EnvMasterClass = EnvMaster.__ray_actor_class__
@@ -533,7 +533,7 @@ class TestRayInitFailure:
         def mock_ray_init(*args, **kwargs):
             raise ConnectionError("Cannot connect to Ray cluster")
 
-        with patch("swe_rl.rollout.coordinator.ray.init", mock_ray_init):
+        with patch("w8_rl.rollout.coordinator.ray.init", mock_ray_init):
             with pytest.raises(RuntimeError) as exc_info:
                 coordinator._init_ray()
 

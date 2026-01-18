@@ -8,7 +8,7 @@ per ROLLOUT.md v8 spec.
 import json
 import time
 import pytest
-from swe_rl.rollout.messages import (
+from w8_rl.rollout.messages import (
     ActionType,
     ActionSpec,
     ObsRef,

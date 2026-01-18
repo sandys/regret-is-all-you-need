@@ -6,7 +6,7 @@
 
 ### Integration Complete
 
-Components in `swe_rl/rollout/` are now **integrated with real infrastructure**:
+Components in `w8_rl/rollout/` are now **integrated with real infrastructure**:
 
 | Component | File | Status |
 |-----------|------|--------|
@@ -23,7 +23,7 @@ Components in `swe_rl/rollout/` are now **integrated with real infrastructure**:
 ### Integration Details (v8.2)
 
 **Phase A: EnvActor ↔ CDPClient** ✅
-- `_connect_cdp()` → Uses real CDPClient from `swe_rl/browser/cdp_client.py`
+- `_connect_cdp()` → Uses real CDPClient from `w8_rl/browser/cdp_client.py`
 - `_capture_obs()` → Real screenshot via CDP, WebP compression
 - `_apply_action()` → Real action execution via CDP + ChromiumRL signals
 - `_reset_environment()` → CDP reconnect (emulator restart external)
@@ -80,9 +80,9 @@ Replace ./scripts/run_all_tasks.sh with rollout system
 
 | File | Change |
 |------|--------|
-| `swe_rl/rollout/env_actor.py` | Add real CDP connection, screenshot capture, action execution |
-| `swe_rl/rollout/coordinator.py` | Wire to SWEBenchBuilder, Design2CodeBuilder |
-| `swe_rl/rollout/policy_backend.py` | Real Gemini API calls (use existing `swe_rl/openhands/agent.py` patterns) |
+| `w8_rl/rollout/env_actor.py` | Add real CDP connection, screenshot capture, action execution |
+| `w8_rl/rollout/coordinator.py` | Wire to SWEBenchBuilder, Design2CodeBuilder |
+| `w8_rl/rollout/policy_backend.py` | Real Gemini API calls (use existing `w8_rl/openhands/agent.py` patterns) |
 | `tasks/canary/` | Create 3 simple HTML task directories |
 | `tests/rollout/validation/` | Add throughput, canary, trajectory tests |
 
@@ -2376,7 +2376,7 @@ class RolloutMetrics:
 ## New Files to Create (v7)
 
 ```
-swe_rl/rollout/
+w8_rl/rollout/
 ├── __init__.py
 ├── env_actor.py          # EnvActor (async, epoch tracking, validated receive_action)
 ├── inference_router.py   # v5: InferenceRouter (per-node, FairScheduler, loads screenshots)
@@ -2389,7 +2389,7 @@ swe_rl/rollout/
 ├── screenshot.py         # ScreenshotManager
 ├── policy_backend.py     # PolicyBackend (takes ObsFull), GeminiBackend, LocalVLMBackend
 ├── config.py             # RolloutConfig with backend selection
-└── cli.py                # CLI: swe-rl rollout --workers 4 --backend gemini
+└── cli.py                # CLI: w8-rl rollout --workers 4 --backend gemini
 ```
 
 ---
@@ -2415,8 +2415,8 @@ docker exec android-world adb reboot userspace
 - **Measure: Verify epoch increments on reset**
 
 **Files:**
-- `swe_rl/rollout/messages.py`
-- `swe_rl/rollout/config.py`
+- `w8_rl/rollout/messages.py`
+- `w8_rl/rollout/config.py`
 
 ### Phase 3: Observation Transport
 - Implement `ScreenshotManager` with WebP compression
@@ -2424,7 +2424,7 @@ docker exec android-world adb reboot userspace
 - **Measure: obs serialization time should drop >50%**
 
 **Files:**
-- `swe_rl/rollout/screenshot.py`
+- `w8_rl/rollout/screenshot.py`
 
 ### Phase 4: PolicyBackend Abstraction
 - Implement `PolicyBackend` ABC interface (takes `ObsFull`)
@@ -2434,7 +2434,7 @@ docker exec android-world adb reboot userspace
 - **Measure: Both backends produce valid actions**
 
 **Files:**
-- `swe_rl/rollout/policy_backend.py`
+- `w8_rl/rollout/policy_backend.py`
 
 ### Phase 5: InferenceRouter + FairScheduler (v7 UPDATED)
 - Create `InferenceRouter` (per-node, HOT PATH)
@@ -2447,8 +2447,8 @@ docker exec android-world adb reboot userspace
 - **Measure: Verify screenshot locality + timeout handling**
 
 **Files:**
-- `swe_rl/rollout/inference_router.py`
-- `swe_rl/rollout/flow_control.py` (FairScheduler)
+- `w8_rl/rollout/inference_router.py`
+- `w8_rl/rollout/flow_control.py` (FairScheduler)
 
 ### Phase 6: Backpressure + Rate Limiting
 - Implement `FlowConfig` with limits
@@ -2457,7 +2457,7 @@ docker exec android-world adb reboot userspace
 - Verify backpressure metrics
 
 **Files:**
-- `swe_rl/rollout/flow_control.py`
+- `w8_rl/rollout/flow_control.py`
 
 ### Phase 7: EnvActor with Epoch Validation
 - Create `EnvActor` with epoch tracking
@@ -2467,8 +2467,8 @@ docker exec android-world adb reboot userspace
 - Scale to 4 workers
 
 **Files:**
-- `swe_rl/rollout/env_actor.py`
-- `swe_rl/rollout/metrics.py` (staleness counters)
+- `w8_rl/rollout/env_actor.py`
+- `w8_rl/rollout/metrics.py` (staleness counters)
 - Modify `docker-compose.ray.yml` (add sidecars)
 
 ### Phase 8: TrainerActor with ray.wait() Flush (v5 FIX)
@@ -2478,8 +2478,8 @@ docker exec android-world adb reboot userspace
 - GRPO grouping and advantage computation
 
 **Files:**
-- `swe_rl/rollout/trainer_actor.py`
-- `swe_rl/rollout/grpo_scheduler.py`
+- `w8_rl/rollout/trainer_actor.py`
+- `w8_rl/rollout/grpo_scheduler.py`
 
 ### Phase 9: Coordinator with Per-Node Routing (v7 UPDATED)
 - Create `RolloutCoordinator` with per-node InferenceRouters
@@ -2488,12 +2488,12 @@ docker exec android-world adb reboot userspace
 - Per-node LocalVLM backend for GPU mode
 - v7: Hard placement invariant assertion for LocalVLM
 - v7: Timeout-safe `_await_ref()` with NOOP fallback
-- Add CLI: `swe-rl rollout --workers 4 --backend gemini`
+- Add CLI: `w8-rl rollout --workers 4 --backend gemini`
 - Metrics integration with backend-specific + timeout stats
 
 **Files:**
-- `swe_rl/rollout/coordinator.py`
-- `swe_rl/rollout/cli.py`
+- `w8_rl/rollout/coordinator.py`
+- `w8_rl/rollout/cli.py`
 
 ### Phase 10: GRPO Training Loop Integration (v7 NEW)
 - Wire `GRPOTaskScheduler.get_complete_groups()` to training loop
@@ -2503,8 +2503,8 @@ docker exec android-world adb reboot userspace
 - **Measure: Verify K rollouts per task, correct advantage computation**
 
 **Files:**
-- `swe_rl/rollout/grpo_scheduler.py`
-- `swe_rl/rollout/trainer_actor.py`
+- `w8_rl/rollout/grpo_scheduler.py`
+- `w8_rl/rollout/trainer_actor.py`
 
 ---
 

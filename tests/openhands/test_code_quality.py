@@ -27,7 +27,7 @@ def test_no_hardcoded_reward_values():
     This catches: return 1.0, ... for skipped rewards
     Skipped rewards should return None (not applicable), not 1.0 (perfect).
     """
-    reward_collector = Path("swe_rl/openhands/reward_collector.py").read_text()
+    reward_collector = Path("w8_rl/openhands/reward_collector.py").read_text()
 
     # Find all return statements with 1.0 as first value (potential placeholder)
     # Pattern: return 1.0, Something(), Something()
@@ -48,7 +48,7 @@ def test_host_path_vs_container_path():
 
     Rule: Functions with 'host' in name should receive 'host' variables.
     """
-    agent_code = Path("swe_rl/openhands/agent.py").read_text()
+    agent_code = Path("w8_rl/openhands/agent.py").read_text()
 
     # _extract_patch_from_host should NOT be called with container_repo_dir
     bad_pattern = r'_extract_patch_from_host\s*\(\s*container_repo_dir'
@@ -69,7 +69,7 @@ def test_step_counter_consistency():
 
     All step counters within a function should have the same total.
     """
-    reward_collector = Path("swe_rl/openhands/reward_collector.py").read_text()
+    reward_collector = Path("w8_rl/openhands/reward_collector.py").read_text()
 
     # Find all functions and their step counters
     # Pattern: Step X/Y
@@ -105,8 +105,8 @@ def test_no_obviously_unused_imports():
     """
     # Only check the main files we care about
     target_files = [
-        Path("swe_rl/openhands/agent.py"),
-        Path("swe_rl/openhands/reward_collector.py"),
+        Path("w8_rl/openhands/agent.py"),
+        Path("w8_rl/openhands/reward_collector.py"),
     ]
     for py_file in target_files:
         if not py_file.exists():
@@ -181,8 +181,8 @@ def test_no_redundant_function_imports():
 
     # Only check the main files we care about
     target_files = [
-        Path("swe_rl/openhands/agent.py"),
-        Path("swe_rl/openhands/reward_collector.py"),
+        Path("w8_rl/openhands/agent.py"),
+        Path("w8_rl/openhands/reward_collector.py"),
     ]
     for py_file in target_files:
         if not py_file.exists():
@@ -233,7 +233,7 @@ def test_async_functions_have_await():
         '_start_dev_server',
     }
 
-    for py_file in Path("swe_rl/openhands").glob("*.py"):
+    for py_file in Path("w8_rl/openhands").glob("*.py"):
         code = py_file.read_text()
         tree = ast.parse(code)
 
@@ -263,7 +263,7 @@ def test_no_deprecated_asyncio_patterns():
 
     This pattern is deprecated. Use time.time() instead.
     """
-    for py_file in Path("swe_rl/openhands").glob("*.py"):
+    for py_file in Path("w8_rl/openhands").glob("*.py"):
         code = py_file.read_text()
 
         # Pattern: asyncio.get_event_loop().time()

@@ -11,7 +11,7 @@
 FROM python:3.12-slim
 
 # Labels
-LABEL maintainer="SWE-RL Team"
+LABEL maintainer="W8-RL Team"
 LABEL description="OpenHands SWE-bench evaluation with multi-signal rewards"
 
 # Install system dependencies
@@ -45,7 +45,7 @@ WORKDIR /home/openhands/app
 # Copy project files (as root)
 COPY pyproject.toml .
 COPY README.md .
-COPY swe_rl/ ./swe_rl/
+COPY w8_rl/ ./w8_rl/
 COPY scripts/ ./scripts/
 
 # Install Python dependencies using uv (as root, to system Python)
@@ -70,4 +70,4 @@ ENV PYTHONPATH="/home/openhands/app:${PYTHONPATH}"
 ENV PYTHONUNBUFFERED=1
 
 # Default command - show help
-CMD ["python", "-m", "swe_rl.openhands.cli", "--help"]
+CMD ["python", "-m", "w8_rl.openhands.cli", "--help"]

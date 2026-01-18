@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, Mock, patch, MagicMock
 
 import pytest
 
-from swe_rl.rollout.config import FlowConfig, RolloutConfig
-from swe_rl.rollout.messages import ActionSpec, ActionType, ObsRef, ObsReady
-from swe_rl.rollout.policy_backend import (
+from w8_rl.rollout.config import FlowConfig, RolloutConfig
+from w8_rl.rollout.messages import ActionSpec, ActionType, ObsRef, ObsReady
+from w8_rl.rollout.policy_backend import (
     BackendMetrics,
     RateLimiter,
     PolicyBackend,

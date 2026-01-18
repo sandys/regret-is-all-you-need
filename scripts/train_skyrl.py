@@ -86,7 +86,7 @@ def validate_environment():
     if not (data_dir / "train.parquet").exists():
         issues.append(
             f"Training data not found at {data_dir / 'train.parquet'}. "
-            "Run: python -m swe_rl.skyrl.data.parquet_converter -o data/swebench"
+            "Run: python -m w8_rl.skyrl.data.parquet_converter -o data/swebench"
         )
 
     # Check Docker
@@ -166,9 +166,9 @@ def main():
     try:
         # Note: These imports will fail until SkyRL is properly installed
         # This is a placeholder for the actual SkyRL training integration
-        from swe_rl.skyrl.env import SWEBenchSkyRLEnv
-        from swe_rl.skyrl.generator import SWEBenchGenerator
-        from swe_rl.skyrl.reward import RewardWeights
+        from w8_rl.skyrl.env import SWEBenchSkyRLEnv
+        from w8_rl.skyrl.generator import SWEBenchGenerator
+        from w8_rl.skyrl.reward import RewardWeights
 
         logger.info("SWE-RL SkyRL modules loaded")
 
@@ -177,7 +177,7 @@ def main():
         generator = SWEBenchGenerator(
             max_turns=generator_config.get("max_turns", 30),
             cdp_url=generator_config.get("cdp_url", "http://localhost:9224"),
-            docker_network=generator_config.get("docker_network", "ray-swe-rl"),
+            docker_network=generator_config.get("docker_network", "ray-w8-rl"),
             android_container_name=generator_config.get("android_container", "android-sidecar-0"),
             reward_weights=generator_config.get("reward_weights"),
             restart_emulator=generator_config.get("restart_emulator", True),

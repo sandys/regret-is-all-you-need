@@ -18,7 +18,7 @@ pytest.importorskip("PIL")
 
 from PIL import Image
 
-from swe_rl.rollout.screenshot import (
+from w8_rl.rollout.screenshot import (
     ScreenshotMetrics,
     ScreenshotManager,
     AsyncScreenshotManager,

@@ -5,7 +5,7 @@ Tests default values, validation, and CLI parsing per ROLLOUT.md v8 spec.
 """
 
 import pytest
-from swe_rl.rollout.config import RolloutConfig, FlowConfig
+from w8_rl.rollout.config import RolloutConfig, FlowConfig
 
 
 class TestFlowConfig:

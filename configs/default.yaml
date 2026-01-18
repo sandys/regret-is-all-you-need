@@ -1,4 +1,4 @@
-# SWE-RL Default Configuration
+# W8-RL Default Configuration
 
 llm:
   model: gemini-2.5-pro
@@ -18,8 +18,8 @@ cdp:
   viewport_height: 720
 
 docker:
-  network: swe-rl-net
-  image_prefix: swe-rl-task
+  network: w8-rl-net
+  image_prefix: w8-rl-task
   android_container: android-world
 
 environment:

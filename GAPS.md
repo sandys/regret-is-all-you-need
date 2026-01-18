@@ -5,10 +5,10 @@
 The following critical issues identified in previous reviews have been **RESOLVED**:
 
 1.  **[FIXED] Invalid "Gold" Container (Fake Rewards)**
-    *   **Resolution:** `swe_rl/openhands/reward_collector.py` now correctly applies the `gold_patch` to the gold container using `git apply`. This ensures the Visual, Semantic, and ChromiumRL rewards are calculated against the true fixed state, not the buggy state.
+    *   **Resolution:** `w8_rl/openhands/reward_collector.py` now correctly applies the `gold_patch` to the gold container using `git apply`. This ensures the Visual, Semantic, and ChromiumRL rewards are calculated against the true fixed state, not the buggy state.
 
 2.  **[FIXED] Fake Fallback Agent**
-    *   **Resolution:** The deceptive `_solve_fallback` method has been removed from `swe_rl/openhands/agent.py`. The agent now properly fails with a clear error if OpenHands dependencies are missing, preventing "silent failure" scenarios.
+    *   **Resolution:** The deceptive `_solve_fallback` method has been removed from `w8_rl/openhands/agent.py`. The agent now properly fails with a clear error if OpenHands dependencies are missing, preventing "silent failure" scenarios.
 
 3.  **[FIXED] Ambiguous Browser Verification**
     *   **Resolution:** `scripts/run_all_tasks.sh` now explicitly parses the `/json/version` response from the Android emulator and verifies that the browser is `Chrome/127.x` (WootzApp), preventing silent fallback to standard Chrome.
@@ -32,12 +32,12 @@ Based on the ChromiumRL vs Official Design2Code comparison, the following gaps n
 
 1. **[GAP] CLIP Score is Placeholder (0.5)**
    * **Impact:** Cannot compare to official CLIP scores
-   * **Location:** `swe_rl/rewards/ground_truth.py`
+   * **Location:** `w8_rl/rewards/ground_truth.py`
    * **Fix:** Implement real CLIP similarity using `open-clip-torch`
 
 2. **[GAP] 3/4 ChromiumRL Signals Saturated at 1.0**
    * **Impact:** No RL gradient for layout_timing, cls_attribution, touch_fidelity
-   * **Location:** `swe_rl/rewards/chromium_rl.py`
+   * **Location:** `w8_rl/rewards/chromium_rl.py`
    * **Fix:** Either find harder test cases OR add finer-grained signals
 
 ### P1: Important for Validation
@@ -76,7 +76,7 @@ See `CHROMIUMRL_BENCHMARK_REPORT.md` for full analysis.
 
 ## Remaining Minor Notes
 
-*   **Type Hinting:** `swe_rl/rewards/semantic_reward.py` has minor type hint mismatches (e.g. `List[Dict]` vs `Optional`) that are handled correctly at runtime but may flag static analysis tools.
+*   **Type Hinting:** `w8_rl/rewards/semantic_reward.py` has minor type hint mismatches (e.g. `List[Dict]` vs `Optional`) that are handled correctly at runtime but may flag static analysis tools.
 *   **Dependency Management:** Ensure `openhands` dependencies are correctly installed in the container, as they are dynamic imports in `agent.py`.
 
 **Critical gaps for model labs demo: P0 items above.**

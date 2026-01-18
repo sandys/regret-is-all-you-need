@@ -113,19 +113,19 @@ docker run -p 3000:3000 test-task
 
 ```bash
 # Build task directories
-python -m swe_rl.cli build --limit 10
+python -m w8_rl.cli build --limit 10
 
 # Build specific tasks
-python -m swe_rl.cli build --tasks task1 task2
+python -m w8_rl.cli build --tasks task1 task2
 
 # Build for a repository
-python -m swe_rl.cli build --repo chartjs/Chart.js --limit 5
+python -m w8_rl.cli build --repo chartjs/Chart.js --limit 5
 
 # List tasks with Dockerfiles
-python -m swe_rl.cli list-configs
+python -m w8_rl.cli list-configs
 
 # Run only tasks with existing directories
-python -m swe_rl.cli collect --limit 10
+python -m w8_rl.cli collect --limit 10
 ```
 
 ## Result Schema

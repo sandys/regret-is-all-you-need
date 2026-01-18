@@ -5,7 +5,7 @@
 **This is the most important rule in this project. Everything MUST run in Docker containers.**
 
 This is an absolute, non-negotiable requirement:
-- **NEVER** run `python`, `swe-rl`, or any code directly on the host machine
+- **NEVER** run `python`, `w8-rl`, or any code directly on the host machine
 - **NEVER** run tests, evaluations, or scripts on the host
 - **ALWAYS** use `docker compose run` or the provided shell scripts
 - **ALWAYS** verify you are inside a container before running any code
@@ -28,7 +28,7 @@ This is an absolute, non-negotiable requirement:
 
 # CORRECT - Use docker compose directly
 docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
-  swe-rl execute --task django__django-10914
+  w8-rl execute --task django__django-10914
 
 # CORRECT - Interactive shell in container
 docker compose -f docker-compose.ray.yml --profile standalone run ray-worker bash
@@ -38,13 +38,13 @@ docker compose -f docker-compose.ray.yml --profile standalone run ray-worker bas
 
 ```bash
 # WRONG - Running on host (ABSOLUTELY FORBIDDEN)
-python -m swe_rl.openhands.cli execute --task django__django-10914
-swe-rl execute --task django__django-10914
+python -m w8_rl.openhands.cli execute --task django__django-10914
+w8-rl execute --task django__django-10914
 python scripts/eval_skyrl.py --num-instances 1
 pytest tests/
 
 # WRONG - Even "quick tests" on host are forbidden
-python -c "from swe_rl.tasks.executor import TaskExecutor; ..."
+python -c "from w8_rl.tasks.executor import TaskExecutor; ..."
 ```
 
 ### How to Verify You're in Docker
@@ -62,7 +62,7 @@ hostname
 
 ## CRITICAL: Rebuild Container After Code Changes
 
-**After modifying ANY code in `swe_rl/`, you MUST rebuild ALL containers before testing.**
+**After modifying ANY code in `w8_rl/`, you MUST rebuild ALL containers before testing.**
 
 ```bash
 # MANDATORY - Run this after ANY code changes:
@@ -132,7 +132,7 @@ docker build -t rollout-ray-worker .
 ### Why Individual Rebuilds Are Forbidden
 
 1. **Dependency drift**: Containers share code and dependencies; rebuilding one leaves others stale
-2. **Inconsistent state**: ray-worker, ray-head, nodemanager all share `swe_rl/` code
+2. **Inconsistent state**: ray-worker, ray-head, nodemanager all share `w8_rl/` code
 3. **Silent breakage**: An individually rebuilt container may work, but break when interacting with stale siblings
 4. **False confidence**: Tests may pass in one container while others have old code
 
@@ -436,7 +436,7 @@ docker compose -f docker-compose.ray.yml --profile standalone up -d android-worl
 docker compose -f docker-compose.ray.yml --profile standalone run \
   -e RAY_ADDRESS=ray-head:6379 \
   ray-worker \
-  swe-rl execute --task django__django-10914
+  w8-rl execute --task django__django-10914
 
 # Interactive debugging (with Ray connection)
 docker compose -f docker-compose.ray.yml --profile standalone run \
