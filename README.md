@@ -1,4 +1,4 @@
-# SWE-RL: Dense Reward Signals for Training Code Agents
+# W8-RL: Dense Reward Signals for Training Code Agents
 
 ## The Problem: RL for Code is Blocked by Sparse Rewards
 
@@ -33,7 +33,7 @@ We instrument a real browser (WootzApp with **ChromiumRL**) to observe agent beh
 # Instead of binary reward:
 reward = 1.0 if tests_pass else 0.0
 
-# SWE-RL computes:
+# W8-RL computes:
 reward = (
     0.10 * visual_similarity +      # Does it look right?
     0.15 * semantic_score +         # Is it accessible?
@@ -77,7 +77,7 @@ This creates a **9-dimensional optimization landscape** instead of a binary pass
 
 Current agents optimize: "Does it compile and pass tests?"
 
-SWE-RL enables: "Does it pass tests AND maintain performance/UX/accessibility?"
+W8-RL enables: "Does it pass tests AND maintain performance/UX/accessibility?"
 
 This matters for real-world deployment where a "correct" fix that tanks Core Web Vitals is unacceptable.
 
@@ -119,9 +119,9 @@ Training on this heterogeneous signal teaches models to understand the relations
 
 ### 4. New Evaluation Methodology
 
-Beyond training, SWE-RL provides a new way to **evaluate** code agents:
+Beyond training, W8-RL provides a new way to **evaluate** code agents:
 
-| Traditional Eval | SWE-RL Eval |
+| Traditional Eval | W8-RL Eval |
 |------------------|-------------|
 | Task success rate | Task success + performance delta |
 | Binary pass/fail | Continuous quality scores |
@@ -490,7 +490,7 @@ python -m w8_rl.rollout.coordinator_main --ray-dashboard-host 0.0.0.0
 
 RL transformed game-playing (AlphaGo), robotics (RT-2), and language models (ChatGPT via RLHF). Code agents are next, but they need dense rewards.
 
-**SWE-RL provides the missing infrastructure:** browser-based observation that turns sparse test signals into rich, continuous, multi-dimensional rewards.
+**W8-RL provides the missing infrastructure:** browser-based observation that turns sparse test signals into rich, continuous, multi-dimensional rewards.
 
 The company that trains code agents with dense behavioral rewards will build agents that don't just pass tests—they write code humans actually want to deploy.
 

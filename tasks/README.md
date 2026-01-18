@@ -1,6 +1,6 @@
 # Per-Task Dockerfiles
 
-This directory contains per-task Dockerfiles for SWE-RL tasks. Each task has a self-contained directory with everything needed to build and run.
+This directory contains per-task Dockerfiles for W8-RL tasks. Each task has a self-contained directory with everything needed to build and run.
 
 ## Two-Phase Workflow
 

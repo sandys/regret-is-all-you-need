@@ -1,6 +1,6 @@
 # SPEC-COMPARE.md - Reward Comparison Proofs (Design2Code + SWE-bench-verified)
 
-This specification defines two non-training proofs that SWE-RL rewards provide better sample efficiency and denser gradients than baseline metrics. It covers both Design2Code and SWE-bench-verified frontend tasks. Common logic is abstracted and each suite has its own section.
+This specification defines two non-training proofs that W8-RL rewards provide better sample efficiency and denser gradients than baseline metrics. It covers both Design2Code and SWE-bench-verified frontend tasks. Common logic is abstracted and each suite has its own section.
 
 All executions MUST occur in Docker. No host execution is allowed.
 
@@ -15,7 +15,7 @@ Official metrics:
 - Design2Code: `design2code_official.final_score`
 - SWE-bench-verified: FAIL_TO_PASS test pass rate and `is_resolved`
 
-SWE-RL rewards:
+W8-RL rewards:
 - Use `RewardBundle` outputs in `rewards.json`
 - A derived `analysis_reward` may be computed for density tests if a component is flat
 
@@ -202,7 +202,7 @@ If any control fails, CDP/visual signals are allowed only as auxiliary metrics, 
 
 ### Test B1: Sample-Efficiency Proxy (Best-of-K)
 
-Use test pass rate as the official metric. Show SWE-RL reward selects patches with higher pass rate using fewer samples.
+Use test pass rate as the official metric. Show W8-RL reward selects patches with higher pass rate using fewer samples.
 
 Inputs:
 - `output/instances/{instance_id}/attempt_{k}/rewards.json`

@@ -1,4 +1,4 @@
-# SPEC-ROLLOUT.md - Rollout Algorithms for Emulator-Centric SWE-RL
+# SPEC-ROLLOUT.md - Rollout Algorithms for Emulator-Centric W8-RL
 
 This document defines rollout algorithms that exploit your emulator-centric, async Ray infrastructure. It focuses on rollout speed and sample efficiency, independent of reward design.
 

@@ -1,4 +1,4 @@
-# ROLLOUT.md - Async Rollout System for SWE-RL (v8)
+# ROLLOUT.md - Async Rollout System for W8-RL (v8)
 
 ---
 
@@ -90,7 +90,7 @@ Replace ./scripts/run_all_tasks.sh with rollout system
 
 ## Overview
 
-This document describes the **fully async** rollout system for SWE-RL/SkyRL. The rollout system enables parallel trajectory collection across multiple Android emulators with WootzApp browsers.
+This document describes the **fully async** rollout system for W8-RL/SkyRL. The rollout system enables parallel trajectory collection across multiple Android emulators with WootzApp browsers.
 
 **Key Insights from Related Work:**
 - WebServ (Lu et al. 2025): 200+ concurrent browser+server containers using lightweight LXC
@@ -2564,7 +2564,7 @@ docker exec android-world adb reboot userspace
 | BrowserGym | No | No | No | No | No | No | No | No | No | No | No | No | No | No | Partial |
 | WebArena | No | No | No | No | No | No | No | No | No | No | No | No | No | No | No |
 | WebGym | **Yes** | Partial | No | Partial | No | No | No | No | No | No | No | **Yes** | **Yes** | No | No |
-| **SWE-RL v8** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** |
+| **W8-RL v8** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** |
 
 **v8 adds WebGym-style semantics:**
 1. ✅ Full state machines (EnvWorker 8 states, InferenceRouter 5 states, EnvMaster 3 states)
