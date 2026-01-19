@@ -122,6 +122,9 @@ def create_test_actor(env_id: int = 0, collector: TrajectoryCollector = None) ->
     )
     actor = EnvActorBase(env_id=env_id, config=config)
 
+    # Initialize action_queue (normally done in async _run())
+    actor.action_queue = asyncio.Queue()
+
     if collector:
         actor._trajectory_submitter = collector.submit
 
@@ -278,7 +281,13 @@ class TestEpochInvariants:
 
     def test_epoch_increments_per_episode(self):
         """Epoch must increment exactly once per new episode."""
+        from unittest.mock import AsyncMock
+
         actor = create_test_actor()
+        # Mock CDP operations to avoid hanging
+        actor._reset_environment = AsyncMock()
+        actor._load_task = AsyncMock()
+        actor._produce_observation = AsyncMock()
 
         initial_epoch = actor.epoch
 
@@ -298,7 +307,13 @@ class TestEpochInvariants:
 
     def test_epoch_resets_step_id(self):
         """New episode must reset step_id to 0."""
+        from unittest.mock import AsyncMock
+
         actor = create_test_actor()
+        # Mock CDP operations to avoid hanging
+        actor._reset_environment = AsyncMock()
+        actor._load_task = AsyncMock()
+        actor._produce_observation = AsyncMock()
         actor.step_id = 100  # Simulate mid-episode
         actor.state = EnvState.READY
 

@@ -29,7 +29,10 @@ class ChromiumRLNotAvailableError(Exception):
 # Signal Collection
 # ============================================================================
 
-async def verify_chromiumrl_available(cdp_client) -> None:
+async def verify_chromiumrl_available(
+    cdp_client,
+    session_id: Optional[str] = None,
+) -> None:
     """
     Verify ChromiumRL domain is available. Fail fast if not.
 
@@ -41,8 +44,8 @@ async def verify_chromiumrl_available(cdp_client) -> None:
     """
     try:
         # Try to enable with minimal options to verify domain exists
-        await cdp_client.send("ChromiumRL.enable", {})
-        await cdp_client.send("ChromiumRL.disable", {})
+        await cdp_client.send("ChromiumRL.enable", {}, session_id=session_id)
+        await cdp_client.send("ChromiumRL.disable", {}, session_id=session_id)
         logger.info("ChromiumRL domain verified available")
     except Exception as e:
         raise ChromiumRLNotAvailableError(
@@ -56,6 +59,7 @@ async def enable_chromiumrl_tracing(
     capture_layout_timings: bool = True,
     capture_cls_attribution: bool = True,
     capture_compositor_layers: bool = True,
+    session_id: Optional[str] = None,
 ) -> str:
     """
     Enable ChromiumRL tracing.
@@ -70,18 +74,25 @@ async def enable_chromiumrl_tracing(
     Returns:
         Session ID for this tracing session
     """
-    result = await cdp_client.send("ChromiumRL.enable", {
-        "captureTouchTraces": capture_touch_traces,
-        "captureLayoutTimings": capture_layout_timings,
-        "captureCLSAttribution": capture_cls_attribution,
-        "captureCompositorLayers": capture_compositor_layers,
-    })
+    result = await cdp_client.send(
+        "ChromiumRL.enable",
+        {
+            "captureTouchTraces": capture_touch_traces,
+            "captureLayoutTimings": capture_layout_timings,
+            "captureCLSAttribution": capture_cls_attribution,
+            "captureCompositorLayers": capture_compositor_layers,
+        },
+        session_id=session_id,
+    )
     return result.get("sessionId", "")
 
 
-async def disable_chromiumrl_tracing(cdp_client) -> None:
+async def disable_chromiumrl_tracing(
+    cdp_client,
+    session_id: Optional[str] = None,
+) -> None:
     """Disable ChromiumRL tracing."""
-    await cdp_client.send("ChromiumRL.disable", {})
+    await cdp_client.send("ChromiumRL.disable", {}, session_id=session_id)
 
 
 async def collect_touch_traces(
@@ -89,6 +100,7 @@ async def collect_touch_traces(
     root_node_id: Optional[int] = None,
     start_time: Optional[float] = None,
     end_time: Optional[float] = None,
+    session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Collect touch event traces with element attribution.
@@ -98,6 +110,7 @@ async def collect_touch_traces(
         root_node_id: Optional DOM node ID to filter traces
         start_time: Optional start timestamp filter
         end_time: Optional end timestamp filter
+        session_id: Optional session ID for tab targeting
 
     Returns:
         Dict with:
@@ -113,7 +126,7 @@ async def collect_touch_traces(
     if end_time is not None:
         params["endTime"] = end_time
 
-    result = await cdp_client.send("ChromiumRL.getTouchTraces", params)
+    result = await cdp_client.send("ChromiumRL.getTouchTraces", params, session_id=session_id)
     return {
         "traces": result.get("traces", []),
         "totalEvents": result.get("totalEvents", 0),
@@ -126,6 +139,7 @@ async def collect_layout_timings(
     frame_id: str,
     threshold_ms: Optional[float] = None,
     include_zero_time: bool = False,
+    session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Collect per-element layout performance metrics.
@@ -135,6 +149,7 @@ async def collect_layout_timings(
         frame_id: Frame ID to get layout timings for
         threshold_ms: Only return elements with layout time > threshold
         include_zero_time: Include elements with zero layout time
+        session_id: Optional session ID for tab targeting
 
     Returns:
         Dict with:
@@ -147,7 +162,7 @@ async def collect_layout_timings(
     if include_zero_time:
         params["includeZeroTime"] = include_zero_time
 
-    result = await cdp_client.send("ChromiumRL.getLayoutTimings", params)
+    result = await cdp_client.send("ChromiumRL.getLayoutTimings", params, session_id=session_id)
     return {
         "elements": result.get("elements", []),
         "frameMetrics": result.get("frameMetrics", {}),
@@ -157,6 +172,7 @@ async def collect_layout_timings(
 async def collect_cls_attribution(
     cdp_client,
     min_shift_score: Optional[float] = None,
+    session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Collect CLS attribution data.
@@ -164,6 +180,7 @@ async def collect_cls_attribution(
     Args:
         cdp_client: CDP client
         min_shift_score: Only return entries with score > threshold
+        session_id: Optional session ID for tab targeting
 
     Returns:
         Dict with:
@@ -175,7 +192,7 @@ async def collect_cls_attribution(
     if min_shift_score is not None:
         params["minShiftScore"] = min_shift_score
 
-    result = await cdp_client.send("ChromiumRL.getCLSAttribution", params)
+    result = await cdp_client.send("ChromiumRL.getCLSAttribution", params, session_id=session_id)
     return {
         "entries": result.get("entries", []),
         "totalCLS": result.get("totalCLS", 0.0),
@@ -187,6 +204,7 @@ async def collect_compositor_layers(
     cdp_client,
     include_paint_info: bool = True,
     include_transforms: bool = False,
+    session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Collect GPU compositor layer information.
@@ -195,6 +213,7 @@ async def collect_compositor_layers(
         cdp_client: CDP client
         include_paint_info: Include paint count and rasterization info
         include_transforms: Include layer transform matrices
+        session_id: Optional session ID for tab targeting
 
     Returns:
         Dict with:
@@ -202,10 +221,14 @@ async def collect_compositor_layers(
         - totalGPUMemory: Total GPU memory used in bytes
         - pendingTextureUploads: Number of pending texture uploads
     """
-    result = await cdp_client.send("ChromiumRL.getCompositorLayers", {
-        "includePaintInfo": include_paint_info,
-        "includeTransforms": include_transforms,
-    })
+    result = await cdp_client.send(
+        "ChromiumRL.getCompositorLayers",
+        {
+            "includePaintInfo": include_paint_info,
+            "includeTransforms": include_transforms,
+        },
+        session_id=session_id,
+    )
     return {
         "layers": result.get("layers", []),
         "totalGPUMemory": result.get("totalGPUMemory", 0),
@@ -218,6 +241,7 @@ async def capture_interaction(
     interaction_type: str,
     target_node_id: int,
     capture_duration_ms: Optional[int] = None,
+    session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Capture all signals during a specific interaction.
@@ -242,7 +266,11 @@ async def capture_interaction(
     if capture_duration_ms is not None:
         params["captureDurationMs"] = capture_duration_ms
 
-    result = await cdp_client.send("ChromiumRL.captureInteraction", params)
+    result = await cdp_client.send(
+        "ChromiumRL.captureInteraction",
+        params,
+        session_id=session_id,
+    )
     return {
         "touchTraces": result.get("touchTraces", []),
         "layoutTimings": result.get("layoutTimings", []),
@@ -251,15 +279,23 @@ async def capture_interaction(
     }
 
 
-async def get_main_frame_id(cdp_client) -> str:
-    """Get the main frame ID for layout timing collection."""
-    result = await cdp_client.send("Page.getFrameTree", {})
+async def get_main_frame_id(cdp_client, session_id: Optional[str] = None) -> str:
+    """Get the main frame ID for layout timing collection.
+
+    Args:
+        cdp_client: CDP client
+        session_id: Optional session ID for tab targeting
+    """
+    result = await cdp_client.send("Page.getFrameTree", {}, session_id=session_id)
     frame_tree = result.get("frameTree", {})
     frame = frame_tree.get("frame", {})
     return frame.get("id", "")
 
 
-async def start_chromiumrl_capture(cdp_client) -> None:
+async def start_chromiumrl_capture(
+    cdp_client,
+    session_id: Optional[str] = None,
+) -> None:
     """
     Start ChromiumRL signal capture.
 
@@ -270,14 +306,17 @@ async def start_chromiumrl_capture(cdp_client) -> None:
     Current builds (as of Jan 2025) do NOT have this command.
     """
     try:
-        await cdp_client.send("ChromiumRL.startCapture", {})
+        await cdp_client.send("ChromiumRL.startCapture", {}, session_id=session_id)
         logger.debug("ChromiumRL capture started")
     except Exception as e:
         # Expected to fail on current WootzApp builds
         logger.debug(f"ChromiumRL.startCapture not available: {e}")
 
 
-async def stop_chromiumrl_capture(cdp_client) -> None:
+async def stop_chromiumrl_capture(
+    cdp_client,
+    session_id: Optional[str] = None,
+) -> None:
     """
     Stop ChromiumRL signal capture.
 
@@ -287,7 +326,7 @@ async def stop_chromiumrl_capture(cdp_client) -> None:
     Current builds (as of Jan 2025) do NOT have this command.
     """
     try:
-        await cdp_client.send("ChromiumRL.stopCapture", {})
+        await cdp_client.send("ChromiumRL.stopCapture", {}, session_id=session_id)
         logger.debug("ChromiumRL capture stopped")
     except Exception as e:
         # Expected to fail on current WootzApp builds
@@ -302,6 +341,7 @@ async def navigate_and_enable_chromiumrl(
     capture_layout_timings: bool = True,
     capture_cls_attribution: bool = True,
     capture_compositor_layers: bool = True,
+    session_id: Optional[str] = None,
 ) -> str:
     """
     Navigate to a URL and enable ChromiumRL using the WARMUP pattern.
@@ -331,7 +371,7 @@ async def navigate_and_enable_chromiumrl(
 
     # Step 1: Navigate first to WARM UP the renderer
     logger.info(f"Warming up renderer by navigating to {url}")
-    await cdp_client.send("Page.navigate", {"url": url})
+    await cdp_client.send("Page.navigate", {"url": url}, session_id=session_id)
 
     # Step 2: Wait for page load and renderer to stabilize
     logger.debug(f"Waiting {wait_time}s for page load...")
@@ -345,12 +385,13 @@ async def navigate_and_enable_chromiumrl(
         capture_layout_timings=capture_layout_timings,
         capture_cls_attribution=capture_cls_attribution,
         capture_compositor_layers=capture_compositor_layers,
+        session_id=session_id,
     )
     logger.info(f"ChromiumRL enabled with session ID: {session_id}")
 
     # Step 4: Reload page - same origin = renderer reuse, hooks will fire with Enabled: 1
     logger.info("Reloading page to trigger hooks on enabled renderer")
-    await cdp_client.send("Page.reload", {})
+    await cdp_client.send("Page.reload", {}, session_id=session_id)
     await asyncio.sleep(wait_time)
 
     return session_id
@@ -365,6 +406,7 @@ async def collect_all_chromiumrl_signals(
     cdp_client,
     frame_id: Optional[str] = None,
     strict: bool = True,
+    session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Collect all ChromiumRL signals with strict validation.
@@ -373,6 +415,7 @@ async def collect_all_chromiumrl_signals(
         cdp_client: CDP client
         frame_id: Frame ID for layout timings (auto-detected if not provided)
         strict: If True, raise exception on any signal collection failure
+        session_id: Optional session ID for tab targeting (per_worker_tabs mode)
 
     Returns:
         Dict containing all signal types
@@ -397,7 +440,7 @@ async def collect_all_chromiumrl_signals(
     # Get frame ID if not provided
     if frame_id is None:
         try:
-            frame_id = await get_main_frame_id(cdp_client)
+            frame_id = await get_main_frame_id(cdp_client, session_id=session_id)
             logger.debug(f"[ChromiumRL] Got main frame ID: {frame_id}")
         except Exception as e:
             errors.append(f"Failed to get frame ID: {e}")
@@ -405,7 +448,7 @@ async def collect_all_chromiumrl_signals(
 
     # Collect touch traces
     try:
-        touch = await collect_touch_traces(cdp_client)
+        touch = await collect_touch_traces(cdp_client, session_id=session_id)
         signals["touch_traces"] = touch["traces"]
         signals["touch_total_events"] = touch["totalEvents"]
         logger.info(f"[ChromiumRL] Touch traces: {len(touch['traces'])} traces, {touch['totalEvents']} events")
@@ -415,7 +458,7 @@ async def collect_all_chromiumrl_signals(
 
     # Collect layout timings
     try:
-        layout = await collect_layout_timings(cdp_client, frame_id)
+        layout = await collect_layout_timings(cdp_client, frame_id, session_id=session_id)
         signals["layout_elements"] = layout["elements"]
         signals["frame_metrics"] = layout["frameMetrics"]
         metrics = layout["frameMetrics"]
@@ -435,7 +478,7 @@ async def collect_all_chromiumrl_signals(
 
     # Collect CLS attribution
     try:
-        cls = await collect_cls_attribution(cdp_client)
+        cls = await collect_cls_attribution(cdp_client, session_id=session_id)
         signals["cls_entries"] = cls["entries"]
         signals["total_cls"] = cls["totalCLS"]
         signals["cls_exceeds_threshold"] = cls["exceedsGoodThreshold"]
@@ -449,7 +492,7 @@ async def collect_all_chromiumrl_signals(
 
     # Collect compositor layers - THIS IS THE ONE USER IS ASKING ABOUT
     try:
-        compositor = await collect_compositor_layers(cdp_client)
+        compositor = await collect_compositor_layers(cdp_client, session_id=session_id)
         signals["compositor_layers"] = compositor["layers"]
         signals["total_gpu_memory"] = compositor["totalGPUMemory"]
         signals["pending_texture_uploads"] = compositor["pendingTextureUploads"]

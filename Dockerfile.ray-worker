@@ -28,6 +28,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     # OCR for text matching in Design2Code evaluation
     tesseract-ocr \
+    # ADB for userspace reboot in single_worker mode (env_reset.py)
+    android-tools-adb \
     && rm -rf /var/lib/apt/lists/*
 
 # Install docker buildx plugin for BuildKit support

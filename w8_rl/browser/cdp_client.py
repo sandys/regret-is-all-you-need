@@ -38,6 +38,7 @@ class CDPClient:
         backoff_factor: float = 1.5,
         auto_reconnect: bool = True,
         reconnect_attempts: int = 3,
+        use_browser_websocket: bool = False,
     ):
         self.ws_url = ws_url
         self.ws: Optional[aiohttp.ClientWebSocketResponse] = None
@@ -57,6 +58,13 @@ class CDPClient:
         # Auto-reconnection configuration
         self.auto_reconnect = auto_reconnect
         self.reconnect_attempts = reconnect_attempts
+
+        # Browser WebSocket mode for per_worker_tabs
+        # When True, connects to browser-level WebSocket (/devtools/browser/...)
+        # which supports sessionId routing to multiple tabs.
+        # When False (default), connects to page-level WebSocket (/devtools/page/...)
+        # which is direct to a single page.
+        self._use_browser_websocket = use_browser_websocket
 
     def _get_http_url(self) -> str:
         """Convert WebSocket URL to HTTP URL for discovery."""
@@ -205,40 +213,56 @@ class CDPClient:
             try:
                 logger.debug(f"CDP connection attempt {attempt}/{self.max_retries}")
 
-                # Discovery: Get list of debuggable targets
+                # Discovery: Get WebSocket URL
                 timeout = aiohttp.ClientTimeout(total=10)
                 async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
-                    async with session.get(http_url) as resp:
-                        if resp.status != 200:
-                            raise RuntimeError(f"CDP discovery returned status {resp.status}")
+                    if self._use_browser_websocket:
+                        # BROWSER-LEVEL WebSocket: Connect to browser endpoint
+                        # This enables sessionId routing for per_worker_tabs mode
+                        version_url = http_url.replace("/json", "/json/version")
+                        async with session.get(version_url) as resp:
+                            if resp.status != 200:
+                                raise RuntimeError(f"CDP version returned status {resp.status}")
 
-                        text = await resp.text()
-                        if not text.strip():
-                            raise RuntimeError("CDP discovery returned empty response")
+                            data = await resp.json()
+                            ws_debug_url = data.get("webSocketDebuggerUrl")
+                            if not ws_debug_url:
+                                raise RuntimeError("No browser WebSocket URL in /json/version")
 
-                        try:
-                            targets = json.loads(text)
-                        except json.JSONDecodeError as e:
-                            raise RuntimeError(f"CDP discovery returned invalid JSON: {e}")
+                            logger.info(f"Using browser-level WebSocket: {ws_debug_url}")
+                    else:
+                        # PAGE-LEVEL WebSocket: Connect to first page target (default)
+                        async with session.get(http_url) as resp:
+                            if resp.status != 200:
+                                raise RuntimeError(f"CDP discovery returned status {resp.status}")
 
-                        if not isinstance(targets, list):
-                            raise RuntimeError(f"CDP discovery returned non-list: {type(targets)}")
+                            text = await resp.text()
+                            if not text.strip():
+                                raise RuntimeError("CDP discovery returned empty response")
 
-                        # Find a page target
-                        page_target = next(
-                            (t for t in targets if t.get("type") == "page"), None
-                        )
-                        if not page_target and targets:
-                            page_target = targets[0]
+                            try:
+                                targets = json.loads(text)
+                            except json.JSONDecodeError as e:
+                                raise RuntimeError(f"CDP discovery returned invalid JSON: {e}")
 
-                        if not page_target:
-                            raise RuntimeError("No debuggable pages found")
+                            if not isinstance(targets, list):
+                                raise RuntimeError(f"CDP discovery returned non-list: {type(targets)}")
 
-                        if "webSocketDebuggerUrl" not in page_target:
-                            raise RuntimeError(f"Target missing webSocketDebuggerUrl: {page_target}")
+                            # Find a page target
+                            page_target = next(
+                                (t for t in targets if t.get("type") == "page"), None
+                            )
+                            if not page_target and targets:
+                                page_target = targets[0]
 
-                        ws_debug_url = page_target["webSocketDebuggerUrl"]
-                        logger.info(f"Found target: {page_target.get('title', 'untitled')} -> {ws_debug_url}")
+                            if not page_target:
+                                raise RuntimeError("No debuggable pages found")
+
+                            if "webSocketDebuggerUrl" not in page_target:
+                                raise RuntimeError(f"Target missing webSocketDebuggerUrl: {page_target}")
+
+                            ws_debug_url = page_target["webSocketDebuggerUrl"]
+                            logger.info(f"Found target: {page_target.get('title', 'untitled')} -> {ws_debug_url}")
 
                 # Rewrite URL to use our host instead of localhost
                 final_ws_url = self._rewrite_ws_url(ws_debug_url)
@@ -258,11 +282,14 @@ class CDPClient:
                 self._receiver_task = asyncio.create_task(self._receive_messages())
                 await asyncio.sleep(0.1)  # Allow receiver to start
 
-                # Enable required domains
-                await self.send("Page.enable")
-                await self.send("DOM.enable")
-                await self.send("Runtime.enable")
-                await self.send("Accessibility.enable")
+                # Enable required domains (only for page-level WebSocket)
+                # When using browser-level WebSocket, domains are enabled per-session
+                # after attaching to a tab via Target.attachToTarget
+                if not self._use_browser_websocket:
+                    await self.send("Page.enable")
+                    await self.send("DOM.enable")
+                    await self.send("Runtime.enable")
+                    await self.send("Accessibility.enable")
 
                 # Validate connection is working
                 version = await self.send("Browser.getVersion")
@@ -298,10 +325,23 @@ class CDPClient:
             f"Last error: {last_error}"
         )
 
-    async def send(self, method: str, params: Optional[Dict] = None, timeout: float = 10.0) -> Any:
+    async def send(
+        self,
+        method: str,
+        params: Optional[Dict] = None,
+        timeout: float = 10.0,
+        session_id: Optional[str] = None,
+    ) -> Any:
         """Send CDP command and wait for response with timeout.
 
         Automatically attempts reconnection if the connection is dead.
+
+        Args:
+            method: CDP method name (e.g., "Page.navigate")
+            params: CDP method parameters
+            timeout: Timeout in seconds
+            session_id: Optional session ID for tab targeting (per_worker_tabs mode).
+                       When specified, the command is routed to a specific tab's session.
         """
         # Check connection and attempt reconnect if needed
         if not self.ws or self.ws.closed or not self._listening:
@@ -316,6 +356,8 @@ class CDPClient:
         msg_id = self._message_id
 
         message = {"id": msg_id, "method": method}
+        if session_id:
+            message["sessionId"] = session_id  # Route to specific tab
         if params:
             message["params"] = params
 
@@ -336,10 +378,16 @@ class CDPClient:
                 logger.warning(f"CDP send failed ({e}), attempting reconnect and retry...")
                 if await self.ensure_connected():
                     # Retry the send once after reconnection
-                    return await self._send_internal(method, params, timeout)
+                    return await self._send_internal(method, params, timeout, session_id)
             raise
 
-    async def _send_internal(self, method: str, params: Optional[Dict] = None, timeout: float = 10.0) -> Any:
+    async def _send_internal(
+        self,
+        method: str,
+        params: Optional[Dict] = None,
+        timeout: float = 10.0,
+        session_id: Optional[str] = None,
+    ) -> Any:
         """Internal send without auto-reconnect (used for retry after reconnection)."""
         if not self.ws or self.ws.closed:
             raise RuntimeError("CDP WebSocket not connected")
@@ -348,6 +396,8 @@ class CDPClient:
         msg_id = self._message_id
 
         message = {"id": msg_id, "method": method}
+        if session_id:
+            message["sessionId"] = session_id  # Route to specific tab
         if params:
             message["params"] = params
 
@@ -505,15 +555,43 @@ class CDPClient:
 
         return await self.reconnect()
 
-    async def capture_screenshot(self, format: str = "png") -> str:
-        """Capture screenshot and return as base64 string."""
-        result = await self.send("Page.captureScreenshot", {"format": format})
+    async def capture_screenshot(
+        self,
+        format: str = "png",
+        session_id: Optional[str] = None,
+    ) -> str:
+        """Capture screenshot and return as base64 string.
+
+        Args:
+            format: Image format (png or jpeg)
+            session_id: Optional session ID for tab targeting
+        """
+        result = await self.send(
+            "Page.captureScreenshot",
+            {"format": format},
+            session_id=session_id,
+        )
         return result["data"]
 
-    async def navigate(self, url: str, wait_time: float = 3.0):
-        """Navigate to a URL and wait for it to load."""
+    async def navigate(
+        self,
+        url: str,
+        wait_time: float = 3.0,
+        session_id: Optional[str] = None,
+    ):
+        """Navigate to a URL and wait for it to load.
+
+        Args:
+            url: URL to navigate to
+            wait_time: Time to wait after navigation
+            session_id: Optional session ID for tab targeting
+        """
         try:
-            result = await self.send("Page.navigate", {"url": url})
+            result = await self.send(
+                "Page.navigate",
+                {"url": url},
+                session_id=session_id,
+            )
             logger.debug(f"Navigation result: {result}")
         except Exception as e:
             logger.warning(f"Navigation error (may be expected): {e}")
@@ -532,12 +610,21 @@ class CDPClient:
         device_scale_factor: float = 1.0,
         mobile: bool = False,
         user_agent: str = None,
+        session_id: Optional[str] = None,
     ):
         """
         Set desktop viewport and user agent via CDP Emulation.
 
         This is the most reliable way to get desktop rendering on Android Chrome,
         as it overrides the browser's default mobile behavior at the protocol level.
+
+        Args:
+            width: Viewport width
+            height: Viewport height
+            device_scale_factor: Device scale factor
+            mobile: Mobile emulation mode
+            user_agent: User agent string
+            session_id: Optional session ID for tab targeting
         """
         if user_agent is None:
             user_agent = (
@@ -557,6 +644,7 @@ class CDPClient:
                 "deviceScaleFactor": device_scale_factor,
                 "mobile": mobile,
             },
+            session_id=session_id,
         )
 
         # Set user agent
@@ -565,6 +653,7 @@ class CDPClient:
             {
                 "userAgent": user_agent,
             },
+            session_id=session_id,
         )
 
         logger.info(f"Desktop mode set: {width}x{height}, UA={user_agent[:50]}...")
@@ -703,17 +792,26 @@ class CDPClient:
     # DOM Domain Extensions
     # ============================================
 
-    async def get_document(self, depth: int = -1) -> Dict:
+    async def get_document(
+        self,
+        depth: int = -1,
+        session_id: Optional[str] = None,
+    ) -> Dict:
         """
         Get the root DOM node.
 
         Args:
             depth: Depth of tree to return (-1 = full tree)
+            session_id: Optional session ID for tab targeting
 
         Returns:
             Dict with 'root' node
         """
-        return await self.send("DOM.getDocument", {"depth": depth})
+        return await self.send(
+            "DOM.getDocument",
+            {"depth": depth},
+            session_id=session_id,
+        )
 
     async def get_box_model(self, node_id: int = None, backend_node_id: int = None) -> Dict:
         """
@@ -742,6 +840,7 @@ class CDPClient:
         expression: str,
         return_by_value: bool = True,
         await_promise: bool = False,
+        session_id: Optional[str] = None,
     ) -> Dict:
         """
         Evaluate JavaScript expression in page context.
@@ -750,15 +849,20 @@ class CDPClient:
             expression: JavaScript expression to evaluate
             return_by_value: Return result by value (vs remote object)
             await_promise: Wait for promise resolution
+            session_id: Optional session ID for tab targeting
 
         Returns:
             Dict with 'result' containing evaluation result
         """
-        return await self.send("Runtime.evaluate", {
-            "expression": expression,
-            "returnByValue": return_by_value,
-            "awaitPromise": await_promise,
-        })
+        return await self.send(
+            "Runtime.evaluate",
+            {
+                "expression": expression,
+                "returnByValue": return_by_value,
+                "awaitPromise": await_promise,
+            },
+            session_id=session_id,
+        )
 
     # ============================================
     # ChromiumRL Domain (Custom Fork Extensions)

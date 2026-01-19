@@ -252,6 +252,9 @@ class TestBackendTimeout:
         async def mock_terminate(reason, details=""):
             nonlocal terminate_called
             terminate_called = True
+            # Must stop the loop - real _terminate sets state to READY,
+            # but loop only exits on DEGRADED or _running=False
+            actor._running = False
 
         actor._terminate = mock_terminate
 

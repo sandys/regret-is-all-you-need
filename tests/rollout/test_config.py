@@ -64,8 +64,10 @@ class TestRolloutConfigDefaults:
         # Backend
         assert config.backend == "gemini"
 
-        # Workers
-        assert config.workers_per_node == 4
+        # Workers (default=1 for safe single_worker mode)
+        assert config.workers_per_node == 1
+        # CDP isolation (default=single_worker for safe default)
+        assert config.cdp_isolation == "single_worker"
 
         # InferenceRouter (WebGym-style)
         assert config.max_batch_size == 8
@@ -188,7 +190,8 @@ class TestRolloutConfigCLI:
         """Config from empty CLI uses defaults."""
         config = RolloutConfig.from_cli([])
         assert config.backend == "gemini"
-        assert config.workers_per_node == 4
+        assert config.workers_per_node == 1  # Safe default
+        assert config.cdp_isolation == "single_worker"  # Safe default
         assert config.max_batch_size == 8
         assert config.max_wait_ms == 200
 
@@ -202,8 +205,13 @@ class TestRolloutConfigCLI:
 
     def test_config_from_cli_workers(self):
         """Config parses --workers-per-node correctly."""
-        config = RolloutConfig.from_cli(["--workers-per-node", "8"])
+        # workers_per_node > 1 requires cdp_isolation='per_worker_tabs'
+        config = RolloutConfig.from_cli([
+            "--workers-per-node", "8",
+            "--cdp-isolation", "per_worker_tabs",
+        ])
         assert config.workers_per_node == 8
+        assert config.cdp_isolation == "per_worker_tabs"
 
     def test_config_from_cli_inference_router(self):
         """Config parses InferenceRouter settings."""
@@ -272,14 +280,17 @@ class TestRolloutConfigCLI:
 
     def test_config_from_cli_multiple_args(self):
         """Config parses multiple arguments together."""
+        # workers_per_node > 1 requires cdp_isolation='per_worker_tabs'
         config = RolloutConfig.from_cli([
             "--backend", "local_vlm",
             "--workers-per-node", "2",
+            "--cdp-isolation", "per_worker_tabs",
             "--max-batch-size", "4",
             "--grpo-k", "2",
         ])
         assert config.backend == "local_vlm"
         assert config.workers_per_node == 2
+        assert config.cdp_isolation == "per_worker_tabs"
         assert config.max_batch_size == 4
         assert config.grpo_k == 2
 
@@ -289,15 +300,18 @@ class TestRolloutConfigSerialization:
 
     def test_config_to_dict(self):
         """Config serializes to dict correctly."""
+        # workers_per_node > 1 requires cdp_isolation='per_worker_tabs'
         config = RolloutConfig(
             backend="local_vlm",
             workers_per_node=8,
+            cdp_isolation="per_worker_tabs",
             grpo_k=2,
         )
         d = config.to_dict()
 
         assert d["backend"] == "local_vlm"
         assert d["workers_per_node"] == 8
+        assert d["cdp_isolation"] == "per_worker_tabs"
         assert d["grpo_k"] == 2
         assert "flow_config" in d
         assert d["flow_config"]["gemini_max_concurrent"] == 10
@@ -343,9 +357,11 @@ class TestRolloutConfigCustomValues:
             gemini_rpm_limit=50,
             local_vlm_max_concurrent=2,
         )
+        # workers_per_node > 1 requires cdp_isolation='per_worker_tabs'
         config = RolloutConfig(
             backend="local_vlm",
             workers_per_node=2,
+            cdp_isolation="per_worker_tabs",
             max_batch_size=4,
             max_wait_ms=100,
             backend_timeout_s=30.0,

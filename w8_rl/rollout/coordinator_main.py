@@ -139,8 +139,8 @@ def main():
     parser.add_argument(
         "--workers-per-node",
         type=int,
-        default=4,
-        help="Number of EnvActors per node",
+        default=1,  # Must match RolloutConfig default (cdp_isolation="single_worker" rejects >1)
+        help="Number of EnvActors per node (default=1 for safe single_worker mode)",
     )
     parser.add_argument(
         "--grpo-k",

@@ -766,10 +766,15 @@ class EnvActorBase:
         cdp_url = self._cdp_url
         logger.info(f"Env {self.env_id} connecting to CDP at {cdp_url}")
 
+        # Use browser-level WebSocket for per_worker_tabs mode
+        # This enables sessionId routing to dedicated tabs
+        use_browser_ws = self.config.cdp_isolation == "per_worker_tabs"
+
         self._cdp = CDPClient(
             ws_url=cdp_url,
             max_retries=self.config.cdp_reconnect_max_retries,
             initial_delay=self.config.cdp_reconnect_base_delay_s,
+            use_browser_websocket=use_browser_ws,
         )
 
         # Wait for CDP to be ready
@@ -800,6 +805,9 @@ class EnvActorBase:
                 })
                 self._session_id = attach_result.get("sessionId")
 
+                # Enable required domains on the new session
+                await self._enable_cdp_domains()
+
                 logger.info(
                     f"Env {self.env_id} created dedicated tab {self._target_id} "
                     f"(session={self._session_id})"
@@ -815,9 +823,12 @@ class EnvActorBase:
             self._session_id = None
 
         # Set desktop viewport for SWE-bench tasks
+        # Pass session_id for per_worker_tabs mode
+        session_id = self._session_id if self.config.cdp_isolation == "per_worker_tabs" else None
         await self._cdp.set_desktop_mode(
             width=self.config.screenshot_max_width,
             height=self.config.screenshot_max_height,
+            session_id=session_id,
         )
 
         logger.info(f"Env {self.env_id} CDP connected")
@@ -828,17 +839,28 @@ class EnvActorBase:
 
     async def _reset_environment(self) -> None:
         """
-        Reset environment between episodes using userspace reboot.
+        Reset environment between episodes using mode-appropriate strategy.
 
-        Uses userspace reboot (~10-15s) to fully clear all app state:
+        For per_worker_tabs mode (shared emulator):
+        - Only cleanup and recreate our dedicated tab
+        - Does NOT reboot emulator (would kill other workers on same sidecar)
+
+        For single_worker mode (exclusive emulator):
+        - Full userspace reboot (~10-15s) to clear all app state
         - Restarts Android userspace without kernel restart
-        - Clears all app state (browser tabs, memory, cached resources)
         - Re-establishes CDP connection after reboot
 
-        This is mandatory for isolation between episodes per CLAUDE.md:
-        "The Android emulator MUST be restarted between every task"
-        Userspace reboot achieves the same isolation but faster than container restart.
+        This mode distinction is critical for multi-worker setups where workers
+        share an emulator via per_worker_tabs.
         """
+        if self.config.cdp_isolation == "per_worker_tabs":
+            # SHARED EMULATOR: Only cleanup our tab, don't reboot
+            # Userspace reboot would break other EnvActors on the same sidecar
+            logger.info(f"Env {self.env_id} resetting tab for new episode (per_worker_tabs mode)")
+            await self._cleanup_and_recreate_tab()
+            return
+
+        # SINGLE_WORKER MODE: Full userspace reboot
         logger.info(f"Env {self.env_id} resetting for new episode via userspace reboot")
 
         # Close existing CDP connection before reboot
@@ -869,7 +891,7 @@ class EnvActorBase:
             adb_host=adb_host,
             cdp_host=cdp_host,
             cdp_port=cdp_port,
-            userspace_reboot_timeout_s=30.0,
+            userspace_reboot_timeout_s=self.config.userspace_reboot_timeout_s,
             cdp_reconnect_max_retries=self.config.cdp_reconnect_max_retries,
             cdp_reconnect_base_delay_s=self.config.cdp_reconnect_base_delay_s,
             browser_package="com.wootzapp.web",
@@ -893,6 +915,104 @@ class EnvActorBase:
 
         # Re-establish CDP connection after successful reboot
         await self._connect_cdp()
+
+    async def _enable_cdp_domains(self) -> None:
+        """Enable all required CDP domains on current session.
+
+        Called after attaching to a tab in per_worker_tabs mode.
+        For single_worker mode, domains are enabled by CDPClient.connect().
+        """
+        if not self._cdp:
+            raise CDPDisconnectError("CDP not connected for domain enable")
+
+        session_id = self._session_id if self.config.cdp_isolation == "per_worker_tabs" else None
+
+        # Core domains
+        await self._cdp.send("Page.enable", session_id=session_id)
+        await self._cdp.send("DOM.enable", session_id=session_id)
+        await self._cdp.send("Runtime.enable", session_id=session_id)
+
+        # Accessibility for semantic rewards
+        await self._cdp.send("Accessibility.enable", session_id=session_id)
+
+        # Network for cookie clearing (used in tab reset)
+        await self._cdp.send("Network.enable", session_id=session_id)
+
+        # Storage for data clearing (optional, may not be available)
+        try:
+            await self._cdp.send("Storage.enable", session_id=session_id)
+        except Exception:
+            logger.debug("Storage.enable not available (older Chrome)")
+
+    async def _cleanup_and_recreate_tab(self) -> None:
+        """
+        Reset for per_worker_tabs mode: clear storage and create fresh tab.
+
+        This is used when multiple EnvActors share a browser. Instead of
+        rebooting the emulator (which would kill all workers), we:
+        1. Clear browser-level storage (cookies, localStorage, IndexedDB)
+        2. Close our dedicated tab
+        3. Create a new tab with fresh state
+        """
+        if not self._cdp:
+            raise CDPDisconnectError("CDP not connected for tab cleanup")
+
+        # Step 1: Clear browser-level storage before closing tab
+        # This ensures isolation between episodes
+        if self._session_id:
+            try:
+                # Clear all cookies
+                await self._cdp.send("Network.clearBrowserCookies", session_id=self._session_id)
+                logger.debug(f"Env {self.env_id} cleared browser cookies")
+
+                # Clear storage for current origin if we have one
+                try:
+                    doc = await self._cdp.get_document(session_id=self._session_id)
+                    url = doc.get("root", {}).get("documentURL", "")
+                    if url and not url.startswith("about:"):
+                        from urllib.parse import urlparse
+                        parsed = urlparse(url)
+                        origin = f"{parsed.scheme}://{parsed.netloc}"
+                        await self._cdp.send("Storage.clearDataForOrigin", {
+                            "origin": origin,
+                            "storageTypes": "all",
+                        }, session_id=self._session_id)
+                        logger.debug(f"Env {self.env_id} cleared storage for {origin}")
+                except Exception as e:
+                    logger.debug(f"Storage clear for origin failed (expected on about:blank): {e}")
+            except Exception as e:
+                logger.warning(f"Env {self.env_id} storage clear failed: {e}")
+
+        # Step 2: Close existing tab
+        if self._target_id:
+            try:
+                await self._cdp.send("Target.closeTarget", {"targetId": self._target_id})
+                logger.debug(f"Env {self.env_id} closed tab {self._target_id}")
+            except Exception as e:
+                logger.warning(f"Env {self.env_id} tab close failed: {e}")
+
+        # Step 3: Create fresh tab
+        result = await self._cdp.send("Target.createTarget", {"url": "about:blank"})
+        self._target_id = result.get("targetId")
+
+        # Step 4: Attach to new tab
+        attach_result = await self._cdp.send("Target.attachToTarget", {
+            "targetId": self._target_id,
+            "flatten": True,
+        })
+        self._session_id = attach_result.get("sessionId")
+
+        # Step 5: Enable all required domains on new session
+        await self._enable_cdp_domains()
+
+        # Step 6: Set desktop viewport for the new tab
+        await self._cdp.set_desktop_mode(
+            width=self.config.screenshot_max_width,
+            height=self.config.screenshot_max_height,
+            session_id=self._session_id,
+        )
+
+        logger.info(f"Env {self.env_id} created fresh tab {self._target_id} (session={self._session_id})")
 
     async def _load_task(self, task_payload: Dict[str, Any]) -> None:
         """Load task by navigating to dev server URL via dispatcher."""
@@ -951,9 +1071,10 @@ class EnvActorBase:
 
         img.save(screenshot_path, "WEBP", quality=self.config.screenshot_quality)
 
-        # Get current URL
+        # Get current URL (use session_id for per_worker_tabs mode)
         try:
-            doc = await self._cdp.get_document()
+            session_id = self._session_id if self.config.cdp_isolation == "per_worker_tabs" else None
+            doc = await self._cdp.get_document(session_id=session_id)
             url = doc.get("root", {}).get("documentURL", "")
         except Exception as e:
             logger.warning(f"Env {self.env_id} failed to get URL: {e}")
@@ -1086,6 +1207,9 @@ class EnvActorBase:
         Routes operations to appropriate CDP methods based on type.
         Called by OperationDispatcher workers.
 
+        In per_worker_tabs mode, passes session_id to route commands to our
+        dedicated tab instead of the browser's default tab.
+
         Args:
             operation: The operation to execute
 
@@ -1094,23 +1218,29 @@ class EnvActorBase:
         """
         payload = operation.payload
 
+        # Get session_id for tab targeting (None for single_worker mode)
+        session_id = self._session_id if self.config.cdp_isolation == "per_worker_tabs" else None
+
         if operation.op_type == OperationType.NAVIGATE:
             url = payload.get("url", "")
             wait_time = payload.get("wait_time", 5.0)
             if self._cdp:
-                await self._cdp.navigate(url, wait_time=wait_time)
+                await self._cdp.navigate(url, wait_time=wait_time, session_id=session_id)
             return {"url": url}
 
         elif operation.op_type == OperationType.SCREENSHOT:
             if self._cdp:
-                screenshot_b64 = await self._cdp.capture_screenshot(format="png")
+                screenshot_b64 = await self._cdp.capture_screenshot(
+                    format="png",
+                    session_id=session_id,
+                )
                 return {"screenshot_b64": screenshot_b64}
             return {}
 
         elif operation.op_type == OperationType.EXECUTE:
             js_code = payload.get("js", "")
             if self._cdp:
-                result = await self._cdp.evaluate(js_code)
+                result = await self._cdp.evaluate(js_code, session_id=session_id)
                 return {"result": result}
             return {}
 
@@ -1118,7 +1248,7 @@ class EnvActorBase:
             # Eval operations for reward computation
             if self._cdp:
                 from w8_rl.rewards.chromiumrl import collect_all_chromiumrl_signals
-                signals = await collect_all_chromiumrl_signals(self._cdp)
+                signals = await collect_all_chromiumrl_signals(self._cdp, session_id=session_id)
 
                 # Also collect DOM hash for early stop detection (DomProgressStopPolicy)
                 # Use a stable fingerprint based on body content, not Python's salted hash()
@@ -1138,10 +1268,14 @@ class EnvActorBase:
                         return `${htmlLen}:${textLen}:${childCount}:${scrollY}`;
                     })()
                     """
-                    result = await self._cdp.send("Runtime.evaluate", {
-                        "expression": js_fingerprint,
-                        "returnByValue": True,
-                    })
+                    result = await self._cdp.send(
+                        "Runtime.evaluate",
+                        {
+                            "expression": js_fingerprint,
+                            "returnByValue": True,
+                        },
+                        session_id=session_id,
+                    )
                     fingerprint = result.get("result", {}).get("value", "")
                     # Use MD5 for stable, deterministic hash
                     dom_hash = hashlib.md5(fingerprint.encode()).hexdigest()[:16]

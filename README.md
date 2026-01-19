@@ -245,6 +245,19 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worke
     pytest tests/rollout/test_spec_rollout_regressions.py -v
 ```
 
+### Lint Tests (Static Rules)
+
+```bash
+# Build entire stack first (MANDATORY)
+docker compose -f docker-compose.ray.yml --profile standalone build
+
+# Run static lint tests in Docker (mounts repo for latest source)
+docker compose -f docker-compose.ray.yml --profile standalone run --rm \
+  -v "$PWD":/home/ray/app -w /home/ray/app \
+  ray-worker \
+  pytest tests/lint -v
+```
+
 ### CLI Validation
 
 ```bash
@@ -272,8 +285,16 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worke
 Before any PR or claiming a fix is complete:
 
 1. **Rebuild entire stack**: `docker compose -f docker-compose.ray.yml --profile standalone build`
-2. **Run unit tests**: `pytest tests/rollout/ -v` (expect 90+ tests passing)
-3. **Run regression tests**: `pytest tests/rollout/test_spec_rollout_regressions.py -v` (32 tests)
+2. **Run unit tests**:
+   ```bash
+   docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+       pytest tests/rollout/ -v
+   ```
+3. **Run regression tests**:
+   ```bash
+   docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+       pytest tests/rollout/test_spec_rollout_regressions.py -v
+   ```
 4. **Run integration test**: `./scripts/run_all_tasks.sh --limit 1`
 
 ### Output Files
@@ -1278,6 +1299,34 @@ def test_no_stale_project_name_references():
 2. Check env vars separately (different pattern than module names)
 3. Verify docker-compose mounts and env vars match what code expects
 4. Run tests AFTER rebuild to catch runtime mismatches
+
+### 29. Backtracking on Plan Without Verification (January 2026)
+
+**Issue:** After implementing a planned fix (ADB installation in Dockerfile), incorrectly claimed it "may be unnecessary" without verifying actual execution flow.
+
+**What happened:**
+1. Plan correctly identified: `env_reset.py` calls `adb` commands but ADB wasn't installed in ray-worker
+2. Implemented Fix 4: Added `android-tools-adb` to Dockerfile
+3. User questioned whether ADB was needed since "SWE-bench was running"
+4. **MISTAKE:** Backtracked and said "Fix 4 may be unnecessary" without checking
+5. User pointed out: we SHOULD be using ADB userspace reboot between tasks, but weren't because the binary was missing
+6. The plan was correct - my backtracking was wrong
+
+**Root Cause:** When challenged, immediately assumed the plan was wrong rather than investigating why the current behavior differed from intended behavior.
+
+**The actual situation:**
+- `_reset_environment()` in `env_actor.py` IS designed to use ADB userspace reboot (~10-15s)
+- But ADB wasn't installed, so this code path would fail if reached
+- `run_all_tasks.sh` worked around this by doing full container restarts (~30-60s)
+- This was a performance bug, not "working as intended"
+
+**Lesson:** When someone questions a planned fix:
+1. **Don't immediately backtrack** - the plan may have been correct
+2. **Investigate the discrepancy** - why does current behavior differ from intended?
+3. **Check if there's a workaround masking the bug** - code may be working around missing functionality
+4. **Verify the code path is exercised** - a bug in unused code is still a bug
+
+**Rule:** If you approved a plan, stand by it unless you can prove it's wrong with evidence. User questions should trigger investigation, not capitulation.
 
 ### Summary
 - **Design2Code:** Fully functional with semantic rewards (when reference HTML available).

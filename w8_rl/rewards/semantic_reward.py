@@ -723,7 +723,10 @@ def compute_semantic_reward(
     return reward
 
 
-async def capture_accessibility_tree(cdp_client) -> Optional[List[Dict[str, Any]]]:
+async def capture_accessibility_tree(
+    cdp_client,
+    session_id: Optional[str] = None,
+) -> Optional[List[Dict[str, Any]]]:
     """
     Capture accessibility tree via CDP.
 
@@ -734,7 +737,11 @@ async def capture_accessibility_tree(cdp_client) -> Optional[List[Dict[str, Any]
         List of AXNode objects or None on error
     """
     try:
-        result = await cdp_client.send("Accessibility.getFullAXTree")
+        result = await cdp_client.send(
+            "Accessibility.getFullAXTree",
+            {},
+            session_id=session_id,
+        )
         return result.get("nodes", [])
     except Exception as e:
         logger.error(f"Error capturing accessibility tree: {e}")

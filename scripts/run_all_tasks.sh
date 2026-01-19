@@ -6,14 +6,17 @@
 # 1. Verifies prerequisites (secrets, Docker, etc.)
 # 2. Builds all containers (full stack)
 # 3. Starts Ray head node (required for distributed Ray)
-# 4. For each task:
-#    a. Starts fresh Android emulator
-#    b. Waits for healthy
-#    c. Runs the task in ray-worker container (connected to Ray head)
-#    d. Stops Android emulator
-# 5. Cleans up at the end
+# 4. Starts Android emulator once
+# 5. For each task:
+#    a. Resets emulator via ADB userspace reboot (~10-15s) - FAST!
+#    b. Runs the task in ray-worker container (connected to Ray head)
+#    c. Falls back to container restart if userspace reboot fails
+# 6. Cleans up at the end
 #
 # IMPORTANT: Ray head is REQUIRED. The dashboard is available at http://localhost:8265
+#
+# PERFORMANCE: Uses ADB userspace reboot between tasks instead of full container
+# restart. This reduces reset time from ~60s to ~10-15s per task.
 #
 # Usage:
 #   ./scripts/run_all_tasks.sh [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild]
@@ -440,6 +443,77 @@ stop_emulator() {
     log_success "Emulator stopped"
 }
 
+# Reset Android emulator using ADB userspace reboot (FAST - ~10-15s)
+# This is much faster than full container restart (~60s)
+# Falls back to container restart if userspace reboot fails
+reset_emulator() {
+    log_info "Resetting Android emulator via userspace reboot..."
+
+    local adb_host="android-world:5555"
+    local cdp_host="android-world"
+    local cdp_port="9224"
+    local timeout_s=30
+
+    # Run userspace reboot from ray-worker container (which has ADB installed)
+    local reset_result=$(docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
+        -e RAY_ADDRESS=ray-head:6379 \
+        --no-deps \
+        ray-worker \
+        python3 -c "
+import asyncio
+from w8_rl.rollout.env_reset import userspace_reset_environment
+
+async def main():
+    success, metrics = await userspace_reset_environment(
+        adb_host='$adb_host',
+        cdp_host='$cdp_host',
+        cdp_port=$cdp_port,
+        userspace_reboot_timeout_s=$timeout_s,
+        browser_package='com.wootzapp.web',
+        browser_activity='com.aspect.chromium.ChromiumMain',
+        initial_url='about:blank',
+    )
+    if success:
+        print(f'OK: reset_time={metrics.reset_time_ms}ms, cdp_attempts={metrics.cdp_reconnect_attempts}')
+    else:
+        print(f'FAILED: reset_time={metrics.reset_time_ms}ms, userspace={metrics.userspace_reboot_success}, fallback={metrics.app_reset_fallback}')
+    return success
+
+result = asyncio.run(main())
+exit(0 if result else 1)
+" 2>&1)
+
+    local exit_code=$?
+
+    if [ $exit_code -eq 0 ] && echo "$reset_result" | grep -q "^OK:"; then
+        local reset_info=$(echo "$reset_result" | grep "^OK:" | tail -1)
+        log_success "Emulator reset via userspace reboot: $reset_info"
+
+        # Brief warmup for CDP after reset
+        sleep 5
+
+        # Verify CDP is accessible
+        if docker exec android-world curl -s http://localhost:9224/json/version | grep -q "Chrome/127"; then
+            log_success "CDP endpoint ready after reset"
+            return 0
+        else
+            log_warn "CDP not responding after userspace reboot, falling back to container restart"
+        fi
+    else
+        log_warn "Userspace reboot failed, falling back to container restart"
+        log_warn "Result: $reset_result"
+    fi
+
+    # Fallback: full container restart
+    log_info "Performing full container restart (fallback)..."
+    stop_emulator
+    if start_emulator; then
+        return 0
+    else
+        return 1
+    fi
+}
+
 # Run a single task
 run_task() {
     local task_id="$1"
@@ -518,12 +592,21 @@ main() {
     echo "$TASK_LIST" | while read t; do echo "  - $t"; done
     echo ""
 
-    # Step 4: Run each task
-    log_info "Step 4: Running tasks..."
+    # Step 4: Start emulator once (will reset between tasks)
+    log_info "Step 4: Starting Android emulator..."
+    if ! start_emulator; then
+        log_error "Failed to start Android emulator"
+        exit 1
+    fi
+    echo ""
+
+    # Step 5: Run each task
+    log_info "Step 5: Running tasks..."
 
     PASSED=0
     FAILED=0
     TASK_NUM=0
+    FIRST_TASK=true
 
     for task_id in $TASK_LIST; do
         TASK_NUM=$((TASK_NUM + 1))
@@ -532,11 +615,18 @@ main() {
         log_info "[$TASK_NUM/$TASK_COUNT] Processing $task_id"
         echo ""
 
-        # Start fresh emulator for this task
-        if ! start_emulator; then
-            log_error "Failed to start emulator for $task_id"
-            FAILED=$((FAILED + 1))
-            continue
+        # Reset emulator between tasks (except for the first task)
+        # Uses ADB userspace reboot (~10-15s) instead of container restart (~60s)
+        if [ "$FIRST_TASK" = true ]; then
+            FIRST_TASK=false
+            log_info "First task - emulator already fresh"
+        else
+            log_info "Resetting emulator for next task..."
+            if ! reset_emulator; then
+                log_error "Failed to reset emulator for $task_id"
+                FAILED=$((FAILED + 1))
+                continue
+            fi
         fi
 
         # Run the task
@@ -546,11 +636,8 @@ main() {
             FAILED=$((FAILED + 1))
         fi
 
-        # Stop emulator before next task
-        stop_emulator
-
         # Brief pause between tasks
-        sleep 5
+        sleep 2
     done
 
     # Summary

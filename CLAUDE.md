@@ -295,6 +295,52 @@ If you absolutely must use background (rare), IMMEDIATELY:
 
 ---
 
+## CRITICAL: Stand By Approved Plans - Don't Backtrack Without Evidence
+
+**When you have approved and started implementing a plan, DO NOT backtrack when questioned unless you can prove the plan is wrong with concrete evidence.**
+
+This is a strict rule:
+- **NEVER** immediately assume a plan is wrong when the user questions it
+- **ALWAYS** investigate why current behavior differs from intended behavior
+- **CHECK** if there's a workaround masking the bug (code working around missing functionality)
+- **VERIFY** with evidence before claiming a fix is "unnecessary"
+
+### Why This Matters
+
+1. **Plans are approved for a reason** - You analyzed the code and identified the issue
+2. **Workarounds mask bugs** - "It's working" may mean slower/wrong workaround is in use
+3. **Backtracking wastes time** - Implementing, backtracking, then re-implementing is inefficient
+4. **User trust** - Flip-flopping undermines confidence in your analysis
+
+### The Correct Response to Questions
+
+When the user questions a planned fix:
+
+```
+# WRONG - Immediate capitulation
+User: "If X wasn't working, how was Y running?"
+Assistant: "You're right, Fix X may be unnecessary..."
+
+# CORRECT - Investigate the discrepancy
+User: "If X wasn't working, how was Y running?"
+Assistant: "Good question. Let me investigate...
+- The intended behavior uses X
+- Current code has workaround Z that avoids X
+- This workaround is slower/suboptimal
+- Fix X enables the intended faster path"
+```
+
+### Past Mistake (2026-01-19)
+
+Plan identified: ADB not installed in ray-worker, but `env_reset.py` needs it for userspace reboot.
+User questioned: "If ADB wasn't there, how was SWE-bench running?"
+**WRONG response:** "Fix 4 may be unnecessary"
+**Actual situation:** `run_all_tasks.sh` was using slow container restarts as workaround. ADB enables the intended faster userspace reboot.
+
+**The plan was correct. The backtracking was wrong.**
+
+---
+
 ## CRITICAL: No Fake/Placeholder Values
 
 **NEVER use hardcoded or placeholder reward values.**

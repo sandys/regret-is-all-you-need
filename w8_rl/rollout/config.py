@@ -61,13 +61,15 @@ class RolloutConfig:
     # Backend selection
     backend: Literal["gemini", "local_vlm"] = "gemini"
 
-    # Workers per node
-    workers_per_node: int = 4
+    # Workers per node (default=1 for safe single_worker mode)
+    workers_per_node: int = 1
 
     # CDP isolation strategy for multiple workers per node
-    # - "single_worker": Each node has one EnvActor with exclusive browser access (requires workers_per_node=1)
-    # - "per_worker_tabs": Each EnvActor creates/owns a dedicated browser tab via CDP Target API (default)
-    cdp_isolation: Literal["single_worker", "per_worker_tabs"] = "per_worker_tabs"
+    # - "single_worker": Each node has one EnvActor with exclusive browser access (default, safe)
+    # - "per_worker_tabs": Each EnvActor creates/owns a dedicated browser tab via CDP Target API
+    # NOTE: per_worker_tabs mode shares emulator between workers. Userspace reboot in one worker
+    # would kill all workers. Use single_worker (default) unless you have per-worker sidecars.
+    cdp_isolation: Literal["single_worker", "per_worker_tabs"] = "single_worker"
 
     # InferenceRouter settings (WebGym-style: don't wait on stragglers)
     max_batch_size: int = 8
@@ -322,17 +324,17 @@ class RolloutConfig:
         parser.add_argument(
             "--workers-per-node",
             type=int,
-            default=4,
-            help="Number of EnvActors per node",
+            default=1,
+            help="Number of EnvActors per node (default=1 for safe single_worker mode)",
         )
         parser.add_argument(
             "--cdp-isolation",
             type=str,
             choices=["single_worker", "per_worker_tabs"],
-            default="per_worker_tabs",
+            default="single_worker",
             help=(
-                "CDP isolation strategy: 'single_worker' (one env per node, exclusive browser access) "
-                "or 'per_worker_tabs' (multiple envs share browser with dedicated tabs, default)"
+                "CDP isolation strategy: 'single_worker' (one env per node, exclusive browser access, default) "
+                "or 'per_worker_tabs' (multiple envs share browser with dedicated tabs)"
             ),
         )
 

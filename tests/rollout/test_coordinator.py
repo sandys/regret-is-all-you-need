@@ -154,7 +154,7 @@ class TestCoordinatorInitialization:
 
     def test_config_stored(self):
         """Coordinator stores config."""
-        config = RolloutConfig(workers_per_node=8)
+        config = RolloutConfig(workers_per_node=8, cdp_isolation="per_worker_tabs")
         coordinator = RolloutCoordinator(config)
 
         assert coordinator.config.workers_per_node == 8
@@ -193,7 +193,7 @@ class TestCoordinatorStart:
 
     def test_start_creates_envs(self):
         """start() creates EnvActors."""
-        config = RolloutConfig(workers_per_node=4)
+        config = RolloutConfig(workers_per_node=4, cdp_isolation="per_worker_tabs")
         coordinator = RolloutCoordinator(config)
 
         coordinator.start(["task1", "task2"])
@@ -238,7 +238,7 @@ class TestCoordinatorStart:
 
     def test_start_tracks_node_to_env_mapping(self):
         """start() tracks which envs are on which node."""
-        config = RolloutConfig(workers_per_node=2)
+        config = RolloutConfig(workers_per_node=2, cdp_isolation="per_worker_tabs")
         coordinator = RolloutCoordinator(config)
         coordinator.set_nodes([
             NodeInfo(node_id="node-A"),
@@ -257,7 +257,7 @@ class TestCoordinatorStart:
 
     def test_start_idempotent(self):
         """start() is idempotent."""
-        config = RolloutConfig(workers_per_node=2)
+        config = RolloutConfig(workers_per_node=2, cdp_isolation="per_worker_tabs")
         coordinator = RolloutCoordinator(config)
 
         coordinator.start(["task1"])
@@ -312,7 +312,7 @@ class TestEnvRetrieval:
 
     def test_get_env_actor(self):
         """get_env_actor returns correct actor."""
-        config = RolloutConfig(workers_per_node=2)
+        config = RolloutConfig(workers_per_node=2, cdp_isolation="per_worker_tabs")
         coordinator = RolloutCoordinator(config)
 
         coordinator.start(["task1"])
@@ -343,7 +343,7 @@ class TestEnvRetrieval:
 
     def test_get_node_for_env(self):
         """get_node_for_env returns correct node."""
-        config = RolloutConfig(workers_per_node=2)
+        config = RolloutConfig(workers_per_node=2, cdp_isolation="per_worker_tabs")
         coordinator = RolloutCoordinator(config)
 
         coordinator.start(["task1"])
@@ -357,7 +357,7 @@ class TestExplicitEnvIdMapping:
 
     def test_env_ids_match(self):
         """Env IDs in dict match actor's env_id."""
-        config = RolloutConfig(workers_per_node=4)
+        config = RolloutConfig(workers_per_node=4, cdp_isolation="per_worker_tabs")
         coordinator = RolloutCoordinator(config)
 
         coordinator.start(["task1"])
@@ -367,7 +367,7 @@ class TestExplicitEnvIdMapping:
 
     def test_env_ids_sequential(self):
         """Env IDs are sequential starting from 0."""
-        config = RolloutConfig(workers_per_node=3)
+        config = RolloutConfig(workers_per_node=3, cdp_isolation="per_worker_tabs")
         coordinator = RolloutCoordinator(config)
         coordinator.set_nodes([
             NodeInfo(node_id="node-A"),
@@ -405,7 +405,7 @@ class TestStats:
 
     def test_get_env_stats(self):
         """get_env_stats returns individual env stats."""
-        config = RolloutConfig(workers_per_node=2)
+        config = RolloutConfig(workers_per_node=2, cdp_isolation="per_worker_tabs")
         coordinator = RolloutCoordinator(config)
 
         coordinator.start(["task1"])
@@ -471,7 +471,7 @@ class TestMultiNodePlacement:
 
     def test_envs_distributed_across_nodes(self):
         """Envs are distributed across nodes."""
-        config = RolloutConfig(workers_per_node=2)
+        config = RolloutConfig(workers_per_node=2, cdp_isolation="per_worker_tabs")
         coordinator = RolloutCoordinator(config)
         coordinator.set_nodes([
             NodeInfo(node_id="node-A"),
