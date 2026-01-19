@@ -36,7 +36,10 @@ def create_actor(env_id: int = 0, **kwargs) -> EnvActorBase:
     }
     config_kwargs.update(kwargs)
     config = RolloutConfig(**config_kwargs)
-    return EnvActorBase(env_id=env_id, config=config)
+    actor = EnvActorBase(env_id=env_id, config=config)
+    # Initialize action_queue (normally done in async _run())
+    actor.action_queue = asyncio.Queue()
+    return actor
 
 
 def create_action(env_id: int, epoch: int, step_id: int,

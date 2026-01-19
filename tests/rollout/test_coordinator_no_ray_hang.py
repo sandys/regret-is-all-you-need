@@ -102,7 +102,7 @@ class TestNoRayAutoInit:
                 with patch.object(RolloutCoordinator, '_start_ray_mode', mock_start_ray_mode):
                     with patch.object(RolloutCoordinator, 'stop', mock_stop):
                         with patch.object(InferenceRouterBase, 'start', mock_router_start):
-                            config = RolloutConfig(workers_per_node=2)
+                            config = RolloutConfig(workers_per_node=2, cdp_isolation="per_worker_tabs")
                             coordinator = RolloutCoordinator(config)
 
                             # This should complete instantly with proper mocking

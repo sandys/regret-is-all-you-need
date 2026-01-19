@@ -155,7 +155,13 @@ class TestStateTransitions:
     @pytest.mark.asyncio
     async def test_start_episode_increments_epoch(self):
         """start_episode increments epoch."""
+        from unittest.mock import AsyncMock
+
         actor = create_actor()
+        # Mock CDP operations to avoid hanging
+        actor._reset_environment = AsyncMock()
+        actor._load_task = AsyncMock()
+        actor._produce_observation = AsyncMock()
         actor.state = EnvState.READY
         initial_epoch = actor.epoch
 
@@ -166,7 +172,13 @@ class TestStateTransitions:
     @pytest.mark.asyncio
     async def test_start_episode_resets_step_id(self):
         """start_episode resets step_id to 0."""
+        from unittest.mock import AsyncMock
+
         actor = create_actor()
+        # Mock CDP operations to avoid hanging
+        actor._reset_environment = AsyncMock()
+        actor._load_task = AsyncMock()
+        actor._produce_observation = AsyncMock()
         actor.state = EnvState.READY
         actor.step_id = 10
 

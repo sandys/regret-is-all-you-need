@@ -353,7 +353,7 @@ class TestAsyncProofIntegration:
         """
         from w8_rl.rollout.coordinator import RolloutCoordinator
 
-        config = RolloutConfig(workers_per_node=8)
+        config = RolloutConfig(workers_per_node=8, cdp_isolation="per_worker_tabs")
         coordinator = RolloutCoordinator(config)
 
         # Start with canary tasks
@@ -415,7 +415,7 @@ class TestAsyncProofIntegration:
         """
         from w8_rl.rollout.coordinator import RolloutCoordinator
 
-        config = RolloutConfig(workers_per_node=64)
+        config = RolloutConfig(workers_per_node=64, cdp_isolation="per_worker_tabs")
         coordinator = RolloutCoordinator(config)
 
         coordinator.start(["canary_click"] * 64)
@@ -465,6 +465,7 @@ class TestAsyncProofIntegration:
 
         config = RolloutConfig(
             workers_per_node=4,
+            cdp_isolation="per_worker_tabs",
             per_env_queue_size=2,  # Small queue to trigger backpressure
         )
         coordinator = RolloutCoordinator(config)

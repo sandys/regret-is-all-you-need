@@ -1328,6 +1328,55 @@ def test_no_stale_project_name_references():
 
 **Rule:** If you approved a plan, stand by it unless you can prove it's wrong with evidence. User questions should trigger investigation, not capitulation.
 
+### 30. Tests Using EnvActorBase Must Initialize action_queue (January 2026)
+
+**Issue:** Tests calling `receive_action()` on an `EnvActorBase` failed with `AttributeError: 'NoneType' object has no attribute 'put_nowait'`.
+
+**Root Cause:** `EnvActorBase.action_queue` is initialized to `None` in `__init__` and only set to an actual `asyncio.Queue` in the async `_run()` method. Tests that create actors directly and call `receive_action()` hit the None queue.
+
+**Fix:** Initialize `action_queue` after creating the test actor:
+```python
+actor = EnvActorBase(env_id=0, config=config)
+actor.action_queue = asyncio.Queue()  # Required for receive_action()
+```
+
+**Lint Rule Added:** `test_test_actor_initializes_action_queue` in `tests/lint/test_test_actor_initialization.py` catches tests that use `EnvActorBase` and `receive_action()` without initializing `action_queue`.
+
+### 31. Tests Calling start_episode() Must Mock CDP Operations (January 2026)
+
+**Issue:** Tests calling `actor.start_episode()` hung indefinitely waiting for CDP connection.
+
+**Root Cause:** `start_episode()` calls `_reset_environment()`, `_load_task()`, and `_produce_observation()` which do real CDP work. Without a CDP connection (or mocks), tests hang forever.
+
+**Fix:** Mock all CDP operations before calling `start_episode`:
+```python
+from unittest.mock import AsyncMock
+
+actor = create_actor()
+actor._reset_environment = AsyncMock()
+actor._load_task = AsyncMock()
+actor._produce_observation = AsyncMock()
+await actor.start_episode("task1", {})
+```
+
+**Lint Rule Added:** `test_start_episode_mocks_cdp_operations` catches tests that call `actor.start_episode()` without mocking the required CDP methods.
+
+### 32. Tests Using workers_per_node > 1 Must Set cdp_isolation (January 2026)
+
+**Issue:** Tests using `RolloutConfig(workers_per_node=2)` failed with `ValueError: workers_per_node > 1 requires cdp_isolation='per_worker_tabs'`.
+
+**Root Cause:** Config validation enforces that multi-worker setups use the `per_worker_tabs` CDP isolation mode for proper session ID routing.
+
+**Fix:** Always include `cdp_isolation` when using multiple workers:
+```python
+config = RolloutConfig(
+    workers_per_node=4,
+    cdp_isolation="per_worker_tabs",  # Required for workers_per_node > 1
+)
+```
+
+**Lint Rule Added:** `test_workers_per_node_requires_cdp_isolation` scans all test files for `RolloutConfig` calls with `workers_per_node > 1` but missing `cdp_isolation`.
+
 ### Summary
 - **Design2Code:** Fully functional with semantic rewards (when reference HTML available).
 - **Canary Tasks:** Fully functional (after workdir fix).
