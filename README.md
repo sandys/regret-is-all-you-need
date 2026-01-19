@@ -1377,6 +1377,38 @@ config = RolloutConfig(
 
 **Lint Rule Added:** `test_workers_per_node_requires_cdp_isolation` scans all test files for `RolloutConfig` calls with `workers_per_node > 1` but missing `cdp_isolation`.
 
+### 33. No Hardcoded Infrastructure URLs (January 2026)
+
+**Issue:** Brittle literals like `http://localhost:9224` creep into code and break when ports/hosts change.
+
+**Patterns Detected:**
+- `http://localhost:PORT` or `http://127.0.0.1:PORT`
+- `ws://localhost:PORT` (WebSocket URLs)
+- `postgresql://...@localhost/...` (database URLs)
+- Private IP addresses (`192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`)
+
+**Allowed Locations:**
+- Config files that define defaults (`w8_rl/rollout/config.py`, `w8_rl/config.py`)
+- Fallback patterns with config precedence (`self.config.url or "http://..."`)
+- Health checks in shell scripts (`curl http://localhost:8265/...`)
+
+**Fix:** Use config constants or environment variables:
+```python
+# Bad
+url = "http://localhost:9224"
+
+# Good - use config
+url = self.config.cdp_url
+
+# Good - fallback with config precedence
+url = self.config.url or os.environ.get("CDP_URL", "http://localhost:9224")
+```
+
+**Lint Rule Added:** `test_no_hardcoded_infrastructure_in_source` in `tests/lint/test_hardcoded_infrastructure.py` detects hardcoded URLs. When it fails, grep for the value to find the canonical constant:
+```bash
+rg "9224" w8_rl/
+```
+
 ### Summary
 - **Design2Code:** Fully functional with semantic rewards (when reference HTML available).
 - **Canary Tasks:** Fully functional (after workdir fix).
