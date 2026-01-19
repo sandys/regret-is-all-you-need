@@ -48,9 +48,9 @@
     "combined": 39.080000000000005
   },
   "timing": {
-    "start_time": "2026-01-19T11:14:24.154947",
-    "end_time": "2026-01-19T11:17:59.784656",
-    "duration_seconds": 215.629709
+    "start_time": "2026-01-19T11:28:44.597270",
+    "end_time": "2026-01-19T11:32:19.603366",
+    "duration_seconds": 215.006096
   },
   "instances": [
     {
@@ -68,7 +68,7 @@
           "temperature": 0.0,
           "patch_length": 0,
           "agent_iterations": null,
-          "agent_duration_seconds": 135.499525308609,
+          "agent_duration_seconds": 129.27892780303955,
           "agent_exit_reason": "unknown",
           "is_resolved": false,
           "combined_reward": 39.080000000000005,
@@ -76,8 +76,8 @@
             "instance_id": "django__django-10914",
             "attempt": 1,
             "temperature": 0.0,
-            "collection_timestamp": "2026-01-19T11:16:39.654700",
-            "collection_duration_seconds": 80.12810111045837,
+            "collection_timestamp": "2026-01-19T11:30:53.876487",
+            "collection_duration_seconds": 85.72409439086914,
             "is_design2code": false,
             "rewards": {
               "visual": 1.0,

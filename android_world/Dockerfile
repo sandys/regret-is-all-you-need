@@ -78,6 +78,16 @@ RUN yes | sdkmanager --licenses && \
     done && \
     echo "no" | avdmanager create avd --force --name "${EMULATOR_NAME}" --device "${EMULATOR_DEVICE}" --package "system-images;android-34;google_apis;x86_64"
 
+# Preserve a copy of the baked AVD so volumes can be rehydrated at runtime.
+RUN AVD_INI="$(find / -name "${EMULATOR_NAME}.ini" -print -quit)" && \
+    if [ -z "$AVD_INI" ]; then \
+        echo "AVD ini not found for ${EMULATOR_NAME}" >&2; \
+        exit 1; \
+    fi && \
+    AVD_HOME_DIR="$(dirname "$AVD_INI")" && \
+    mkdir -p /opt/avd-base && \
+    cp -a "${AVD_HOME_DIR}/." /opt/avd-base/
+
 #=============================
 # 4. Python Dependencies (Cached)
 #=============================

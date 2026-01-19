@@ -252,8 +252,15 @@ services:
       - BROWSER=wootzapp
       - CDP_PORT=9224
       - CDP_SOCKET_NAME=wootzapp_world_devtools
+      - EMULATOR_SNAPSHOT_ENABLE=1
+      - EMULATOR_SNAPSHOT_NAME=w8rl_clean
+      - ANDROID_AVD_HOME=/root/.android/avd
+      - ANDROID_SDK_HOME=/root/.android
     networks:
       - ray-w8-rl
+    volumes:
+      - android-dot-android:/root/.android
+      - android-emulator:/root/android_emulator
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9224/json/version"]
       interval: 30s
@@ -358,6 +365,11 @@ volumes:
   # Shared screenshot storage for InferenceRouter locality
   # All EnvActors write screenshots here; colocated InferenceRouter reads them
   rollout-screenshots:
+    driver: local
+  # Persist AVD data and emulator state for quickboot snapshots
+  android-dot-android:
+    driver: local
+  android-emulator:
     driver: local
 
 networks:

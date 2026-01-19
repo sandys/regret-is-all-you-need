@@ -20,15 +20,46 @@ function check_hardware_acceleration() {
 hw_accel_flag=$(check_hardware_acceleration)
 fast_flags="-no-audio -no-metrics -netfast -camera-back none -camera-front none"
 extra_flags="${EMULATOR_EXTRA_FLAGS:-}"
+snapshot_enable="${EMULATOR_SNAPSHOT_ENABLE:-1}"
+snapshot_name="${EMULATOR_SNAPSHOT_NAME:-w8rl_clean}"
+snapshot_after_install="${EMULATOR_SNAPSHOT_AFTER_INSTALL:-1}"
+snapshot_wait_timeout="${EMULATOR_SNAPSHOT_WAIT_TIMEOUT:-300}"
+avd_home="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+avd_dir="${avd_home}/${emulator_name}.avd"
+
+rehydrate_avd() {
+    if [ -f "${avd_home}/${emulator_name}.ini" ]; then
+        return 0
+    fi
+
+    if [ -d "/opt/avd-base" ]; then
+        echo "Rehydrating AVD definition into ${avd_home}"
+        mkdir -p "${avd_home}"
+        cp -a /opt/avd-base/. "${avd_home}/"
+    fi
+}
 
 # 1. Launch Emulator
 echo "Launching Emulator ($emulator_name)..."
+# Ensure the AVD definition exists even when snapshots are on a volume.
+rehydrate_avd
 # Safe kill of any prior emulator sessions without tripping -e/pipefail.
 adb devices | awk '/emulator/{print $1}' | while read -r emu_id; do
     [ -n "$emu_id" ] && adb -s "$emu_id" emu kill || true
 done
 
-options="@${emulator_name} -no-window -no-snapshot-load -no-snapshot-save -no-boot-anim -memory 2048 ${hw_accel_flag} -grpc 8554 ${fast_flags} ${extra_flags}"
+snapshot_flags="-no-snapshot-save"
+if [ "$snapshot_enable" -eq 1 ]; then
+    if [ -d "${avd_dir}/snapshots/${snapshot_name}" ]; then
+        echo "Using snapshot ${snapshot_name} from ${avd_dir}"
+        snapshot_flags="-snapshot ${snapshot_name} -no-snapshot-save"
+    else
+        echo "Snapshot ${snapshot_name} not found; allowing default snapshot save"
+        snapshot_flags=""
+    fi
+fi
+
+options="@${emulator_name} -no-window -no-boot-anim -memory 2048 ${hw_accel_flag} -grpc 8554 ${snapshot_flags} ${fast_flags} ${extra_flags}"
 
 emulator $options -gpu off &
 EMULATOR_PID=$!
@@ -68,6 +99,41 @@ echo "Disabling animations..."
 adb shell "settings put global window_animation_scale 0.0"
 adb shell "settings put global transition_animation_scale 0.0"
 adb shell "settings put global animator_duration_scale 0.0"
+
+save_snapshot() {
+    if [ "$snapshot_enable" -ne 1 ]; then
+        return 0
+    fi
+
+    if [ -d "${avd_dir}/snapshots/${snapshot_name}" ]; then
+        return 0
+    fi
+
+    local waited=0
+    if [ "$snapshot_after_install" -eq 1 ]; then
+        while [ ! -f "/tmp/install-apks-done" ] && [ $waited -lt "$snapshot_wait_timeout" ]; do
+            if [ -f "/tmp/install-apks-failed" ]; then
+                echo "Snapshot skipped: APK install failed"
+                return 0
+            fi
+            sleep 2
+            waited=$((waited + 2))
+        done
+    fi
+
+    local emu_serial
+    emu_serial=$(adb devices | awk '/emulator/{print $1; exit}')
+    if [ -z "$emu_serial" ]; then
+        echo "Snapshot skipped: no emulator serial found"
+        return 0
+    fi
+
+    echo "Saving snapshot ${snapshot_name} (serial: ${emu_serial})"
+    adb -s "$emu_serial" emu avd snapshot save "$snapshot_name" 2>/dev/null || \
+        echo "Snapshot save failed (continuing)"
+}
+
+save_snapshot &
 
 # NOTE: CDP setup (browser launch, adb forward, socat bridge) is now handled
 # by the cdp-bridge s6 service to ensure proper sequencing and health checks.
