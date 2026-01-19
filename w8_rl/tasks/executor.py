@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 def get_tasks_dir() -> Path:
     """Get the tasks directory path."""
-    env_dir = os.environ.get("SWE_RL_TASKS_DIR")
+    env_dir = os.environ.get("W8_RL_TASKS_DIR")
     if env_dir:
         return Path(env_dir)
     return Path(__file__).parent.parent.parent / "tasks"

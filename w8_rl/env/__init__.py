@@ -1,4 +1,4 @@
-"""Environment classes for SWE-RL."""
+"""Environment classes for W8-RL."""
 
 from .swe_bench_visual import SWEBenchVisualEnv
 

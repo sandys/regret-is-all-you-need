@@ -1,5 +1,5 @@
 """
-Configuration management for SWE-RL.
+Configuration management for W8-RL.
 
 Supports loading from environment variables and YAML config files.
 """
@@ -110,7 +110,7 @@ class CollectionConfig:
 @dataclass
 class Config:
     """
-    Main configuration for SWE-RL.
+    Main configuration for W8-RL.
 
     Can be loaded from environment variables or YAML files.
     """
@@ -183,7 +183,7 @@ class Config:
         """
         Load configuration from environment variables.
 
-        Environment variables are prefixed with SWE_RL_.
+        Environment variables are prefixed with W8_RL_.
 
         Returns:
             Config object
@@ -192,7 +192,7 @@ class Config:
 
         # LLM config (Gemini via Vertex AI)
         # Note: gcp_project is auto-extracted from credentials file in __post_init__
-        if model := os.getenv("SWE_RL_LLM_MODEL"):
+        if model := os.getenv("W8_RL_LLM_MODEL"):
             config.llm.model = model
 
         # CDP config
@@ -206,21 +206,21 @@ class Config:
             config.docker.network = network
 
         # Environment config
-        if max_steps := os.getenv("SWE_RL_MAX_STEPS"):
+        if max_steps := os.getenv("W8_RL_MAX_STEPS"):
             config.environment.max_steps = int(max_steps)
-        if timeout := os.getenv("SWE_RL_TIMEOUT"):
+        if timeout := os.getenv("W8_RL_TIMEOUT"):
             config.environment.timeout_seconds = int(timeout)
 
         # Reward config
-        if test_weight := os.getenv("SWE_RL_TEST_WEIGHT"):
+        if test_weight := os.getenv("W8_RL_TEST_WEIGHT"):
             config.reward.test_weight = float(test_weight)
 
         # Collection config
-        if output_dir := os.getenv("SWE_RL_TRAJECTORIES_DIR"):
+        if output_dir := os.getenv("W8_RL_TRAJECTORIES_DIR"):
             config.collection.output_dir = output_dir
 
         # Logging
-        if log_level := os.getenv("SWE_RL_LOG_LEVEL"):
+        if log_level := os.getenv("W8_RL_LOG_LEVEL"):
             config.log_level = log_level
 
         return config

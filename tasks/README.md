@@ -167,7 +167,7 @@ Results in `output/summary.json` track infrastructure vs agent success separatel
 The tasks directory location can be configured via:
 
 ```bash
-export SWE_RL_TASKS_DIR=/path/to/tasks
+export W8_RL_TASKS_DIR=/path/to/tasks
 ```
 
 Defaults to `./tasks/` relative to the project root.

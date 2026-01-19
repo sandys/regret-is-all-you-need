@@ -72,7 +72,7 @@ def cleanup_ray_actors():
             # Kill named actors
             for actor_name in ["trainer", "env_master"]:
                 try:
-                    actor = ray.get_actor(actor_name, namespace="skyrl")
+                    actor = ray.get_actor(actor_name, namespace=os.environ.get("RAY_NAMESPACE", "w8rl"))
                     ray.kill(actor)
                     logger.info(f"Killed actor: {actor_name}")
                 except Exception:
@@ -105,7 +105,7 @@ def main():
     parser.add_argument(
         "--tasks-dir",
         type=str,
-        default=os.environ.get("SWE_RL_TASKS_DIR", "/home/ray/app/tasks"),
+        default=os.environ.get("W8_RL_TASKS_DIR", "/home/ray/app/tasks"),
         help="Directory containing task folders",
     )
     parser.add_argument(
@@ -125,7 +125,7 @@ def main():
     parser.add_argument(
         "--ray-namespace",
         type=str,
-        default=os.environ.get("RAY_NAMESPACE", "skyrl"),
+        default=os.environ.get("RAY_NAMESPACE", "w8rl"),
         help="Ray namespace",
     )
     parser.add_argument(

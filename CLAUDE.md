@@ -1,4 +1,4 @@
-# SkyRL Project Preferences
+# W8-RL Project Preferences
 
 ## CRITICAL: PURE DOCKER-BASED EXECUTION IS MANDATORY
 
@@ -408,7 +408,7 @@ WootzApp reads flags from Chrome's path (not its own):
 This is mandatory for:
 - Distributed Ray cluster functionality
 - Ray dashboard visibility at http://localhost:8265
-- Ray metrics (skyrl_cdp_connected, skyrl_cdp_disconnects)
+- Ray metrics (w8rl_cdp_connected, w8rl_cdp_disconnects)
 
 The `run_all_tasks.sh` script automatically:
 1. Builds the full Docker stack
@@ -462,4 +462,57 @@ docker compose -f docker-compose.ray.yml --profile standalone ps
 docker compose -f docker-compose.ray.yml logs ray-head
 docker compose -f docker-compose.ray.yml logs ray-worker
 docker compose -f docker-compose.ray.yml logs android-world
+```
+
+---
+
+## Development Tools
+
+### Ripgrep (rg) is Available
+
+**Use `rg` instead of `grep` for faster, more powerful searches.**
+
+```bash
+# Search for pattern in all Python files
+rg "SWE_RL_" --type py
+
+# Search with context (3 lines before/after)
+rg -C3 "TASKS_DIR" --type py
+
+# Search in specific directory
+rg "docker_network" w8_rl/
+
+# List files containing pattern (like grep -l)
+rg -l "SWE_RL_" --type py
+
+# Case-insensitive search
+rg -i "swe-rl"
+
+# Search multiple file types
+rg "TASKS_DIR" --type py --type yaml
+
+# Exclude directories
+rg "import" --type py --glob '!tests/*'
+
+# Show only filenames and count
+rg -c "def test_" --type py
+```
+
+**Why ripgrep over grep:**
+1. **Faster** - 10-100x faster on large codebases
+2. **Smart defaults** - Respects .gitignore, skips binary files
+3. **Better regex** - Full Rust regex support
+4. **Colored output** - Easier to read results
+
+### After Bulk Renames
+
+When renaming project identifiers (like `swe-rl` → `w8-rl`), search for ALL variations:
+
+```bash
+# Search for all naming variations
+rg "swe.rl|swe_rl|SWE.RL|SWE_RL" --type py --type yaml --type toml
+rg "swe-rl" --type sh --type md
+
+# Verify no stale references remain
+rg "SWE_RL_" --type py  # Should return nothing after rename
 ```

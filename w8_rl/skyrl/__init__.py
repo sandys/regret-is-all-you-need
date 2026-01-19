@@ -1,7 +1,7 @@
 """
-SkyRL integration for SWE-RL.
+SkyRL integration for W8-RL.
 
-This module provides SkyRL-compatible wrappers for the SWE-RL visual
+This module provides SkyRL-compatible wrappers for the W8-RL visual
 reinforcement learning environment, enabling distributed training with
 Ray and the SkyRL training framework.
 

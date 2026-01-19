@@ -1,5 +1,5 @@
 # docker-compose.ray.yml
-# Ray cluster for SkyRL distributed rollout with visual rewards
+# Ray cluster for W8-RL distributed rollout with visual rewards
 #
 # Architecture (per ROLLOUT.md):
 #   - ray-head: Ray GCS + Dashboard (singleton)
@@ -57,7 +57,7 @@ services:
       - rollout-screenshots:/tmp/rollout/screenshots
     environment:
       - RAY_ADDRESS=auto
-      - RAY_NAMESPACE=skyrl
+      - RAY_NAMESPACE=w8rl
       - DOCKER_BUILDKIT=1
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
       - WANDB_API_KEY=${WANDB_API_KEY:-}
@@ -137,7 +137,7 @@ services:
       - rollout-screenshots:/tmp/rollout/screenshots  # Shared screenshot storage
     environment:
       - RAY_ADDRESS=ray-head:6379
-      - RAY_NAMESPACE=skyrl
+      - RAY_NAMESPACE=w8rl
       - DOCKER_NETWORK=ray-w8-rl
       - DOCKER_BUILDKIT=1
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
@@ -173,10 +173,10 @@ services:
       - ./output:/home/ray/app/output
       - ./secrets:/home/ray/app/secrets:ro
       # Mount source code for development (avoid rebuilding)
-      - ./w8_rl:/home/ray/ap./w8_rl:ro
+      - ./w8_rl:/home/ray/app/w8_rl:ro
     environment:
       - RAY_ADDRESS=ray-head:6379
-      - RAY_NAMESPACE=skyrl
+      - RAY_NAMESPACE=w8rl
       - CDP_URL=http://android-world:9224
       - ANDROID_CONTAINER=android-world
       - DOCKER_NETWORK=ray-w8-rl
@@ -213,7 +213,7 @@ services:
       - rollout-screenshots:/tmp/rollout/screenshots  # Shared screenshot storage for locality
     environment:
       - RAY_ADDRESS=ray-head:6379
-      - RAY_NAMESPACE=skyrl
+      - RAY_NAMESPACE=w8rl
       - CDP_URL=http://android-sidecar-0:9224
       - ANDROID_CONTAINER=android-sidecar-0
       - DOCKER_NETWORK=ray-w8-rl
@@ -287,7 +287,7 @@ services:
       - rollout-screenshots:/tmp/rollout/screenshots  # Shared screenshot storage for locality
     environment:
       - RAY_ADDRESS=ray-head:6379
-      - RAY_NAMESPACE=skyrl
+      - RAY_NAMESPACE=w8rl
       - CDP_URL=http://android-sidecar-1:9224
       - ANDROID_CONTAINER=android-sidecar-1
       - DOCKER_BUILDKIT=1

@@ -451,7 +451,7 @@ python -m w8_rl.rollout.coordinator_main --early-stop-policy dom_progress --dom-
 RolloutConfig(
     # Ray cluster settings
     ray_address=None,             # Ray cluster address (None = local mode)
-    ray_namespace="skyrl",        # Ray namespace for actor isolation
+    ray_namespace="w8rl",         # Ray namespace for actor isolation
     ray_dashboard_host="0.0.0.0", # Ray dashboard bind address
 
     # Backend configuration
@@ -1220,6 +1220,59 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worke
 **IMPORTANT:** Run these tests before any release. If any test fails, a regression has been introduced.
 
 **If coordinator tests hang:** Check `test_coordinator_no_ray_hang.py` - it will identify missing Ray mocks.
+
+### 14. Project Rename: swe-rl to w8-rl (BUGS FOUND - January 2026)
+
+**Issue:** After renaming the project from `swe-rl` to `w8-rl`, several subtle bugs were introduced that broke execution.
+
+**Bug 1: Environment Variable Mismatch**
+```
+# docker-compose.ray.yml set:
+W8_RL_TASKS_DIR=/home/ray/app/tasks
+
+# But Python code still read:
+os.environ.get("SWE_RL_TASKS_DIR")  # Returns None!
+```
+**Result:** `w8-rl execute` failed to find tasks, defaulting to wrong paths.
+
+**Bug 2: Mount Path Typo**
+```yaml
+# docker-compose.ray.yml had:
+- ./w8_rl:/home/ray/ap./w8_rl:ro  # Typo: 'ap.' instead of 'app'
+```
+**Result:** Source code wasn't mounted correctly, running stale code from image.
+
+**Root Cause:** Using `sed` for bulk renames without proper verification:
+```bash
+# Dangerous: sed -i 's/swe_rl/w8_rl/g' file
+# Can introduce typos when patterns overlap
+```
+
+**Fix:**
+1. Updated all `SWE_RL_*` env vars to `W8_RL_*` in Python code
+2. Fixed mount path typo
+3. Added verification tests to catch future mismatches
+
+**Prevention Tests Added:** `tests/openhands/test_code_quality.py`:
+```python
+def test_docker_compose_env_vars_match_python():
+    """Catches: Docker sets W8_RL_TASKS_DIR but Python reads SWE_RL_TASKS_DIR."""
+    # Verifies env vars in docker-compose match what Python reads
+
+def test_docker_compose_mount_paths_valid():
+    """Catches: Mount path typos like /home/ray/ap./w8_rl"""
+    # Checks for suspicious patterns in mount paths
+
+def test_no_stale_project_name_references():
+    """Catches: Leftover SWE_RL_* references after rename."""
+    # Scans critical files for old naming patterns
+```
+
+**Key Lesson:** After any bulk rename:
+1. Grep for ALL variations of the old name (hyphen, underscore, upper, lower)
+2. Check env vars separately (different pattern than module names)
+3. Verify docker-compose mounts and env vars match what code expects
+4. Run tests AFTER rebuild to catch runtime mismatches
 
 ### Summary
 - **Design2Code:** Fully functional with semantic rewards (when reference HTML available).

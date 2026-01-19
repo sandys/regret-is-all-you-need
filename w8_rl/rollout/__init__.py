@@ -1,5 +1,5 @@
 """
-Rollout system for SWE-RL.
+Rollout system for W8-RL.
 
 Implements WebGym-style async rollout with:
 - No step barriers: each env waits only on its own action

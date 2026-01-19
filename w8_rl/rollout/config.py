@@ -137,7 +137,7 @@ class RolloutConfig:
 
     # Ray configuration
     ray_address: Optional[str] = None  # None = auto-detect or start local
-    ray_namespace: str = "skyrl"
+    ray_namespace: str = "w8rl"
     ray_dashboard_host: str = "0.0.0.0"  # Dashboard binding
 
     def __post_init__(self):
@@ -552,7 +552,7 @@ class RolloutConfig:
         parser.add_argument(
             "--ray-namespace",
             type=str,
-            default="skyrl",
+            default="w8rl",
             help="Ray namespace for actor isolation",
         )
         parser.add_argument(

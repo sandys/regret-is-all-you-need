@@ -1,4 +1,4 @@
-"""Utility modules for SWE-RL."""
+"""Utility modules for W8-RL."""
 
 from .docker_labels import (
     COMPOSE_PROJECT,

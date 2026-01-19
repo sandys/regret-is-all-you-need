@@ -7,7 +7,7 @@ set -e
 #============================================
 
 echo "========================================"
-echo "SWE-RL Pre-flight Checks"
+echo "W8-RL Pre-flight Checks"
 echo "========================================"
 
 # Check WootzApp APK

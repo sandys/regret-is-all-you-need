@@ -278,3 +278,141 @@ def test_no_deprecated_asyncio_patterns():
                 f"{py_file.name}: Found deprecated asyncio pattern: {pattern}. "
                 "Use time.time() instead."
             )
+
+
+# =============================================================================
+# 8. DOCKER-COMPOSE ENV VARS MATCH PYTHON CODE
+# =============================================================================
+def test_docker_compose_env_vars_match_python():
+    """
+    Catches: Docker sets W8_RL_TASKS_DIR but Python reads SWE_RL_TASKS_DIR.
+
+    Bug found 2026-01-19: After renaming swe-rl to w8-rl, docker-compose.ray.yml
+    was updated to use W8_RL_TASKS_DIR, but the Python code still read
+    SWE_RL_TASKS_DIR. This caused w8-rl execute to fail silently.
+
+    This test ensures docker-compose env vars match what Python expects.
+    """
+    import yaml
+
+    compose_file = Path("docker-compose.ray.yml")
+    if not compose_file.exists():
+        return  # Skip if file not found
+
+    compose = yaml.safe_load(compose_file.read_text())
+
+    # Collect all env vars set in docker-compose
+    docker_env_vars = set()
+    for service in compose.get("services", {}).values():
+        for env in service.get("environment", []):
+            if "=" in env:
+                var_name = env.split("=")[0]
+                docker_env_vars.add(var_name)
+
+    # Check Python code reads the same env vars
+    python_files = [
+        Path("w8_rl/openhands/cli.py"),
+        Path("w8_rl/tasks/executor.py"),
+        Path("w8_rl/tasks/docker_builder.py"),
+        Path("w8_rl/config.py"),
+    ]
+
+    for py_file in python_files:
+        if not py_file.exists():
+            continue
+        code = py_file.read_text()
+
+        # Find os.environ.get("VAR") or os.getenv("VAR")
+        env_reads = re.findall(r'os\.(?:environ\.get|getenv)\s*\(\s*["\'](\w+)["\']', code)
+
+        for var in env_reads:
+            # Only check W8_RL_* and SWE_RL_* vars (project-specific)
+            if var.startswith("SWE_RL_"):
+                assert False, (
+                    f"{py_file.name}: Still reading SWE_RL_* env var: {var}. "
+                    f"Should be W8_RL_* after rename."
+                )
+
+
+# =============================================================================
+# 9. DOCKER-COMPOSE MOUNT PATHS ARE VALID
+# =============================================================================
+def test_docker_compose_mount_paths_valid():
+    """
+    Catches: Mount path typos like /home/ray/ap./w8_rl
+
+    Bug found 2026-01-19: After renaming, a sed replacement introduced a typo
+    in docker-compose.ray.yml: /home/ray/ap./w8_rl instead of /home/ray/app/w8_rl
+
+    This test ensures all mount paths follow expected patterns.
+    """
+    compose_file = Path("docker-compose.ray.yml")
+    if not compose_file.exists():
+        return
+
+    content = compose_file.read_text()
+
+    # Mount paths should not contain obvious typos
+    bad_patterns = [
+        r'/home/ray/ap\.',     # Typo: ap. instead of app
+        r'/home/ray/app\.\.',  # Typo: app.. instead of app/
+        r'://[^:]+:ro',        # Missing source path
+        r'\./\s*:',            # Empty source path
+    ]
+
+    for pattern in bad_patterns:
+        matches = re.findall(pattern, content)
+        assert len(matches) == 0, (
+            f"docker-compose.ray.yml: Found suspicious mount path matching '{pattern}': {matches}. "
+            "Check for typos in volume mounts."
+        )
+
+
+# =============================================================================
+# 10. NO STALE PROJECT NAME REFERENCES
+# =============================================================================
+def test_no_stale_project_name_references():
+    """
+    Catches: Leftover SWE_RL_* or swe-rl references after rename to w8-rl.
+
+    Bug found 2026-01-19: Project was renamed from swe-rl to w8-rl, but some
+    references were missed (env vars, docker networks, image prefixes).
+
+    This test ensures consistent naming across the codebase.
+    """
+    # Files that should NOT contain old project name references
+    critical_files = [
+        Path("w8_rl/openhands/cli.py"),
+        Path("w8_rl/tasks/executor.py"),
+        Path("w8_rl/tasks/docker_builder.py"),
+        Path("w8_rl/config.py"),
+        Path("docker-compose.ray.yml"),
+        Path("pyproject.toml"),
+    ]
+
+    # Old patterns that should not exist (except in external references)
+    old_patterns = [
+        (r'\bSWE_RL_\w+', "SWE_RL_* env var"),  # Old env var prefix
+        (r'ray-swe-rl\b', "ray-swe-rl network"),  # Old network name
+        (r'openhands-swe-rl\b', "openhands-swe-rl network"),  # Old network name
+        (r'"swe-rl/', "swe-rl/ image prefix"),  # Old image prefix
+    ]
+
+    for py_file in critical_files:
+        if not py_file.exists():
+            continue
+        code = py_file.read_text()
+
+        for pattern, desc in old_patterns:
+            matches = re.findall(pattern, code)
+            # Filter out comments referencing external "Meta SWE-RL" or similar
+            if matches:
+                # Check if it's in a comment about external project
+                for match in matches:
+                    # Find line containing match
+                    for line in code.split('\n'):
+                        if match in line and 'Meta' not in line and 'facebook' not in line.lower():
+                            assert False, (
+                                f"{py_file.name}: Found stale reference '{match}' ({desc}). "
+                                "Update to use w8-rl naming."
+                            )

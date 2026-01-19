@@ -49,7 +49,7 @@ async def run_test():
         max_steps=3,
         action_timeout_s=30,
         grpo_k=1,  # Single trajectory for testing
-        ray_namespace="skyrl-test",
+        ray_namespace="w8rl-test",
     )
 
     # Create coordinator
@@ -163,7 +163,7 @@ def main():
     # Check if Ray is initialized
     if not ray.is_initialized():
         ray.init(
-            namespace="skyrl-test",
+            namespace="w8rl-test",
             dashboard_host="0.0.0.0",
             ignore_reinit_error=True,
         )

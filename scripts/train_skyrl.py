@@ -110,7 +110,7 @@ def validate_environment():
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Train SWE-RL with SkyRL"
+        description="Train W8-RL with SkyRL"
     )
     parser.add_argument(
         "--config",
@@ -170,7 +170,7 @@ def main():
         from w8_rl.skyrl.generator import SWEBenchGenerator
         from w8_rl.skyrl.reward import RewardWeights
 
-        logger.info("SWE-RL SkyRL modules loaded")
+        logger.info("W8-RL SkyRL modules loaded")
 
         # Initialize generator with config
         generator_config = config.get("generator", {})

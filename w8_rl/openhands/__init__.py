@@ -1,5 +1,5 @@
 """
-OpenHands integration for SWE-RL.
+OpenHands integration for W8-RL.
 
 Provides real AI agent evaluation on SWE-bench with multi-signal rewards:
 - Visual (SSIM screenshot comparison)

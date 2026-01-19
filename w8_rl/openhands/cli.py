@@ -1,5 +1,5 @@
 """
-Command-line interface for SWE-RL with Build/Execute separation.
+Command-line interface for W8-RL with Build/Execute separation.
 
 Build Phase (create task directories):
     # Build from SWE-bench
@@ -889,7 +889,7 @@ def execute(task, run_all, limit, list_tasks, validate_tasks, check_env, build_i
     cdp_url = os.environ.get("CDP_URL", "http://android-world:9224")
     android_container = os.environ.get("ANDROID_CONTAINER", "android-world")
     docker_network = os.environ.get("DOCKER_NETWORK", "ray-w8-rl")
-    tasks_dir = os.environ.get("SWE_RL_TASKS_DIR")
+    tasks_dir = os.environ.get("W8_RL_TASKS_DIR")
 
     executor = TaskExecutor(
         tasks_dir=Path(tasks_dir) if tasks_dir else None,

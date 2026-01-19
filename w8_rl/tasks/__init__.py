@@ -1,4 +1,4 @@
-"""Task loading and management for SWE-RL."""
+"""Task loading and management for W8-RL."""
 
 from .task import Task
 from .swebench_loader import SWEBenchMultimodalLoader

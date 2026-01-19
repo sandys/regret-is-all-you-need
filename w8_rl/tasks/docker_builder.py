@@ -31,10 +31,10 @@ from ..utils.docker_labels import get_compose_labels, SERVICE_TASK_RUNNER
 
 logger = logging.getLogger(__name__)
 
-# Default tasks directory (can be overridden via SWE_RL_TASKS_DIR env var)
+# Default tasks directory (can be overridden via W8_RL_TASKS_DIR env var)
 def get_tasks_dir() -> Path:
     """Get the tasks directory path."""
-    env_dir = os.environ.get("SWE_RL_TASKS_DIR")
+    env_dir = os.environ.get("W8_RL_TASKS_DIR")
     if env_dir:
         return Path(env_dir)
     return Path(__file__).parent.parent.parent / "tasks"

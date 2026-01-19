@@ -1,5 +1,5 @@
 """
-Reward computation for SWE-RL / SkyRL.
+Reward computation for W8-RL / SkyRL.
 
 Multi-signal reward system combining:
 - Visual: SSIM screenshot similarity

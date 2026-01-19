@@ -254,12 +254,12 @@ class EnvActor:
 
             # Initialize Ray metrics for dashboard visibility
             self._cdp_connected_gauge = Gauge(
-                "skyrl_cdp_connected",
+                "w8rl_cdp_connected",
                 description="CDP connection status (1=connected, 0=disconnected)",
                 tag_keys=("env_id", "node_id"),
             )
             self._cdp_disconnect_counter = Counter(
-                "skyrl_cdp_disconnects",
+                "w8rl_cdp_disconnects",
                 description="Total CDP disconnections",
                 tag_keys=("env_id", "node_id"),
             )
