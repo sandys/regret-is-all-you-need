@@ -365,13 +365,15 @@ async def navigate_and_enable_chromiumrl(
         capture_*: Flags passed to ChromiumRL.enable
 
     Returns:
-        Session ID from ChromiumRL.enable
+        ChromiumRL session ID from ChromiumRL.enable
     """
     import asyncio
 
+    cdp_session_id = session_id
+
     # Step 1: Navigate first to WARM UP the renderer
     logger.info(f"Warming up renderer by navigating to {url}")
-    await cdp_client.send("Page.navigate", {"url": url}, session_id=session_id)
+    await cdp_client.send("Page.navigate", {"url": url}, session_id=cdp_session_id)
 
     # Step 2: Wait for page load and renderer to stabilize
     logger.debug(f"Waiting {wait_time}s for page load...")
@@ -379,22 +381,22 @@ async def navigate_and_enable_chromiumrl(
 
     # Step 3: NOW enable ChromiumRL - on the warmed-up renderer
     logger.info("Enabling ChromiumRL on warmed-up renderer")
-    session_id = await enable_chromiumrl_tracing(
+    chromiumrl_session_id = await enable_chromiumrl_tracing(
         cdp_client,
         capture_touch_traces=capture_touch_traces,
         capture_layout_timings=capture_layout_timings,
         capture_cls_attribution=capture_cls_attribution,
         capture_compositor_layers=capture_compositor_layers,
-        session_id=session_id,
+        session_id=cdp_session_id,
     )
-    logger.info(f"ChromiumRL enabled with session ID: {session_id}")
+    logger.info(f"ChromiumRL enabled with session ID: {chromiumrl_session_id}")
 
     # Step 4: Reload page - same origin = renderer reuse, hooks will fire with Enabled: 1
     logger.info("Reloading page to trigger hooks on enabled renderer")
-    await cdp_client.send("Page.reload", {}, session_id=session_id)
+    await cdp_client.send("Page.reload", {}, session_id=cdp_session_id)
     await asyncio.sleep(wait_time)
 
-    return session_id
+    return chromiumrl_session_id
 
 
 class ChromiumRLSignalCollectionError(Exception):

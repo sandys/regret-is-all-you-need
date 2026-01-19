@@ -163,8 +163,7 @@ class InferenceRouterBase:
         """
         self.scheduler.register_env(env_id)
         self._env_actor_handles[env_id] = actor_handle
-        print(f"InferenceRouter.register_actor: registered env {env_id}, total actor handles: {len(self._env_actor_handles)}", flush=True)
-        logger.debug(f"Router registered env {env_id} (Ray actor)")
+        logger.debug(f"Router registered env {env_id} (Ray actor), total handles: {len(self._env_actor_handles)}")
 
     def register_env(self, env_id: int, dispatcher: Callable[[ActionReady], None]) -> None:
         """
@@ -200,7 +199,7 @@ class InferenceRouterBase:
         Args:
             obs: ObsReady to submit
         """
-        print(f"InferenceRouter: received obs from env {obs.env_id}", flush=True)
+        logger.debug(f"Router received obs from env {obs.env_id}, epoch={obs.episode_epoch}, step={obs.step_id}")
 
         # Record timestamp for time_to_action calculation
         key = (obs.env_id, obs.episode_epoch, obs.step_id)
@@ -208,7 +207,7 @@ class InferenceRouterBase:
 
         # Fire-and-forget: don't care about return value
         accepted = self.scheduler.submit(obs)
-        print(f"InferenceRouter: obs accepted={accepted}, pending={self.scheduler.pending_count()}", flush=True)
+        logger.debug(f"Router obs accepted={accepted}, pending={self.scheduler.pending_count()}")
         if not accepted:
             # Clean up timestamp if dropped
             self._obs_timestamps.pop(key, None)
@@ -331,15 +330,25 @@ class InferenceRouterBase:
                 # This enables multi-node without shared filesystem (IMPALA/SEED-RL style)
                 batch = self._load_screenshot_bytes(batch)
 
-                async def call_actor():
+                # Use ray.wait with timeout instead of asyncio.wait_for + ray.get
+                # This properly cancels the task on timeout instead of leaving
+                # orphaned ray.get calls that accumulate and exhaust threadpool
+                def call_with_ray_timeout():
                     obj_ref = self.backend.infer.remote(batch)
-                    # Use asyncio.to_thread to avoid blocking the event loop
-                    return await asyncio.to_thread(ray.get, obj_ref)
+                    ready, not_ready = ray.wait(
+                        [obj_ref], timeout=self.config.backend_timeout_s
+                    )
+                    if ready:
+                        return ray.get(ready[0])
+                    else:
+                        # Cancel the Ray task to free resources
+                        try:
+                            ray.cancel(obj_ref, force=True)
+                        except Exception:
+                            pass  # Best effort cancellation
+                        raise asyncio.TimeoutError("Backend inference timed out")
 
-                actions = await asyncio.wait_for(
-                    call_actor(),
-                    timeout=self.config.backend_timeout_s,
-                )
+                actions = await asyncio.to_thread(call_with_ray_timeout)
             else:
                 # Plain PolicyBackend - direct async call (reads files locally)
                 actions = await asyncio.wait_for(
@@ -375,7 +384,7 @@ class InferenceRouterBase:
             action: ActionReady to dispatch
         """
         env_id = action.env_id
-        print(f"InferenceRouter._dispatch_action: env_id={env_id}, actor_handles={list(self._env_actor_handles.keys())}", flush=True)
+        logger.debug(f"Router dispatching action to env {env_id}")
 
         # Calculate time_to_action
         key = (action.env_id, action.episode_epoch, action.step_id)
@@ -387,16 +396,13 @@ class InferenceRouterBase:
 
         # Try Ray actor handle first
         actor_handle = self._env_actor_handles.get(env_id)
-        print(f"InferenceRouter._dispatch_action: actor_handle={actor_handle}", flush=True)
         if actor_handle is not None:
             try:
                 # Fire-and-forget Ray remote call
-                print(f"InferenceRouter._dispatch_action: calling receive_action.remote for env {env_id}", flush=True)
                 actor_handle.receive_action.remote(action)
-                print(f"InferenceRouter._dispatch_action: receive_action.remote called successfully", flush=True)
+                logger.debug(f"Router dispatched action to env {env_id} via Ray")
                 return
             except Exception as e:
-                print(f"InferenceRouter._dispatch_action: ERROR dispatching via Ray: {e}", flush=True)
                 logger.error(f"Error dispatching action via Ray to env {env_id}: {e}")
                 return
 
@@ -409,7 +415,6 @@ class InferenceRouterBase:
                 logger.error(f"Error dispatching action via callback to env {env_id}: {e}")
             return
 
-        print(f"InferenceRouter._dispatch_action: NO DISPATCHER for env {env_id}", flush=True)
         logger.warning(f"No dispatcher for env {env_id}")
 
     def get_state(self) -> RouterState:

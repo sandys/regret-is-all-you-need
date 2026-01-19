@@ -24,6 +24,7 @@ Ray Actor:
 
 import asyncio
 import base64
+import json
 import logging
 import time
 from dataclasses import dataclass, field
@@ -382,7 +383,10 @@ class EnvActorBase:
         Args:
             action: ActionReady from InferenceRouter
         """
-        print(f"EnvActor.receive_action: env_id={self.env_id}, action.epoch={action.episode_epoch}, my_epoch={self.epoch}, action.step={action.step_id}, my_step={self.step_id}, state={self.state}", flush=True)
+        logger.debug(
+            f"Env {self.env_id} receive_action: action.epoch={action.episode_epoch}, "
+            f"my_epoch={self.epoch}, action.step={action.step_id}, my_step={self.step_id}, state={self.state}"
+        )
 
         # Guard 1: Epoch mismatch (stale action from previous episode)
         if action.episode_epoch != self.epoch:
@@ -413,8 +417,10 @@ class EnvActorBase:
         # Accept action (AT-MOST-ONCE)
         self.action_received_for_step = True
         self.action_queue.put_nowait(action)
-        print(f"EnvActor.receive_action: ACCEPTED action for step {self.step_id}, queue size={self.action_queue.qsize()}", flush=True)
-        logger.debug(f"Env {self.env_id} received action for step {self.step_id}")
+        logger.debug(
+            f"Env {self.env_id} accepted action for step {self.step_id}, "
+            f"queue size={self.action_queue.qsize()}"
+        )
 
     async def _episode_loop(self) -> None:
         """
@@ -487,7 +493,7 @@ class EnvActorBase:
         # Submit observation via Ray (non-blocking)
         if self._router_handle is not None:
             # Ray remote call - fire and forget
-            print(f"EnvActor {self.env_id}: submitting obs to router", flush=True)
+            logger.debug(f"Env {self.env_id} submitting obs to router, step={self.step_id}")
             self._router_handle.submit_observation.remote(obs_ready)
 
         # Reset action flag for new step
@@ -1020,15 +1026,26 @@ class EnvActorBase:
             raise CDPDisconnectError("CDP not connected")
 
         serve_url = task_payload.get("serve_url")
+        serve_port = int(task_payload.get("serve_port", 8000))
         if not serve_url:
             # Default: task container running on standard port
             task_id = self.current_task_id
             if task_id:
                 # Convert task_id format (double underscore → hyphen)
                 container_name = task_id.replace("__", "-")
-                serve_url = f"http://{container_name}:8000"
+                serve_url = f"http://{container_name}:{serve_port}"
             else:
-                serve_url = "http://localhost:8000"
+                serve_url = f"http://localhost:{serve_port}"
+        else:
+            # Normalize relative visual_test_url paths (e.g., "/admin/") for SWE-bench
+            if serve_url.startswith("/"):
+                task_id = self.current_task_id
+                container_name = task_id.replace("__", "-") if task_id else "localhost"
+                serve_url = f"http://{container_name}:{serve_port}{serve_url}"
+            elif not serve_url.startswith(("http://", "https://")):
+                task_id = self.current_task_id
+                container_name = task_id.replace("__", "-") if task_id else "localhost"
+                serve_url = f"http://{container_name}:{serve_port}/{serve_url.lstrip('/')}"
 
         logger.info(f"Env {self.env_id} navigating to {serve_url}")
 
@@ -1105,10 +1122,20 @@ class EnvActorBase:
                 )
                 await self._op_dispatcher.submit_and_wait(op, timeout=30.0)
             elif action.type == ActionType.TYPE:
-                text = (action.text or "").replace("'", "\\'")
+                text = action.text or ""
+                encoded_text = json.dumps(text)
                 op = Operation(
                     op_type=OperationType.EXECUTE,
-                    payload={"js": f"document.activeElement.value = '{text}'"},
+                    payload={
+                        "js": (
+                            "const el = document.activeElement;"
+                            "if (el) {"
+                            f"el.value = {encoded_text};"
+                            "el.dispatchEvent(new Event('input', { bubbles: true }));"
+                            "el.dispatchEvent(new Event('change', { bubbles: true }));"
+                            "}"
+                        )
+                    },
                 )
                 await self._op_dispatcher.submit_and_wait(op, timeout=30.0)
             elif action.type == ActionType.SCROLL:

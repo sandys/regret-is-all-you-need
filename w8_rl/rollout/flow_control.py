@@ -164,37 +164,48 @@ class FairScheduler:
         """
         batch: List[ObsReady] = []
 
-        if not self.non_empty_envs:
+        if not self.non_empty_envs or max_size <= 0:
             return batch
 
-        # Convert to list for round-robin iteration
-        active_envs = list(self.non_empty_envs)
+        if not self._rr_order:
+            return batch
 
-        # Start from where we left off (fair round-robin)
-        for _ in range(len(active_envs)):
-            if len(batch) >= max_size:
-                break
+        start_index = self._rr_index % len(self._rr_order)
 
-            # Get next env in round-robin order
-            if self._rr_index >= len(active_envs):
-                self._rr_index = 0
+        while len(batch) < max_size and self.non_empty_envs:
+            collected_this_round = 0
 
-            if self._rr_index < len(active_envs):
-                env_id = active_envs[self._rr_index]
+            for offset in range(len(self._rr_order)):
+                if len(batch) >= max_size:
+                    break
+
+                idx = (start_index + offset) % len(self._rr_order)
+                env_id = self._rr_order[idx]
+                if env_id not in self.non_empty_envs:
+                    continue
+
                 queue = self.env_queues.get(env_id)
-
-                if queue and not queue.empty():
-                    try:
-                        obs = queue.get_nowait()
-                        batch.append(obs)
-                    except asyncio.QueueEmpty:
-                        pass
-
-                # Remove from non-empty if now empty
                 if queue is None or queue.empty():
                     self.non_empty_envs.discard(env_id)
+                    continue
 
-            self._rr_index += 1
+                try:
+                    obs = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    self.non_empty_envs.discard(env_id)
+                    continue
+
+                batch.append(obs)
+                collected_this_round += 1
+                if queue.empty():
+                    self.non_empty_envs.discard(env_id)
+
+            if collected_this_round == 0:
+                break
+
+            start_index = (start_index + 1) % len(self._rr_order)
+
+        self._rr_index = start_index
 
         if batch:
             self.metrics.record_batch(len(batch))

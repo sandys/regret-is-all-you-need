@@ -205,3 +205,37 @@ def test_adb_installed_in_ray_worker():
     """Issue #29: android-tools-adb must be installed in ray-worker image."""
     text = _read("Dockerfile.ray-worker")
     assert "android-tools-adb" in text, "android-tools-adb not installed in ray-worker"
+
+
+def test_no_print_in_hot_path():
+    """Issue #34: No print(..., flush=True) in hot-path code.
+
+    print() in hot paths (receive_action, submit_observation, inference loop)
+    will throttle throughput and flood logs under scale. Use logger.debug instead.
+    """
+    hot_path_files = [
+        "w8_rl/rollout/env_actor.py",
+        "w8_rl/rollout/inference_router.py",
+        "w8_rl/rollout/env_master.py",
+    ]
+
+    violations = []
+    for file_path in hot_path_files:
+        path = Path(file_path)
+        if not path.exists():
+            continue
+
+        text = _read(file_path)
+        for lineno, line in enumerate(text.splitlines(), 1):
+            # Skip comments
+            if line.strip().startswith("#"):
+                continue
+
+            # Check for print with flush=True (hot-path indicator)
+            if "print(" in line and "flush=True" in line:
+                violations.append(f"{file_path}:{lineno} {line.strip()}")
+
+    assert not violations, (
+        "Hot-path print() statements found (use logger.debug instead):\n"
+        + "\n".join(violations)
+    )

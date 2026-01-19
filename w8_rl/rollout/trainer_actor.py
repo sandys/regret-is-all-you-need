@@ -39,6 +39,7 @@ class Trajectory:
     total_reward: float = 0.0
     start_time: float = 0.0
     end_time: float = 0.0
+    advantage: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to dict."""
@@ -51,6 +52,7 @@ class Trajectory:
             "total_reward": self.total_reward,
             "start_time": self.start_time,
             "end_time": self.end_time,
+            "advantage": self.advantage,
         }
 
     @classmethod
@@ -218,9 +220,7 @@ class TrainerActorBase:
 
         # Add advantages to trajectories
         for i, traj in enumerate(trajs):
-            traj_dict = traj.to_dict()
-            traj_dict["advantage"] = advantages[i]
-            trajs[i] = traj
+            trajs[i].advantage = advantages[i]
 
         # Write to disk
         output_path = self.output_dir / f"{task_id}_{int(time.time())}.json"

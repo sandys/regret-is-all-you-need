@@ -6,6 +6,7 @@ Provides CDP reconnection with exponential backoff after reboot.
 """
 
 import asyncio
+import inspect
 import logging
 import time
 from dataclasses import dataclass, field
@@ -34,6 +35,11 @@ class UserspaceRebootFailed(Exception):
     """Raised when userspace reboot fails."""
 
     pass
+
+
+def _elapsed_ms(start_time: float) -> int:
+    """Return elapsed milliseconds with a minimum of 1ms."""
+    return max(1, int((time.monotonic() - start_time) * 1000))
 
 
 async def adb_shell(host: str, command: str, timeout_s: float = 30.0) -> str:
@@ -154,7 +160,7 @@ async def userspace_reboot(
             await asyncio.sleep(poll_interval_s)
 
             if await adb_is_online(adb_host, timeout_s=2.0):
-                metrics.reset_time_ms = int((time.monotonic() - start_time) * 1000)
+                metrics.reset_time_ms = _elapsed_ms(start_time)
                 metrics.userspace_reboot_success = True
                 logger.info(
                     f"Userspace reboot completed in {metrics.reset_time_ms}ms"
@@ -166,12 +172,12 @@ async def userspace_reboot(
         logger.warning(
             f"Userspace reboot timed out after {timeout_s}s"
         )
-        metrics.reset_time_ms = int((time.monotonic() - start_time) * 1000)
+        metrics.reset_time_ms = _elapsed_ms(start_time)
         return False, metrics
 
     except Exception as e:
         logger.error(f"Userspace reboot failed: {e}")
-        metrics.reset_time_ms = int((time.monotonic() - start_time) * 1000)
+        metrics.reset_time_ms = _elapsed_ms(start_time)
         return False, metrics
 
 
@@ -209,13 +215,13 @@ async def app_reset(
         # Clear app data
         await adb_shell(adb_host, f"pm clear {package}", timeout_s=timeout_s)
 
-        metrics.reset_time_ms = int((time.monotonic() - start_time) * 1000)
+        metrics.reset_time_ms = _elapsed_ms(start_time)
         logger.info(f"App reset completed in {metrics.reset_time_ms}ms")
         return True, metrics
 
     except Exception as e:
         logger.error(f"App reset failed: {e}")
-        metrics.reset_time_ms = int((time.monotonic() - start_time) * 1000)
+        metrics.reset_time_ms = _elapsed_ms(start_time)
         return False, metrics
 
 
@@ -292,7 +298,13 @@ async def reconnect_cdp(
 
         try:
             async with aiohttp.ClientSession() as session:
-                async with session.get(cdp_url, timeout=aiohttp.ClientTimeout(total=5.0)) as resp:
+                request_cm = session.get(
+                    cdp_url,
+                    timeout=aiohttp.ClientTimeout(total=5.0),
+                )
+                if inspect.isawaitable(request_cm):
+                    request_cm = await request_cm
+                async with request_cm as resp:
                     if resp.status == 200:
                         data = await resp.json()
                         logger.info(
@@ -363,7 +375,7 @@ async def reset_environment(
         total_metrics.app_reset_fallback = True
 
         if not success:
-            total_metrics.reset_time_ms = int((time.monotonic() - start_time) * 1000)
+            total_metrics.reset_time_ms = _elapsed_ms(start_time)
             return False, total_metrics
     else:
         total_metrics.userspace_reboot_success = True
@@ -377,7 +389,7 @@ async def reset_environment(
     )
 
     if not browser_started:
-        total_metrics.reset_time_ms = int((time.monotonic() - start_time) * 1000)
+        total_metrics.reset_time_ms = _elapsed_ms(start_time)
         return False, total_metrics
 
     # Reconnect CDP
@@ -389,7 +401,7 @@ async def reset_environment(
     )
 
     total_metrics.cdp_reconnect_attempts = cdp_metrics.cdp_reconnect_attempts
-    total_metrics.reset_time_ms = int((time.monotonic() - start_time) * 1000)
+    total_metrics.reset_time_ms = _elapsed_ms(start_time)
 
     if not cdp_success:
         return False, total_metrics

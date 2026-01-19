@@ -152,7 +152,13 @@ class TestCDPRecovery:
         actor._cdp = mock_cdp
         actor._connect_cdp = AsyncMock()
 
-        await actor._reset_environment()
+        with patch(
+            "w8_rl.rollout.env_actor.userspace_reset_environment",
+            new_callable=AsyncMock,
+            return_value=(True, Mock(reset_time_ms=10, cdp_reconnect_attempts=1,
+                                     userspace_reboot_success=True, app_reset_fallback=False)),
+        ):
+            await actor._reset_environment()
 
         # Should have closed existing CDP and reconnected
         # Note: _reset_environment now sets _cdp = None after close
@@ -320,15 +326,14 @@ class TestMetricsUnderFailure:
 
         assert actor.metrics.duplicate_actions == 1
 
-    def test_cdp_disconnect_metric(self):
+    @pytest.mark.asyncio
+    async def test_cdp_disconnect_metric(self):
         """CDP disconnects should be counted."""
         actor = create_actor(cdp_disconnect_threshold=10)
 
         # Simulate multiple disconnects
         for _ in range(3):
-            asyncio.get_event_loop().run_until_complete(
-                actor._handle_cdp_disconnect()
-            )
+            await actor._handle_cdp_disconnect()
 
         assert actor.metrics.cdp_disconnects == 3
 

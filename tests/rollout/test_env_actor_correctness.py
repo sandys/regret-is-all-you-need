@@ -122,16 +122,18 @@ class TestTerminateNotifiesMaster:
         assert call_kwargs is not None, "worker_ready.remote should have been called"
 
     @pytest.mark.asyncio
-    async def test_terminate_no_notify_if_degraded(self, running_env_actor):
-        """DEGRADED actors should not notify master."""
+    async def test_terminate_notifies_master_if_degraded(self, running_env_actor):
+        """DEGRADED actors should notify master with outcome=degraded."""
         from w8_rl.rollout.env_actor import EnvState
 
         running_env_actor.state = EnvState.DEGRADED
 
         await running_env_actor._terminate("error", "fatal")
 
-        # Should NOT call worker_ready when degraded
-        running_env_actor._master_handle.worker_ready.remote.assert_not_called()
+        running_env_actor._master_handle.worker_ready.remote.assert_called_once()
+        call = running_env_actor._master_handle.worker_ready.remote.call_args
+        assert call is not None
+        assert call.kwargs.get("outcome") == "degraded"
 
 
 # =============================================================================

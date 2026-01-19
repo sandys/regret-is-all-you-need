@@ -377,11 +377,23 @@ class RolloutCoordinator:
 
     def drain(self) -> None:
         """Drain the system (finish current tasks, no new dispatch)."""
+        if self._master_handle is not None:
+            try:
+                self._master_handle.drain.remote()
+                return
+            except Exception as e:
+                logger.warning(f"EnvMaster drain failed via Ray: {e}")
         if self.master:
             self.master.drain()
 
     def is_complete(self) -> bool:
         """Check if all tasks are complete."""
+        if self._master_handle is not None:
+            try:
+                return ray.get(self._master_handle.is_complete.remote())
+            except Exception as e:
+                logger.warning(f"EnvMaster is_complete failed via Ray: {e}")
+                return False
         if self.master:
             return self.master.is_complete()
         return False

@@ -5,6 +5,7 @@ Tests userspace reboot, CDP reconnect, and fallback mechanisms.
 """
 
 import asyncio
+import os
 import time
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -585,6 +586,10 @@ class TestIntegration:
 
     @pytest.mark.integration
     @pytest.mark.requires_emulator
+    @pytest.mark.skipif(
+        os.environ.get("W8_RL_RUN_EMULATOR_TESTS") != "1",
+        reason="requires emulator (set W8_RL_RUN_EMULATOR_TESTS=1 to enable)",
+    )
     @pytest.mark.asyncio
     async def test_userspace_reboot_timing(self):
         """Userspace reboot completes within 15s."""
@@ -600,6 +605,10 @@ class TestIntegration:
 
     @pytest.mark.integration
     @pytest.mark.requires_emulator
+    @pytest.mark.skipif(
+        os.environ.get("W8_RL_RUN_EMULATOR_TESTS") != "1",
+        reason="requires emulator (set W8_RL_RUN_EMULATOR_TESTS=1 to enable)",
+    )
     @pytest.mark.asyncio
     async def test_cdp_reconnect_after_reboot(self):
         """CDP reconnects successfully after userspace reboot."""

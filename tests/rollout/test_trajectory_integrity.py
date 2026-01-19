@@ -279,7 +279,8 @@ class TestTerminalInvariants:
 class TestEpochInvariants:
     """Tests for epoch correctness."""
 
-    def test_epoch_increments_per_episode(self):
+    @pytest.mark.asyncio
+    async def test_epoch_increments_per_episode(self):
         """Epoch must increment exactly once per new episode."""
         from unittest.mock import AsyncMock
 
@@ -293,19 +294,16 @@ class TestEpochInvariants:
 
         # Start first episode
         actor.state = EnvState.READY
-        asyncio.get_event_loop().run_until_complete(
-            actor.start_episode("task1", {})
-        )
+        await actor.start_episode("task1", {})
         assert actor.epoch == initial_epoch + 1
 
         # End and start another episode
         actor.state = EnvState.READY
-        asyncio.get_event_loop().run_until_complete(
-            actor.start_episode("task2", {})
-        )
+        await actor.start_episode("task2", {})
         assert actor.epoch == initial_epoch + 2
 
-    def test_epoch_resets_step_id(self):
+    @pytest.mark.asyncio
+    async def test_epoch_resets_step_id(self):
         """New episode must reset step_id to 0."""
         from unittest.mock import AsyncMock
 
@@ -317,9 +315,7 @@ class TestEpochInvariants:
         actor.step_id = 100  # Simulate mid-episode
         actor.state = EnvState.READY
 
-        asyncio.get_event_loop().run_until_complete(
-            actor.start_episode("task1", {})
-        )
+        await actor.start_episode("task1", {})
 
         assert actor.step_id == 0, "step_id should reset to 0 on new episode"
 

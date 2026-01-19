@@ -1409,6 +1409,49 @@ url = self.config.url or os.environ.get("CDP_URL", "http://localhost:9224")
 rg "9224" w8_rl/
 ```
 
+### 34. No print() in Hot-Path Code (January 2026)
+
+**Issue:** `print(..., flush=True)` calls in hot-path code (receive_action, submit_observation, inference loop) throttle throughput and flood logs under scale.
+
+**Root Cause:** `print()` with flush is synchronous I/O that blocks the event loop. At scale with many envs, this accumulates and degrades rollout speed.
+
+**Fix:** Replace with `logger.debug()` which is:
+1. Non-blocking (buffered)
+2. Configurable (can disable in production)
+3. Properly formatted with timestamps and context
+
+```python
+# Bad - blocks and floods
+print(f"EnvActor.receive_action: env={env_id}", flush=True)
+
+# Good - buffered logging
+logger.debug(f"Env {env_id} accepted action for step {step_id}")
+```
+
+**Lint Rule Added:** `test_no_print_in_hot_path` catches `print(..., flush=True)` in hot-path files (`env_actor.py`, `inference_router.py`, `env_master.py`).
+
+### 35. Backend Timeouts Must Cancel Ray Tasks (January 2026)
+
+**Issue:** `asyncio.wait_for` + `ray.get` leaves orphaned `ray.get` calls running when timeout fires, accumulating threads and degrading router throughput.
+
+**Root Cause:** `asyncio.wait_for` cancels the coroutine but `ray.get` in `asyncio.to_thread` continues running. Repeated timeouts exhaust the threadpool.
+
+**Fix:** Use `ray.wait` with timeout instead of `asyncio.wait_for` + `ray.get`:
+```python
+def call_with_ray_timeout():
+    obj_ref = backend.infer.remote(batch)
+    ready, not_ready = ray.wait([obj_ref], timeout=timeout_s)
+    if ready:
+        return ray.get(ready[0])
+    else:
+        ray.cancel(obj_ref, force=True)  # Clean up
+        raise asyncio.TimeoutError("Backend inference timed out")
+
+actions = await asyncio.to_thread(call_with_ray_timeout)
+```
+
+This properly cancels the Ray task on timeout instead of leaving orphaned calls.
+
 ### Summary
 - **Design2Code:** Fully functional with semantic rewards (when reference HTML available).
 - **Canary Tasks:** Fully functional (after workdir fix).

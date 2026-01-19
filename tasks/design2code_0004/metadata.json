@@ -7,7 +7,7 @@
   "serve_cmd": "python -m http.server 8000 --bind 0.0.0.0",
   "serve_port": 8000,
   "reference_image_path": "/home/ray/app/tasks/design2code_0004/reference.png",
-  "reference_html": "",
+  "reference_html_path": "",
   "category": "unknown",
   "task_type": "design2code"
 }

@@ -1,4 +1,5 @@
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -179,3 +180,108 @@ def test_cli_workers_per_node_default_static():
     text = Path("w8_rl/rollout/coordinator_main.py").read_text(encoding="utf-8")
     assert "--workers-per-node" in text, "CLI must expose --workers-per-node"
     assert "default=1" in text, "CLI --workers-per-node default must be 1"
+
+
+def test_coordinator_is_complete_queries_ray_master():
+    """Static check that is_complete uses Ray master handle when present."""
+    path = Path("w8_rl/rollout/coordinator.py")
+    tree = _load_ast(path)
+    cls = _find_class(tree, "RolloutCoordinator")
+    method = _find_method(cls, "is_complete")
+    src = ast.get_source_segment(path.read_text(encoding="utf-8"), method) or ""
+
+    assert "_master_handle" in src, "is_complete must check _master_handle"
+    assert "is_complete.remote" in src, "is_complete must query Ray EnvMaster"
+
+
+def test_env_actor_load_task_normalizes_relative_url():
+    """Static check that relative visual_test_url is normalized with host/port."""
+    path = Path("w8_rl/rollout/env_actor.py")
+    tree = _load_ast(path)
+    cls = _find_class(tree, "EnvActorBase")
+    method = _find_method(cls, "_load_task")
+    src = ast.get_source_segment(path.read_text(encoding="utf-8"), method) or ""
+
+    assert "serve_port" in src, "EnvActor._load_task must use serve_port"
+    assert "serve_url.startswith" in src, "EnvActor._load_task must normalize relative URLs"
+
+
+def test_env_actor_type_dispatches_input_events():
+    """Static check that TYPE action dispatches input/change events."""
+    path = Path("w8_rl/rollout/env_actor.py")
+    tree = _load_ast(path)
+    cls = _find_class(tree, "EnvActorBase")
+    method = _find_method(cls, "_apply_action")
+    src = ast.get_source_segment(path.read_text(encoding="utf-8"), method) or ""
+
+    assert "ActionType.TYPE" in src, "EnvActor._apply_action must handle TYPE"
+    assert "dispatchEvent" in src, "TYPE action must dispatch input/change events"
+
+
+def test_trainer_trajectory_advantage_persisted():
+    """Static check that GRPO advantages are persisted on trajectories."""
+    path = Path("w8_rl/rollout/trainer_actor.py")
+    tree = _load_ast(path)
+    cls = _find_class(tree, "Trajectory")
+    fields = _class_annassign_names(cls)
+    assert "advantage" in fields, "Trajectory must include advantage field"
+
+    to_dict = _find_method(cls, "to_dict")
+    src = ast.get_source_segment(path.read_text(encoding="utf-8"), to_dict) or ""
+    assert '"advantage"' in src, "Trajectory.to_dict must include advantage"
+
+
+def test_tasks_metadata_avoids_reference_html_key():
+    """Static check that task metadata uses reference_html_path, not reference_html."""
+    for metadata_path in Path("tasks").rglob("metadata.json"):
+        data = json.loads(metadata_path.read_text(encoding="utf-8"))
+        assert "reference_html" not in data, f"{metadata_path} uses deprecated reference_html key"
+
+
+def test_userspace_reboot_uses_elapsed_ms_helper():
+    """Static check that userspace_reboot uses _elapsed_ms for timing."""
+    path = Path("w8_rl/rollout/env_reset.py")
+    text = path.read_text(encoding="utf-8")
+    assert "_elapsed_ms" in text, "_elapsed_ms helper missing"
+    assert "userspace_reboot" in text and "_elapsed_ms(start_time)" in text, (
+        "userspace_reboot should use _elapsed_ms for reset_time_ms"
+    )
+
+
+def test_app_reset_uses_elapsed_ms_helper():
+    """Static check that app_reset uses _elapsed_ms for timing."""
+    text = Path("w8_rl/rollout/env_reset.py").read_text(encoding="utf-8")
+    assert "app_reset" in text and "_elapsed_ms(start_time)" in text, (
+        "app_reset should use _elapsed_ms for reset_time_ms"
+    )
+
+
+def test_reconnect_cdp_handles_awaitable_get():
+    """Static check that reconnect_cdp handles awaitable session.get."""
+    path = Path("w8_rl/rollout/env_reset.py")
+    tree = _load_ast(path)
+    fn = None
+    for node in tree.body:
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "reconnect_cdp":
+            fn = node
+            break
+    assert fn is not None, "reconnect_cdp not found"
+    src = ast.get_source_segment(path.read_text(encoding="utf-8"), fn) or ""
+    assert "isawaitable" in src, "reconnect_cdp must handle awaitable session.get"
+
+
+def test_env_actor_terminate_marks_degraded_outcome():
+    """Static check that EnvActor._terminate uses outcome='degraded' when needed."""
+    path = Path("w8_rl/rollout/env_actor.py")
+    tree = _load_ast(path)
+    cls = _find_class(tree, "EnvActorBase")
+    method = _find_method(cls, "_terminate")
+    src = ast.get_source_segment(path.read_text(encoding="utf-8"), method) or ""
+    assert "actual_outcome" in src, "EnvActor._terminate should compute actual_outcome"
+    assert "degraded" in src, "EnvActor._terminate should mention degraded outcome"
+
+
+def test_env_reset_integration_tests_are_gated():
+    """Static check that emulator integration tests are gated by env var."""
+    text = Path("tests/rollout/test_env_reset.py").read_text(encoding="utf-8")
+    assert "W8_RL_RUN_EMULATOR_TESTS" in text, "Integration tests must be gated by env var"
