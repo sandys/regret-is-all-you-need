@@ -18,6 +18,8 @@ function check_hardware_acceleration() {
 }
 
 hw_accel_flag=$(check_hardware_acceleration)
+fast_flags="-no-audio -no-metrics -netfast -camera-back none -camera-front none"
+extra_flags="${EMULATOR_EXTRA_FLAGS:-}"
 
 # 1. Launch Emulator
 echo "Launching Emulator ($emulator_name)..."
@@ -26,7 +28,7 @@ adb devices | awk '/emulator/{print $1}' | while read -r emu_id; do
     [ -n "$emu_id" ] && adb -s "$emu_id" emu kill || true
 done
 
-options="@${emulator_name} -no-window -no-snapshot-load -no-snapshot-save -no-boot-anim -memory 2048 ${hw_accel_flag} -grpc 8554"
+options="@${emulator_name} -no-window -no-snapshot-load -no-snapshot-save -no-boot-anim -memory 2048 ${hw_accel_flag} -grpc 8554 ${fast_flags} ${extra_flags}"
 
 emulator $options -gpu off &
 EMULATOR_PID=$!
