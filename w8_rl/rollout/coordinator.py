@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 import ray
+from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
 
 from w8_rl.rollout.config import RolloutConfig
 from w8_rl.rollout.env_actor import EnvActor, EnvState
@@ -293,11 +294,17 @@ class RolloutCoordinator:
                 backend_handle = shared_backend_handle
             else:
                 # Create per-node backend for LocalVLM (GPU locality)
+                # Use NodeAffinitySchedulingStrategy with soft=False for hard affinity
+                # This ensures backends FAIL if the target node is unavailable (rather than migrating)
                 backend_name = f"backend_{node_id}"
                 backend_handle = PolicyBackendActor.options(
                     name=backend_name,
                     namespace=self.config.ray_namespace,
                     lifetime="detached",
+                    scheduling_strategy=NodeAffinitySchedulingStrategy(
+                        node_id=node_id,
+                        soft=False,  # Hard constraint for GPU locality
+                    ),
                 ).remote(self.config, node_id)
                 self.backends[node_id] = backend_handle
                 logger.info(f"Created PolicyBackendActor '{backend_name}' for node {node_id}")

@@ -39,6 +39,7 @@ from PIL import Image
 from w8_rl.rollout.config import RolloutConfig
 from w8_rl.rollout.early_stop import EarlyStopPolicy, DefaultStopPolicy, DomProgressStopPolicy
 from w8_rl.browser.cdp_client import CDPClient, CDPConnectionError
+from w8_rl.rollout.env_reset import reset_environment as userspace_reset_environment
 from w8_rl.rollout.operation_queues import (
     OperationType,
     Operation,
@@ -143,6 +144,8 @@ class EnvActorBase:
         router_handle: Optional["ray.actor.ActorHandle"] = None,
         trainer_handle: Optional["ray.actor.ActorHandle"] = None,
         master_handle: Optional["ray.actor.ActorHandle"] = None,
+        cdp_url: Optional[str] = None,
+        adb_host: Optional[str] = None,
     ):
         """
         Initialize EnvActor.
@@ -153,9 +156,15 @@ class EnvActorBase:
             router_handle: Ray handle to InferenceRouter (for observations)
             trainer_handle: Ray handle to TrainerActor (for trajectories)
             master_handle: Ray handle to EnvMaster (for errors)
+            cdp_url: Per-env CDP URL (overrides config.cdp_url if provided)
+            adb_host: Per-env ADB host (overrides config.adb_host if provided)
         """
         self.env_id = env_id
         self.config = config
+
+        # Per-env CDP/ADB URLs (allow override from EnvMaster for multi-sidecar setups)
+        self._cdp_url = cdp_url or config.cdp_url
+        self._adb_host = adb_host or config.adb_host
 
         # Ray actor handles (replaces callbacks)
         self._router_handle = router_handle
@@ -222,6 +231,11 @@ class EnvActorBase:
 
         # CDP client (initialized in _connect_cdp)
         self._cdp: Optional[CDPClient] = None
+
+        # Per-worker tab isolation (for cdp_isolation="per_worker_tabs")
+        # When multiple EnvActors share a browser, each creates its own tab
+        self._target_id: Optional[str] = None
+        self._session_id: Optional[str] = None
 
     def get_env_id(self) -> int:
         """Get environment ID."""
@@ -749,7 +763,7 @@ class EnvActorBase:
 
     async def _connect_cdp(self) -> None:
         """Connect to browser via CDP."""
-        cdp_url = self.config.cdp_url
+        cdp_url = self._cdp_url
         logger.info(f"Env {self.env_id} connecting to CDP at {cdp_url}")
 
         self._cdp = CDPClient(
@@ -762,14 +776,43 @@ class EnvActorBase:
         if not await self._cdp.wait_for_ready(timeout=60.0):
             raise CDPConnectionError(f"CDP not ready at {cdp_url}")
 
-        # Clean up stale tabs before connecting
-        await self._cdp.cleanup_stale_tabs()
+        # Clean up stale tabs before connecting (only in single_worker mode)
+        if self.config.cdp_isolation == "single_worker":
+            await self._cdp.cleanup_stale_tabs()
 
         # Wait for new tab to register (Chrome needs time to update target list)
         await asyncio.sleep(1.0)
 
         # Connect to a page target
         await self._cdp.connect()
+
+        # Per-worker tabs mode: create a dedicated tab for this env
+        if self.config.cdp_isolation == "per_worker_tabs":
+            try:
+                # Create dedicated tab for this env
+                result = await self._cdp.send("Target.createTarget", {"url": "about:blank"})
+                self._target_id = result.get("targetId")
+
+                # Attach session to our tab
+                attach_result = await self._cdp.send("Target.attachToTarget", {
+                    "targetId": self._target_id,
+                    "flatten": True,
+                })
+                self._session_id = attach_result.get("sessionId")
+
+                logger.info(
+                    f"Env {self.env_id} created dedicated tab {self._target_id} "
+                    f"(session={self._session_id})"
+                )
+            except Exception as e:
+                logger.warning(f"Env {self.env_id} failed to create dedicated tab: {e}")
+                # Fall back to using the main tab
+                self._target_id = None
+                self._session_id = None
+        else:
+            # Single worker mode - use main tab
+            self._target_id = None
+            self._session_id = None
 
         # Set desktop viewport for SWE-bench tasks
         await self._cdp.set_desktop_mode(
@@ -785,22 +828,70 @@ class EnvActorBase:
 
     async def _reset_environment(self) -> None:
         """
-        Reset environment with userspace reboot.
+        Reset environment between episodes using userspace reboot.
 
-        For intra-episode recovery (e.g., CDP disconnect), we use userspace
-        reboot which is faster (~10-15s) than full container restart (~60s).
+        Uses userspace reboot (~10-15s) to fully clear all app state:
+        - Restarts Android userspace without kernel restart
+        - Clears all app state (browser tabs, memory, cached resources)
+        - Re-establishes CDP connection after reboot
+
+        This is mandatory for isolation between episodes per CLAUDE.md:
+        "The Android emulator MUST be restarted between every task"
+        Userspace reboot achieves the same isolation but faster than container restart.
         """
-        # Skip full reset in Ray mode (ADB not available from head node)
-        # Just ensure we have a CDP connection
-        # TODO: Re-enable userspace reboot when EnvActors run on worker nodes with ADB access
-        logger.info(f"Env {self.env_id} skipping userspace reboot (Ray mode)")
+        logger.info(f"Env {self.env_id} resetting for new episode via userspace reboot")
 
-        # If we already have a working CDP connection, keep it
+        # Close existing CDP connection before reboot
         if self._cdp is not None:
-            logger.debug(f"Env {self.env_id} reusing existing CDP connection")
-            return
+            try:
+                await self._cdp.close()
+            except Exception:
+                pass
+            self._cdp = None
 
-        # Otherwise, establish a new connection
+        # Parse CDP URL to get host and port
+        # URL format: ws://host:port/devtools/... or ws://host:port
+        cdp_url = self._cdp_url
+        try:
+            from urllib.parse import urlparse
+            parsed = urlparse(cdp_url)
+            cdp_host = parsed.hostname or "localhost"
+            cdp_port = parsed.port or 9224
+        except Exception:
+            cdp_host = "localhost"
+            cdp_port = 9224
+
+        # Get ADB host (format: host:port like "localhost:5555")
+        adb_host = self._adb_host or self.config.adb_host or "localhost:5555"
+
+        # Perform userspace reboot with fallback to app reset
+        success, metrics = await userspace_reset_environment(
+            adb_host=adb_host,
+            cdp_host=cdp_host,
+            cdp_port=cdp_port,
+            userspace_reboot_timeout_s=30.0,
+            cdp_reconnect_max_retries=self.config.cdp_reconnect_max_retries,
+            cdp_reconnect_base_delay_s=self.config.cdp_reconnect_base_delay_s,
+            browser_package="com.wootzapp.web",
+            browser_activity="com.aspect.chromium.ChromiumMain",
+            initial_url="about:blank",
+        )
+
+        if not success:
+            logger.error(
+                f"Env {self.env_id} reset failed after userspace reboot "
+                f"(took {metrics.reset_time_ms}ms, CDP attempts: {metrics.cdp_reconnect_attempts})"
+            )
+            raise CDPDisconnectError("Environment reset failed")
+
+        logger.info(
+            f"Env {self.env_id} reset completed in {metrics.reset_time_ms}ms "
+            f"(userspace_reboot={metrics.userspace_reboot_success}, "
+            f"app_reset_fallback={metrics.app_reset_fallback}, "
+            f"CDP attempts={metrics.cdp_reconnect_attempts})"
+        )
+
+        # Re-establish CDP connection after successful reboot
         await self._connect_cdp()
 
     async def _load_task(self, task_payload: Dict[str, Any]) -> None:
@@ -1065,10 +1156,25 @@ class EnvActorBase:
             logger.warning(f"Unknown operation type: {operation.op_type}")
             return {}
 
+    async def _cleanup_tab(self) -> None:
+        """Clean up owned tab on shutdown (for per_worker_tabs mode)."""
+        if self._target_id and self._cdp:
+            try:
+                await self._cdp.send("Target.closeTarget", {"targetId": self._target_id})
+                logger.debug(f"Env {self.env_id} closed dedicated tab {self._target_id}")
+            except Exception as e:
+                logger.warning(f"Env {self.env_id} tab cleanup failed: {e}")
+            finally:
+                self._target_id = None
+                self._session_id = None
+
     async def cleanup(self) -> None:
         """Clean up resources."""
         # Stop operation dispatcher
         self._op_dispatcher.stop()
+
+        # Clean up dedicated tab if in per_worker_tabs mode
+        await self._cleanup_tab()
 
         if self._cdp is not None:
             try:

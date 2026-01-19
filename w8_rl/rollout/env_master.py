@@ -16,6 +16,7 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Set, TYPE_CHECKING
 
 import ray
+from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
 
 from w8_rl.rollout.config import RolloutConfig
 from w8_rl.rollout.messages import EnvError, StartEpisode
@@ -189,6 +190,7 @@ class EnvMasterBase:
         Create placement group for a worker node.
 
         Ensures EnvActors and InferenceRouter are colocated for screenshot locality.
+        Uses node resource keys to pin bundles to the specific node.
 
         Args:
             node_id: Unique node identifier
@@ -197,8 +199,17 @@ class EnvMasterBase:
             PlacementGroup for the node
         """
         # Bundle layout: N EnvActors (0.5 CPU each) + 1 InferenceRouter (1 CPU)
+        # Include node resource key to pin bundles to this specific node
         workers_per_node = self.config.workers_per_node
-        bundles = [{"CPU": 0.5} for _ in range(workers_per_node)] + [{"CPU": 1}]
+        node_res = f"node:{node_id}"
+
+        # Each bundle requires a tiny amount of the node-specific resource to ensure
+        # bundles are placed on the correct node (not just colocated anywhere)
+        bundles = [
+            {"CPU": 0.5, node_res: 0.001} for _ in range(workers_per_node)
+        ] + [
+            {"CPU": 1, node_res: 0.001}
+        ]
 
         pg = ray.util.placement_group(bundles, strategy="STRICT_PACK")
         await pg.ready()
@@ -231,10 +242,16 @@ class EnvMasterBase:
         self._next_node_index += 1
 
         # Spawn router in last bundle (colocated with actors)
+        # Use NodeAffinitySchedulingStrategy with soft=False for hard affinity
+        # This ensures actors FAIL if the target node is unavailable (rather than migrating)
         router = InferenceRouter.options(
             name=f"router_node{node_index}",
             placement_group=pg,
             placement_group_bundle_index=workers_per_node,  # Last bundle
+            scheduling_strategy=NodeAffinitySchedulingStrategy(
+                node_id=node_id,
+                soft=False,  # Hard constraint - fail if node unavailable
+            ),
         ).remote(backend, self.config)
 
         self._node_routers[node_id] = router
@@ -261,16 +278,37 @@ class EnvMasterBase:
         for i in range(workers_per_node):
             env_id = self._next_env_id()
 
+            # Compute per-env CDP/ADB URLs for multi-sidecar setups
+            # Templates use: {node_index}, {slot}, {env_id}
+            cdp_url = None
+            adb_host = None
+            if self.config.cdp_url_template:
+                cdp_url = self.config.cdp_url_template.format(
+                    node_index=node_index, slot=i, env_id=env_id
+                )
+            if self.config.adb_host_template:
+                adb_host = self.config.adb_host_template.format(
+                    node_index=node_index, slot=i, env_id=env_id
+                )
+
+            # Use NodeAffinitySchedulingStrategy with soft=False for hard affinity
+            # This ensures actors FAIL if the target node is unavailable (rather than migrating)
             actor = EnvActor.options(
                 name=f"env_{env_id}",
                 placement_group=pg,
                 placement_group_bundle_index=i,
+                scheduling_strategy=NodeAffinitySchedulingStrategy(
+                    node_id=node_id,
+                    soft=False,  # Hard constraint - fail if node unavailable
+                ),
             ).remote(
                 env_id=env_id,
                 config=self.config,
                 router_handle=router,
                 trainer_handle=trainer_handle,
                 master_handle=master_handle,
+                cdp_url=cdp_url,
+                adb_host=adb_host,
             )
 
             # Register with router

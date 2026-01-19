@@ -64,6 +64,11 @@ class RolloutConfig:
     # Workers per node
     workers_per_node: int = 4
 
+    # CDP isolation strategy for multiple workers per node
+    # - "single_worker": Each node has one EnvActor with exclusive browser access (requires workers_per_node=1)
+    # - "per_worker_tabs": Each EnvActor creates/owns a dedicated browser tab via CDP Target API (default)
+    cdp_isolation: Literal["single_worker", "per_worker_tabs"] = "per_worker_tabs"
+
     # InferenceRouter settings (WebGym-style: don't wait on stragglers)
     max_batch_size: int = 8
     max_wait_ms: int = 200
@@ -127,10 +132,22 @@ class RolloutConfig:
     vllm_url: str = "http://localhost:8000"
 
     # CDP connection (android-sidecar container)
+    # For single_worker mode: use cdp_url directly
+    # For per_worker_tabs mode with multiple sidecars: use cdp_url_template
     cdp_url: str = "ws://android-sidecar-0:9224"
+
+    # CDP URL template for multi-sidecar setups (used when workers_per_node > 1)
+    # Placeholders: {node_index}, {slot}, {env_id}
+    # Example: "ws://android-sidecar-{node_index}-{slot}:9224"
+    cdp_url_template: Optional[str] = None
 
     # ADB host for userspace reboot (android-sidecar container)
     adb_host: str = "android-sidecar-0:5555"
+
+    # ADB host template for multi-sidecar setups (used when workers_per_node > 1)
+    # Placeholders: {node_index}, {slot}, {env_id}
+    # Example: "android-sidecar-{node_index}-{slot}:5555"
+    adb_host_template: Optional[str] = None
 
     # Flow control config
     flow_config: FlowConfig = field(default_factory=FlowConfig)
@@ -149,6 +166,16 @@ class RolloutConfig:
         if self.workers_per_node <= 0:
             raise ValueError(
                 f"workers_per_node must be > 0, got {self.workers_per_node}"
+            )
+        # CDP isolation validation
+        if self.cdp_isolation not in ("single_worker", "per_worker_tabs"):
+            raise ValueError(
+                f"cdp_isolation must be 'single_worker' or 'per_worker_tabs', got {self.cdp_isolation!r}"
+            )
+        if self.cdp_isolation == "single_worker" and self.workers_per_node > 1:
+            raise ValueError(
+                f"workers_per_node > 1 requires cdp_isolation='per_worker_tabs'. "
+                f"Set cdp_isolation='per_worker_tabs' or use workers_per_node=1."
             )
         if self.max_batch_size <= 0:
             raise ValueError(
@@ -297,6 +324,16 @@ class RolloutConfig:
             type=int,
             default=4,
             help="Number of EnvActors per node",
+        )
+        parser.add_argument(
+            "--cdp-isolation",
+            type=str,
+            choices=["single_worker", "per_worker_tabs"],
+            default="per_worker_tabs",
+            help=(
+                "CDP isolation strategy: 'single_worker' (one env per node, exclusive browser access) "
+                "or 'per_worker_tabs' (multiple envs share browser with dedicated tabs, default)"
+            ),
         )
 
         # InferenceRouter
@@ -519,7 +556,33 @@ class RolloutConfig:
             "--cdp-url",
             type=str,
             default=os.environ.get("CDP_URL", "ws://android-sidecar-0:9224"),
-            help="CDP WebSocket URL for browser connection",
+            help="CDP WebSocket URL for browser connection (single worker mode)",
+        )
+        parser.add_argument(
+            "--cdp-url-template",
+            type=str,
+            default=None,
+            help=(
+                "CDP URL template for multi-sidecar setups. "
+                "Placeholders: {node_index}, {slot}, {env_id}. "
+                "Example: ws://android-sidecar-{node_index}-{slot}:9224"
+            ),
+        )
+        parser.add_argument(
+            "--adb-host",
+            type=str,
+            default=os.environ.get("ADB_HOST", "android-sidecar-0:5555"),
+            help="ADB host for userspace reboot (single worker mode)",
+        )
+        parser.add_argument(
+            "--adb-host-template",
+            type=str,
+            default=None,
+            help=(
+                "ADB host template for multi-sidecar setups. "
+                "Placeholders: {node_index}, {slot}, {env_id}. "
+                "Example: android-sidecar-{node_index}-{slot}:5555"
+            ),
         )
 
         # Flow control
@@ -576,6 +639,7 @@ class RolloutConfig:
         return cls(
             backend=ns.backend,
             workers_per_node=ns.workers_per_node,
+            cdp_isolation=ns.cdp_isolation,
             max_batch_size=ns.max_batch_size,
             max_wait_ms=ns.max_wait_ms,
             backend_timeout_s=ns.backend_timeout_s,
@@ -611,6 +675,9 @@ class RolloutConfig:
             output_dir=ns.output_dir,
             vllm_url=ns.vllm_url,
             cdp_url=ns.cdp_url,
+            cdp_url_template=ns.cdp_url_template,
+            adb_host=ns.adb_host,
+            adb_host_template=ns.adb_host_template,
             flow_config=flow_config,
             ray_address=ns.ray_address,
             ray_namespace=ns.ray_namespace,
@@ -622,6 +689,7 @@ class RolloutConfig:
         return {
             "backend": self.backend,
             "workers_per_node": self.workers_per_node,
+            "cdp_isolation": self.cdp_isolation,
             "max_batch_size": self.max_batch_size,
             "max_wait_ms": self.max_wait_ms,
             "backend_timeout_s": self.backend_timeout_s,
@@ -659,6 +727,9 @@ class RolloutConfig:
             "trajectory_subdir": self.trajectory_subdir,
             "vllm_url": self.vllm_url,
             "cdp_url": self.cdp_url,
+            "cdp_url_template": self.cdp_url_template,
+            "adb_host": self.adb_host,
+            "adb_host_template": self.adb_host_template,
             "flow_config": {
                 "gemini_max_concurrent": self.flow_config.gemini_max_concurrent,
                 "gemini_rpm_limit": self.flow_config.gemini_rpm_limit,

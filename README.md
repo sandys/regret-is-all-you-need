@@ -248,7 +248,7 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worke
 ### CLI Validation
 
 ```bash
-# Verify all CLI args are present
+# Verify all CLI args are present (MUST run in container per CLAUDE.md)
 docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
     python -m w8_rl.rollout.coordinator_main --help
 
@@ -410,8 +410,9 @@ The rollout system uses pluggable schedulers for task selection, horizon enforce
 - **Hard** (rate < 0.2): 10% of samples, 32-step horizon
 
 ```bash
-# Use SHDS scheduler with bucketed horizons
-python -m w8_rl.rollout.coordinator_main --scheduler-type shds --horizon-policy bucketed
+# Use SHDS scheduler with bucketed horizons (MUST run in container per CLAUDE.md)
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    python -m w8_rl.rollout.coordinator_main --scheduler-type shds --horizon-policy bucketed
 ```
 
 ### Horizon Policies
@@ -422,11 +423,13 @@ python -m w8_rl.rollout.coordinator_main --scheduler-type shds --horizon-policy 
 | **BucketedHorizonPolicy** | Per-difficulty max_steps (easy=8, medium=16, hard=32) |
 
 ```bash
-# Fixed 32-step horizon
-python -m w8_rl.rollout.coordinator_main --horizon-policy fixed --max-steps 32
+# Fixed 32-step horizon (MUST run in container per CLAUDE.md)
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    python -m w8_rl.rollout.coordinator_main --horizon-policy fixed --max-steps 32
 
 # Bucketed horizon based on task difficulty
-python -m w8_rl.rollout.coordinator_main --horizon-policy bucketed \
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    python -m w8_rl.rollout.coordinator_main --horizon-policy bucketed \
     --bucket-horizons-easy 8 \
     --bucket-horizons-medium 16 \
     --bucket-horizons-hard 32
@@ -440,8 +443,9 @@ python -m w8_rl.rollout.coordinator_main --horizon-policy bucketed \
 | **DomProgressStopPolicy** | Also stops if DOM unchanged for N steps (patience=3) |
 
 ```bash
-# DOM progress early stopping (detects stuck agents)
-python -m w8_rl.rollout.coordinator_main --early-stop-policy dom_progress --dom-patience 3
+# DOM progress early stopping (detects stuck agents, MUST run in container per CLAUDE.md)
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    python -m w8_rl.rollout.coordinator_main --early-stop-policy dom_progress --dom-patience 3
 ```
 
 ### Configuration Reference
@@ -480,8 +484,9 @@ The Ray dashboard is available at `http://localhost:8265` when using `run_all_ta
 **Note:** Ray head is REQUIRED for execution. The `run_all_tasks.sh` script handles this automatically.
 
 ```bash
-# Specify dashboard bind address (default: 0.0.0.0)
-python -m w8_rl.rollout.coordinator_main --ray-dashboard-host 0.0.0.0
+# Specify dashboard bind address (default: 0.0.0.0, MUST run in container per CLAUDE.md)
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+    python -m w8_rl.rollout.coordinator_main --ray-dashboard-host 0.0.0.0
 ```
 
 ---
