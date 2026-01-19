@@ -3,25 +3,13 @@ exec 2>&1
 
 echo "[android_world] Waiting for emulator to be ready..."
 
-# Wait for adb to see the device and for boot to complete
-# We need to make sure adb is in path. budtmo puts it in PATH usually.
-# If not, we try to source common profiles or rely on Dockerfile env.
+source /app/docker_setup/adb_guard.sh
+ensure_adb_ready
 
-# Wait for device to appear in adb
-while ! adb devices | grep -q "device$"; do
-    echo "[android_world] Waiting for adb device..."
+DEVICE_READY_MARKER="/tmp/adb-device-ready"
+while [ ! -f "$DEVICE_READY_MARKER" ]; do
+    echo "[android_world] Waiting for emulator readiness marker..."
     sleep 2
-done
-
-# Wait for boot completion
-echo "[android_world] Device found. Waiting for boot completion..."
-boot_completed="0"
-while [ "$boot_completed" != "1" ]; do
-    boot_completed=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
-    if [ "$boot_completed" != "1" ]; then
-        echo "[android_world] Boot not completed yet ($boot_completed). Sleeping..."
-        sleep 2
-    fi
 done
 
 echo "[android_world] Emulator is ready!"

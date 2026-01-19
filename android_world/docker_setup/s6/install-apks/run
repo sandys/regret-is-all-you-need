@@ -3,6 +3,15 @@ exec 2>&1
 
 APK_DIR="/android/apks"
 MARKER_FILE="/tmp/install-apks-done"
+FAIL_MARKER="/tmp/install-apks-failed"
+
+BROWSER=${BROWSER:-chrome}
+REQUIRE_WOOTZAPP=0
+if echo "$BROWSER" | grep -qi "wootzapp"; then
+    REQUIRE_WOOTZAPP=1
+fi
+
+REQUIRED_PACKAGE="com.wootzapp.web"
 
 # Prevent re-running (s6-overlay v3 oneshot workaround)
 if [ -f "$MARKER_FILE" ]; then
@@ -12,14 +21,18 @@ fi
 
 echo "[install-apks] APK installation service starting..."
 
-# Wait for emulator to be fully booted
-echo "[install-apks] Waiting for emulator to boot..."
+source /app/docker_setup/adb_guard.sh
+ensure_adb_ready
+
+rm -f "$FAIL_MARKER"
+
+DEVICE_READY_MARKER="/tmp/adb-device-ready"
+echo "[install-apks] Waiting for emulator readiness marker..."
 timeout=300
 elapsed=0
 
 while [ $elapsed -lt $timeout ]; do
-    result=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
-    if [ "$result" == "1" ]; then
+    if [ -f "$DEVICE_READY_MARKER" ]; then
         echo "[install-apks] Emulator booted successfully"
         break
     fi
@@ -27,7 +40,7 @@ while [ $elapsed -lt $timeout ]; do
     elapsed=$((elapsed + 2))
 done
 
-if [ "$result" != "1" ]; then
+if [ ! -f "$DEVICE_READY_MARKER" ]; then
     echo "[install-apks] ERROR: Emulator did not boot within ${timeout}s"
     exit 1
 fi
@@ -37,6 +50,11 @@ sleep 5
 
 # Check if APK directory exists and has APKs
 if [ ! -d "$APK_DIR" ]; then
+    if [ "$REQUIRE_WOOTZAPP" -eq 1 ]; then
+        echo "[install-apks] ERROR: APK directory missing; WootzApp is required"
+        touch "$FAIL_MARKER"
+        exit 1
+    fi
     echo "[install-apks] No APK directory found at $APK_DIR, skipping"
     touch "$MARKER_FILE"
     echo "[install-apks] Marked as complete, sleeping indefinitely..."
@@ -45,6 +63,11 @@ fi
 
 apk_count=$(find "$APK_DIR" -name "*.apk" 2>/dev/null | wc -l)
 if [ "$apk_count" -eq 0 ]; then
+    if [ "$REQUIRE_WOOTZAPP" -eq 1 ]; then
+        echo "[install-apks] ERROR: No APK files found; WootzApp is required"
+        touch "$FAIL_MARKER"
+        exit 1
+    fi
     echo "[install-apks] No APK files found in $APK_DIR, skipping"
     touch "$MARKER_FILE"
     echo "[install-apks] Marked as complete, sleeping indefinitely..."
@@ -104,6 +127,14 @@ for dir in "$APK_DIR"/*/; do
 done
 
 echo "[install-apks] Installation complete: $installed succeeded, $failed failed"
+
+if [ "$REQUIRE_WOOTZAPP" -eq 1 ]; then
+    if ! adb shell "pm list packages $REQUIRED_PACKAGE" 2>/dev/null | grep -q "$REQUIRED_PACKAGE"; then
+        echo "[install-apks] ERROR: Required package $REQUIRED_PACKAGE is not installed"
+        touch "$FAIL_MARKER"
+        exit 1
+    fi
+fi
 
 # Mark as done to prevent re-running
 touch "$MARKER_FILE"

@@ -3,17 +3,30 @@
 # Configuration
 emulator_name=${EMULATOR_NAME}
 
+source /app/docker_setup/adb_guard.sh
+ensure_adb_ready
+
+DEVICE_READY_MARKER="/tmp/adb-device-ready"
+rm -f "$DEVICE_READY_MARKER"
+
 function check_hardware_acceleration() {
-    echo "-accel on"
+    if [ -e /dev/kvm ]; then
+        echo "-accel on"
+    else
+        echo "-accel off"
+    fi
 }
 
 hw_accel_flag=$(check_hardware_acceleration)
 
 # 1. Launch Emulator
 echo "Launching Emulator ($emulator_name)..."
-adb devices | grep emulator | cut -f1 | xargs -I {} adb -s "{}" emu kill
+# Safe kill of any prior emulator sessions without tripping -e/pipefail.
+adb devices | awk '/emulator/{print $1}' | while read -r emu_id; do
+    [ -n "$emu_id" ] && adb -s "$emu_id" emu kill || true
+done
 
-options="@${emulator_name} -no-window -no-snapshot -no-boot-anim -memory 2048 ${hw_accel_flag} -grpc 8554"
+options="@${emulator_name} -no-window -no-snapshot-load -no-snapshot-save -no-boot-anim -memory 2048 ${hw_accel_flag} -grpc 8554"
 
 emulator $options -gpu off &
 EMULATOR_PID=$!
@@ -26,12 +39,25 @@ start_time=$(date +%s)
 timeout=${EMULATOR_TIMEOUT:-300}
 
 while true; do
-    result=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+    if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+        echo "Emulator process exited before boot completed"
+        exit 1
+    fi
+
+    result=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
     
     if [ "$result" == "1" ]; then
+        touch "$DEVICE_READY_MARKER"
+        echo "Emulator boot complete - marker created (${DEVICE_READY_MARKER})"
         echo "Emulator is ready!"
         break
     fi
+
+    if [ $(( $(date +%s) - start_time )) -ge "$timeout" ]; then
+        echo "Emulator boot timeout after ${timeout}s"
+        exit 1
+    fi
+
     sleep 4
 done
 

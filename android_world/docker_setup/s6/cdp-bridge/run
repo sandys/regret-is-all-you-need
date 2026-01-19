@@ -50,6 +50,15 @@ esac
 log "Browser: $BROWSER_NAME ($BROWSER_PACKAGE)"
 log "CDP Socket: $CDP_SOCKET_NAME"
 
+source /app/docker_setup/adb_guard.sh
+ensure_adb_ready
+
+DEVICE_READY_MARKER="/tmp/adb-device-ready"
+while [ ! -f "$DEVICE_READY_MARKER" ]; do
+    log "Waiting for emulator readiness marker..."
+    sleep 2
+done
+
 # --- Verify browser is installed (fail-fast) ---
 verify_browser_installed() {
     log "Verifying $BROWSER_NAME is installed..."
@@ -110,6 +119,28 @@ wait_for_emulator() {
 }
 
 # --- Ensure browser is running with remote debugging ---
+detect_cdp_socket() {
+    local sockets
+    sockets=$(adb shell "cat /proc/net/unix" 2>/dev/null | awk '{print $8}' | sed 's/^@//' | grep -E 'devtools' | sort -u)
+
+    if [ -z "$sockets" ]; then
+        return 1
+    fi
+
+    if [ -n "${CDP_SOCKET_NAME:-}" ] && echo "$sockets" | grep -q "$CDP_SOCKET_NAME"; then
+        echo "$CDP_SOCKET_NAME"
+        return 0
+    fi
+
+    if echo "$sockets" | grep -q "chrome_devtools_remote"; then
+        echo "chrome_devtools_remote"
+        return 0
+    fi
+
+    echo "$sockets" | head -n1
+    return 0
+}
+
 ensure_browser() {
     log "Ensuring $BROWSER_NAME is launched with remote debugging..."
 
@@ -156,11 +187,16 @@ ensure_browser() {
     log "Waiting for browser to initialize..."
     sleep 8
 
-    # Verify socket exists
-    if adb shell "cat /proc/net/unix" 2>/dev/null | grep -q "$CDP_SOCKET_NAME"; then
-        log "DevTools socket '$CDP_SOCKET_NAME' confirmed"
-        return 0
-    fi
+    local detected_socket=""
+    for _ in $(seq 1 5); do
+        detected_socket=$(detect_cdp_socket || true)
+        if [ -n "$detected_socket" ]; then
+            CDP_SOCKET_NAME="$detected_socket"
+            log "DevTools socket detected: $CDP_SOCKET_NAME"
+            return 0
+        fi
+        sleep 2
+    done
 
     log "WARNING: DevTools socket not found"
     return 1
@@ -221,11 +257,16 @@ setup_cdp() {
 # --- Wait for APK installation to complete ---
 wait_for_apk_install() {
     local marker="/tmp/install-apks-done"
+    local fail_marker="/tmp/install-apks-failed"
     local max_wait=300
     local waited=0
 
     log "Waiting for APK installation to complete..."
     while [ ! -f "$marker" ] && [ $waited -lt $max_wait ]; do
+        if [ -f "$fail_marker" ]; then
+            log "ERROR: APK installation failed (marker $fail_marker present)"
+            return 1
+        fi
         sleep 2
         waited=$((waited + 2))
     done
@@ -233,6 +274,9 @@ wait_for_apk_install() {
     if [ -f "$marker" ]; then
         log "APK installation complete"
         return 0
+    elif [ -f "$fail_marker" ]; then
+        log "ERROR: APK installation failed (marker $fail_marker present)"
+        return 1
     else
         log "WARNING: APK installation did not complete within ${max_wait}s, continuing anyway..."
         return 0
@@ -244,7 +288,7 @@ log "CDP Bridge Service starting..."
 log "Browser selection: $BROWSER_NAME"
 
 wait_for_emulator || exit 1
-wait_for_apk_install
+wait_for_apk_install || exit 1
 verify_browser_installed || exit 1
 
 # Try to setup CDP with retries
