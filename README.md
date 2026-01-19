@@ -204,6 +204,12 @@ The script handles the complete execution flow:
 
 # Use official Design2Code evaluation
 ./scripts/run_all_tasks.sh --task design2code_0003 --design2code-official
+
+# Force cold boot (no AVD rehydrate, no snapshot, wipe data each run)
+./scripts/run_all_tasks.sh --task django__django-10914 --avd-cold-boot
+
+# Force AVD rehydrate + snapshot quickboot (default)
+./scripts/run_all_tasks.sh --task django__django-10914 --avd-rehydrate
 ```
 
 ### Docker Compose Profiles

@@ -19,7 +19,7 @@
 # restart. This reduces reset time from ~60s to ~10-15s per task.
 #
 # Usage:
-#   ./scripts/run_all_tasks.sh [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild]
+#   ./scripts/run_all_tasks.sh [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild] [--avd-rehydrate|--avd-cold-boot]
 #
 
 set -e
@@ -52,6 +52,7 @@ TASKS=""
 FORCE_REBUILD=""
 DESIGN2CODE_OFFICIAL=""
 MODEL=""
+AVD_MODE="rehydrate"
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -79,9 +80,17 @@ while [[ $# -gt 0 ]]; do
             MODEL="--model $2"
             shift 2
             ;;
+        --avd-rehydrate)
+            AVD_MODE="rehydrate"
+            shift
+            ;;
+        --avd-cold-boot)
+            AVD_MODE="cold"
+            shift
+            ;;
         *)
             echo "Unknown option: $1"
-            echo "Usage: $0 [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild] [--design2code-official] [--model MODEL]"
+            echo "Usage: $0 [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild] [--design2code-official] [--model MODEL] [--avd-rehydrate|--avd-cold-boot]"
             exit 1
             ;;
     esac
@@ -108,6 +117,20 @@ log_warn() {
 
 log_error() {
     echo -e "${RED}[ERROR]${NC} $1"
+}
+
+configure_avd_mode() {
+    if [ "$AVD_MODE" = "cold" ]; then
+        export EMULATOR_REHYDRATE_AVD=0
+        export EMULATOR_SNAPSHOT_ENABLE=0
+        export EMULATOR_WIPE_DATA=1
+        log_warn "AVD mode: cold boot (no rehydrate, no snapshot, wipe data)"
+    else
+        export EMULATOR_REHYDRATE_AVD=1
+        export EMULATOR_SNAPSHOT_ENABLE=1
+        export EMULATOR_WIPE_DATA=0
+        log_info "AVD mode: rehydrate + snapshot (fast quickboot if available)"
+    fi
 }
 
 # =============================================================================
@@ -358,12 +381,16 @@ cleanup() {
     log_success "Cleanup complete"
 }
 
-# Trap for cleanup on exit
+# Trap cleanup on exit or common termination signals.
+# SIGKILL cannot be trapped; stale cleanup still runs at next start.
 trap cleanup EXIT
+trap "log_warn \"Received termination signal; cleaning up...\"; cleanup; exit 1" SIGINT SIGTERM
 
 # Start Android emulator and wait for healthy
 start_emulator() {
     log_info "Starting Android emulator..."
+
+    configure_avd_mode
 
     # Remove any existing container first
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f android-world 2>/dev/null || true

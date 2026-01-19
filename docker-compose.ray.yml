@@ -252,8 +252,10 @@ services:
       - BROWSER=wootzapp
       - CDP_PORT=9224
       - CDP_SOCKET_NAME=wootzapp_world_devtools
-      - EMULATOR_SNAPSHOT_ENABLE=1
-      - EMULATOR_SNAPSHOT_NAME=w8rl_clean
+      - EMULATOR_SNAPSHOT_ENABLE=${EMULATOR_SNAPSHOT_ENABLE:-1}
+      - EMULATOR_SNAPSHOT_NAME=${EMULATOR_SNAPSHOT_NAME:-w8rl_clean}
+      - EMULATOR_REHYDRATE_AVD=${EMULATOR_REHYDRATE_AVD:-1}
+      - EMULATOR_WIPE_DATA=${EMULATOR_WIPE_DATA:-0}
       - ANDROID_AVD_HOME=/root/.android/avd
       - ANDROID_SDK_HOME=/root/.android
     networks:

@@ -24,10 +24,16 @@ snapshot_enable="${EMULATOR_SNAPSHOT_ENABLE:-1}"
 snapshot_name="${EMULATOR_SNAPSHOT_NAME:-w8rl_clean}"
 snapshot_after_install="${EMULATOR_SNAPSHOT_AFTER_INSTALL:-1}"
 snapshot_wait_timeout="${EMULATOR_SNAPSHOT_WAIT_TIMEOUT:-300}"
+rehydrate_enable="${EMULATOR_REHYDRATE_AVD:-1}"
+wipe_data="${EMULATOR_WIPE_DATA:-0}"
 avd_home="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
 avd_dir="${avd_home}/${emulator_name}.avd"
 
 rehydrate_avd() {
+    if [ "$rehydrate_enable" -ne 1 ]; then
+        return 0
+    fi
+
     if [ -f "${avd_home}/${emulator_name}.ini" ]; then
         return 0
     fi
@@ -43,13 +49,20 @@ rehydrate_avd() {
 echo "Launching Emulator ($emulator_name)..."
 # Ensure the AVD definition exists even when snapshots are on a volume.
 rehydrate_avd
+
+if [ "$rehydrate_enable" -ne 1 ] && [ ! -f "${avd_home}/${emulator_name}.ini" ]; then
+    echo "AVD definition missing and rehydration disabled. Enable EMULATOR_REHYDRATE_AVD or seed ${avd_home}."
+    exit 1
+fi
+
 # Safe kill of any prior emulator sessions without tripping -e/pipefail.
 adb devices | awk '/emulator/{print $1}' | while read -r emu_id; do
     [ -n "$emu_id" ] && adb -s "$emu_id" emu kill || true
 done
 
-snapshot_flags="-no-snapshot-save"
+snapshot_flags="-no-snapshot-save -no-snapshot-load"
 if [ "$snapshot_enable" -eq 1 ]; then
+    snapshot_flags="-no-snapshot-save"
     if [ -d "${avd_dir}/snapshots/${snapshot_name}" ]; then
         echo "Using snapshot ${snapshot_name} from ${avd_dir}"
         snapshot_flags="-snapshot ${snapshot_name} -no-snapshot-save"
@@ -59,7 +72,13 @@ if [ "$snapshot_enable" -eq 1 ]; then
     fi
 fi
 
-options="@${emulator_name} -no-window -no-boot-anim -memory 2048 ${hw_accel_flag} -grpc 8554 ${snapshot_flags} ${fast_flags} ${extra_flags}"
+wipe_flags=""
+if [ "$wipe_data" -eq 1 ]; then
+    echo "Cold boot enabled: wiping emulator data"
+    wipe_flags="-wipe-data"
+fi
+
+options="@${emulator_name} -no-window -no-boot-anim -memory 2048 ${hw_accel_flag} -grpc 8554 ${snapshot_flags} ${wipe_flags} ${fast_flags} ${extra_flags}"
 
 emulator $options -gpu off &
 EMULATOR_PID=$!
