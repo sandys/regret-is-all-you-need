@@ -47,16 +47,10 @@ class TestNoRayAutoInit:
         # Import here to trigger any module-level Ray usage
         from w8_rl.rollout.config import RolloutConfig
         from w8_rl.rollout.coordinator import RolloutCoordinator
-        from w8_rl.rollout.env_actor import EnvActor
-        from w8_rl.rollout.env_master import EnvMaster
-        from w8_rl.rollout.inference_router import InferenceRouter
-        from w8_rl.rollout.trainer_actor import TrainerActor
-
-        # Get underlying classes
-        EnvActorClass = EnvActor.__ray_actor_class__
-        EnvMasterClass = EnvMaster.__ray_actor_class__
-        InferenceRouterClass = InferenceRouter.__ray_actor_class__
-        TrainerActorClass = TrainerActor.__ray_actor_class__
+        from w8_rl.rollout.env_actor import EnvActorBase
+        from w8_rl.rollout.env_master import EnvMasterBase
+        from w8_rl.rollout.inference_router import InferenceRouterBase
+        from w8_rl.rollout.trainer_actor import TrainerActorBase
 
         # Mock all Ray entry points
         async def mock_connect_cdp(self):
@@ -69,9 +63,9 @@ class TestNoRayAutoInit:
             self._running = True
 
         def mock_start_ray_mode(self, task_list, task_payloads, nodes):
-            self.master = EnvMasterClass(self.config)
+            self.master = EnvMasterBase(self.config)
             self.master.load_tasks(task_list, task_payloads)
-            self.trainer = TrainerActorClass(self.config)
+            self.trainer = TrainerActorBase(self.config)
             env_id = 0
             for node in nodes:
                 node_id = node.node_id
@@ -79,10 +73,10 @@ class TestNoRayAutoInit:
                 backend = Mock()
                 backend.infer = AsyncMock(return_value=[])
                 self.backends[node_id] = backend
-                router = InferenceRouterClass(backend, self.config)
+                router = InferenceRouterBase(backend, self.config)
                 self.routers[node_id] = router
                 for _ in range(self.config.workers_per_node):
-                    env_actor = EnvActorClass(
+                    env_actor = EnvActorBase(
                         env_id=env_id,
                         config=self.config,
                         master_handle=None,
@@ -103,11 +97,11 @@ class TestNoRayAutoInit:
         # Set 5 second timeout - if Ray auto-init triggers, it takes 45+ seconds
         start_time = time.time()
 
-        with patch.object(EnvActorClass, '_connect_cdp', mock_connect_cdp):
+        with patch.object(EnvActorBase, '_connect_cdp', mock_connect_cdp):
             with patch.object(RolloutCoordinator, '_init_ray', mock_init_ray):
                 with patch.object(RolloutCoordinator, '_start_ray_mode', mock_start_ray_mode):
                     with patch.object(RolloutCoordinator, 'stop', mock_stop):
-                        with patch.object(InferenceRouterClass, 'start', mock_router_start):
+                        with patch.object(InferenceRouterBase, 'start', mock_router_start):
                             config = RolloutConfig(workers_per_node=2)
                             coordinator = RolloutCoordinator(config)
 

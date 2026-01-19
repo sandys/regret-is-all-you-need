@@ -24,14 +24,14 @@ class TestEpisodeLoopStartup:
 
     @pytest.fixture
     def env_actor(self):
-        """Create EnvActor with mocked dependencies."""
-        from w8_rl.rollout.env_actor import EnvActor
+        """Create EnvActorBase with mocked dependencies."""
+        from w8_rl.rollout.env_actor import EnvActorBase
         from w8_rl.rollout.config import RolloutConfig
 
         config = RolloutConfig()
 
         with patch('w8_rl.rollout.env_actor.CDPClient'):
-            actor = EnvActor(env_id=1, config=config)
+            actor = EnvActorBase(env_id=1, config=config)
             actor._master_handle = MagicMock()
             actor._connect_cdp = AsyncMock()
             actor._op_dispatcher = MagicMock()
@@ -87,14 +87,14 @@ class TestTerminateNotifiesMaster:
 
     @pytest.fixture
     def running_env_actor(self):
-        """Create EnvActor in ACTING state (mid-episode)."""
-        from w8_rl.rollout.env_actor import EnvActor, EnvState
+        """Create EnvActorBase in ACTING state (mid-episode)."""
+        from w8_rl.rollout.env_actor import EnvActorBase, EnvState
         from w8_rl.rollout.config import RolloutConfig
 
         config = RolloutConfig()
 
         with patch('w8_rl.rollout.env_actor.CDPClient'):
-            actor = EnvActor(env_id=1, config=config)
+            actor = EnvActorBase(env_id=1, config=config)
             actor._master_handle = MagicMock()
             actor._trainer_handle = None
             actor.state = EnvState.ACTING  # ACTING = currently processing action
@@ -142,14 +142,14 @@ class TestScrollSemantics:
 
     @pytest.fixture
     def env_actor(self):
-        """Create EnvActor with mocked dispatcher."""
-        from w8_rl.rollout.env_actor import EnvActor
+        """Create EnvActorBase with mocked dispatcher."""
+        from w8_rl.rollout.env_actor import EnvActorBase
         from w8_rl.rollout.config import RolloutConfig
 
         config = RolloutConfig()
 
         with patch('w8_rl.rollout.env_actor.CDPClient'):
-            actor = EnvActor(env_id=1, config=config)
+            actor = EnvActorBase(env_id=1, config=config)
             actor._cdp = MagicMock()
             actor._op_dispatcher = MagicMock()
             actor._op_dispatcher.submit_and_wait = AsyncMock(return_value={})
@@ -231,14 +231,14 @@ class TestTransitionObservationAlignment:
 
     @pytest.fixture
     def env_actor(self):
-        """Create EnvActor with tracked observations."""
-        from w8_rl.rollout.env_actor import EnvActor
+        """Create EnvActorBase with tracked observations."""
+        from w8_rl.rollout.env_actor import EnvActorBase
         from w8_rl.rollout.config import RolloutConfig
 
         config = RolloutConfig()
 
         with patch('w8_rl.rollout.env_actor.CDPClient'):
-            actor = EnvActor(env_id=1, config=config)
+            actor = EnvActorBase(env_id=1, config=config)
             actor._cdp = MagicMock()
             actor.transitions = []
             actor.epoch = 1
@@ -358,14 +358,14 @@ class TestNodeIdSet:
 
     @pytest.fixture
     def env_actor(self):
-        """Create EnvActor with mocked dependencies."""
-        from w8_rl.rollout.env_actor import EnvActor
+        """Create EnvActorBase with mocked dependencies."""
+        from w8_rl.rollout.env_actor import EnvActorBase
         from w8_rl.rollout.config import RolloutConfig
 
         config = RolloutConfig()
 
         with patch('w8_rl.rollout.env_actor.CDPClient'):
-            actor = EnvActor(env_id=1, config=config)
+            actor = EnvActorBase(env_id=1, config=config)
             actor._master_handle = MagicMock()
             actor._connect_cdp = AsyncMock()
             actor._op_dispatcher = MagicMock()

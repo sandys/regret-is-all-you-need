@@ -116,10 +116,12 @@ class EarlyTerminationSignal(Exception):
         super().__init__(reason)
 
 
-@ray.remote(num_cpus=0.5, max_restarts=3, max_task_retries=2, max_concurrency=10)
-class EnvActor:
+class EnvActorBase:
     """
-    Ray Actor for environment interaction with 8-state machine.
+    Base class for environment actor with 8-state machine.
+
+    This base class contains all the implementation logic and can be
+    instantiated directly for testing without Ray.
 
     Manages a single environment instance:
     - Connects to emulator/browser via CDP
@@ -127,12 +129,7 @@ class EnvActor:
     - Executes actions
     - Collects trajectory data
 
-    Ray Configuration:
-    - num_cpus=0.5: Allow 2 actors per CPU core
-    - max_restarts=3: Auto-restart on actor failures
-    - max_task_retries=2: Retry failed method calls
-
-    Placement:
+    Placement (in Ray mode):
     - Must be colocated with InferenceRouter via placement group
     - This ensures screenshot locality (files readable by router)
 
@@ -1136,3 +1133,18 @@ class EnvActor:
         """
         logger.info(f"Env {self.env_id} injecting CDP disconnect")
         asyncio.create_task(self._handle_cdp_disconnect())
+
+
+@ray.remote(num_cpus=0.5, max_restarts=3, max_task_retries=2, max_concurrency=10)
+class EnvActor(EnvActorBase):
+    """
+    Ray Actor wrapper for EnvActorBase.
+
+    Ray Configuration:
+    - num_cpus=0.5: Allow 2 actors per CPU core
+    - max_restarts=3: Auto-restart on actor failures
+    - max_task_retries=2: Retry failed method calls
+
+    Use EnvActorBase directly for testing without Ray.
+    """
+    pass

@@ -86,16 +86,14 @@ class RouterMetrics:
         return sorted_times[min(idx, len(sorted_times) - 1)]
 
 
-@ray.remote(num_cpus=1)
-class InferenceRouter:
+class InferenceRouterBase:
     """
-    Per-node Ray Actor that routes observations to inference and actions back to envs.
+    Base class for inference router that routes observations to inference and actions back to envs.
 
-    Ray Configuration:
-    - num_cpus=1: Full CPU for inference coordination
-    - Must be colocated with EnvActors via placement group
+    This base class contains all the implementation logic and can be
+    instantiated directly for testing without Ray.
 
-    LOCALITY CONSTRAINT:
+    LOCALITY CONSTRAINT (in Ray mode):
     This actor reads screenshot files from local filesystem. It MUST be
     colocated with EnvActors via Ray placement group to ensure file access.
 
@@ -435,6 +433,20 @@ class InferenceRouter:
             "time_to_action_p95_ms": self.metrics.get_p95_time_to_action(),
             "scheduler_stats": self.scheduler.get_stats(),
         }
+
+
+@ray.remote(num_cpus=1)
+class InferenceRouter(InferenceRouterBase):
+    """
+    Ray Actor wrapper for InferenceRouterBase.
+
+    Ray Configuration:
+    - num_cpus=1: Full CPU for inference coordination
+    - Must be colocated with EnvActors via placement group
+
+    Use InferenceRouterBase directly for testing without Ray.
+    """
+    pass
 
 
 # Ray-compatible version for actual deployment

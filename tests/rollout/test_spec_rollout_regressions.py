@@ -205,13 +205,11 @@ class TestDegradedEnvSlotRelease:
 
     def test_degraded_outcome_releases_busy_slot(self):
         """worker_ready with outcome='degraded' must release the busy slot."""
-        from w8_rl.rollout.env_master import EnvMaster as EnvMasterActor
+        from w8_rl.rollout.env_master import EnvMasterBase
         from w8_rl.rollout.config import RolloutConfig
 
-        EnvMaster = EnvMasterActor.__ray_actor_class__
-
         config = RolloutConfig(grpo_k=1)
-        master = EnvMaster(config)
+        master = EnvMasterBase(config)
         master.load_tasks(["task1"])
 
         # Register and get task (moves to busy)
@@ -237,13 +235,11 @@ class TestDegradedEnvSlotRelease:
 
     def test_normal_outcome_moves_to_idle(self):
         """Normal outcome releases busy and moves to idle."""
-        from w8_rl.rollout.env_master import EnvMaster as EnvMasterActor
+        from w8_rl.rollout.env_master import EnvMasterBase
         from w8_rl.rollout.config import RolloutConfig
 
-        EnvMaster = EnvMasterActor.__ray_actor_class__
-
         config = RolloutConfig(grpo_k=1)
-        master = EnvMaster(config)
+        master = EnvMasterBase(config)
         master.load_tasks(["task1", "task2"])
 
         master.register_env(0, Mock(), "node-A")
@@ -263,14 +259,12 @@ class TestDegradedEnvSlotRelease:
 
     def test_busy_slot_always_released_regardless_of_outcome(self):
         """Busy slot is released for any outcome: success, failed, timeout, degraded."""
-        from w8_rl.rollout.env_master import EnvMaster as EnvMasterActor
+        from w8_rl.rollout.env_master import EnvMasterBase
         from w8_rl.rollout.config import RolloutConfig
-
-        EnvMaster = EnvMasterActor.__ray_actor_class__
 
         for outcome in ["success", "failed", "timeout", "degraded"]:
             config = RolloutConfig(grpo_k=1)
-            master = EnvMaster(config)
+            master = EnvMasterBase(config)
             master.load_tasks(["task1"])
 
             master.register_env(0, Mock(), "node-A")

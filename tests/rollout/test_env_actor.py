@@ -5,12 +5,8 @@ from unittest.mock import Mock, AsyncMock, patch
 import pytest
 
 from w8_rl.rollout.config import RolloutConfig
-from w8_rl.rollout.env_actor import EnvState, EnvActor, EnvMetrics
+from w8_rl.rollout.env_actor import EnvState, EnvActorBase, EnvMetrics
 from w8_rl.rollout.messages import ActionReady, ActionSpec, ActionType
-
-
-# Get the underlying class (not the Ray actor wrapper)
-EnvActorClass = EnvActor.__ray_actor_class__
 
 
 # Fixture to mock CDP connection for tests that call boot() or other methods
@@ -20,17 +16,14 @@ def mock_cdp():
     async def mock_connect_cdp(self):
         pass
 
-    with patch.object(EnvActorClass, '_connect_cdp', mock_connect_cdp):
+    with patch.object(EnvActorBase, '_connect_cdp', mock_connect_cdp):
         yield
 
 
 def create_actor(env_id=0, **kwargs):
-    """Create test EnvActor (using underlying class to avoid Ray)."""
+    """Create test EnvActorBase for direct instantiation without Ray."""
     config = RolloutConfig(**kwargs)
-    # Use __ray_actor_class__ to get the underlying class for direct instantiation
-    # This avoids Ray actor initialization which would fail without a cluster
-    EnvActorClass = EnvActor.__ray_actor_class__
-    actor = EnvActorClass(env_id=env_id, config=config)
+    actor = EnvActorBase(env_id=env_id, config=config)
     # Initialize action_queue which is normally created in boot()
     actor.action_queue = asyncio.Queue()
     return actor
@@ -206,7 +199,7 @@ class TestCDPDisconnect:
         async def mock_terminate(self, reason, details=""):
             pass  # Don't change state
 
-        with patch.object(EnvActorClass, '_terminate', mock_terminate):
+        with patch.object(EnvActorBase, '_terminate', mock_terminate):
             await actor._handle_cdp_disconnect()
 
         assert actor.state == EnvState.DEGRADED

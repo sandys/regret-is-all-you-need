@@ -7,11 +7,12 @@ from unittest.mock import Mock
 
 import pytest
 
+from w8_rl.rollout.config import RolloutConfig
 from w8_rl.rollout.messages import TrajectoryChunk
 from w8_rl.rollout.trainer_actor import (
     Trajectory,
     TrainerMetrics,
-    TrainerActor,
+    TrainerActorBase,
 )
 
 
@@ -85,17 +86,19 @@ class TestTrainerMetrics:
 
 
 class TestTrainerActorInitialization:
-    """Tests for TrainerActor initialization."""
+    """Tests for TrainerActorBase initialization."""
 
     def test_initial_state(self):
-        """TrainerActor starts with empty groups."""
-        trainer = TrainerActor(grpo_k=4)
+        """TrainerActorBase starts with empty groups."""
+        config = RolloutConfig(grpo_k=4)
+        trainer = TrainerActorBase(config)
         assert len(trainer.grpo_groups) == 0
         assert trainer.metrics.trajectories_received == 0
 
     def test_grpo_k_config(self):
-        """TrainerActor respects grpo_k config."""
-        trainer = TrainerActor(grpo_k=8)
+        """TrainerActorBase respects grpo_k config."""
+        config = RolloutConfig(grpo_k=8)
+        trainer = TrainerActorBase(config)
         assert trainer.grpo_k == 8
 
 
@@ -103,9 +106,10 @@ class TestGRPOGrouping:
     """Tests for GRPO trajectory grouping."""
 
     def test_grpo_grouping_k_trajectories(self):
-        """TrainerActor groups K trajectories per task."""
+        """TrainerActorBase groups K trajectories per task."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=4, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=4, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             # Submit 4 trajectories for same task
             for i in range(4):
@@ -120,9 +124,10 @@ class TestGRPOGrouping:
             assert len(trainer.flushed_groups[0][1]) == 4
 
     def test_no_partial_flush(self):
-        """TrainerActor doesn't flush partial groups."""
+        """TrainerActorBase doesn't flush partial groups."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=4, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=4, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             # Submit only 3 trajectories
             for i in range(3):
@@ -137,7 +142,8 @@ class TestGRPOGrouping:
     def test_grpo_pending_tracking(self):
         """GRPO groups track pending trajectories."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=4, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=4, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             # Submit 2 trajectories
             trainer.submit_trajectory(create_chunk(env_id=0, task_id="task1"))
@@ -147,9 +153,10 @@ class TestGRPOGrouping:
             assert len(trainer.grpo_groups["task1"]) == 2
 
     def test_extra_trajectories_handled(self):
-        """TrainerActor handles >K trajectories for same task."""
+        """TrainerActorBase handles >K trajectories for same task."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=4, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=4, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             # Submit 6 trajectories for same task
             for i in range(6):
@@ -162,9 +169,10 @@ class TestGRPOGrouping:
             assert len(trainer.grpo_groups.get("task1", [])) == 2
 
     def test_multiple_tasks(self):
-        """TrainerActor handles multiple tasks independently."""
+        """TrainerActorBase handles multiple tasks independently."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=2, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=2, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             # Submit for task1
             trainer.submit_trajectory(create_chunk(env_id=0, task_id="task1"))
@@ -183,9 +191,10 @@ class TestStaleGroups:
     """Tests for stale group handling."""
 
     def test_stale_group_timeout(self):
-        """TrainerActor abandons stale groups after timeout."""
+        """TrainerActorBase abandons stale groups after timeout."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=4, grpo_timeout_s=0.1, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=4, grpo_task_timeout_s=0.1, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             # Submit partial group
             trainer.submit_trajectory(create_chunk(
@@ -203,7 +212,8 @@ class TestStaleGroups:
     def test_stale_check_doesnt_affect_fresh(self):
         """check_stale_groups doesn't affect fresh groups."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=4, grpo_timeout_s=10.0, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=4, grpo_task_timeout_s=10.0, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             trainer.submit_trajectory(create_chunk(env_id=0, task_id="task1"))
             trainer.check_stale_groups()
@@ -217,7 +227,8 @@ class TestGRPOAdvantage:
 
     def test_advantage_computation(self):
         """GRPO advantage is reward - mean(rewards)."""
-        trainer = TrainerActor(grpo_k=4)
+        config = RolloutConfig(grpo_k=4)
+        trainer = TrainerActorBase(config)
 
         trajs = [
             Trajectory(env_id=0, task_id="t", epoch=1, transitions=[], is_terminal=True, total_reward=1.0),
@@ -238,13 +249,15 @@ class TestGRPOAdvantage:
 
     def test_advantage_empty_list(self):
         """Empty trajectory list returns empty advantages."""
-        trainer = TrainerActor()
+        config = RolloutConfig()
+        trainer = TrainerActorBase(config)
         advantages = trainer.compute_grpo_advantages([])
         assert advantages == []
 
     def test_advantage_single_trajectory(self):
         """Single trajectory has zero advantage."""
-        trainer = TrainerActor()
+        config = RolloutConfig()
+        trainer = TrainerActorBase(config)
         trajs = [
             Trajectory(env_id=0, task_id="t", epoch=1, transitions=[], is_terminal=True, total_reward=5.0),
         ]
@@ -260,7 +273,8 @@ class TestFireAndForget:
     def test_submit_returns_none(self):
         """submit_trajectory() is fire-and-forget."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=4, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=4, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             result = trainer.submit_trajectory(create_chunk(
                 env_id=0, task_id="task1"
@@ -271,7 +285,8 @@ class TestFireAndForget:
     def test_submit_doesnt_block(self):
         """submit_trajectory() returns quickly."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=4, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=4, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             start = time.perf_counter()
             for i in range(100):
@@ -289,7 +304,8 @@ class TestStats:
 
     def test_get_stats_returns_all_fields(self):
         """get_stats returns all statistics."""
-        trainer = TrainerActor()
+        config = RolloutConfig()
+        trainer = TrainerActorBase(config)
 
         stats = trainer.get_stats()
 
@@ -303,7 +319,8 @@ class TestStats:
     def test_stats_accuracy(self):
         """get_stats returns accurate values."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=2, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=2, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             trainer.submit_trajectory(create_chunk(env_id=0, task_id="task1", reward=1.0))
             trainer.submit_trajectory(create_chunk(env_id=1, task_id="task1", reward=2.0))
@@ -321,7 +338,8 @@ class TestTrajectoryRetrieval:
     def test_get_all_trajectories(self):
         """get_all_trajectories returns all collected trajectories."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=4, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=4, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             for i in range(3):
                 trainer.submit_trajectory(create_chunk(env_id=i, task_id="task1"))
@@ -332,7 +350,8 @@ class TestTrajectoryRetrieval:
     def test_get_latest_trajectory(self):
         """get_latest_trajectory returns most recent."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=4, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=4, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             trainer.submit_trajectory(create_chunk(env_id=0, task_id="task1"))
             trainer.submit_trajectory(create_chunk(env_id=1, task_id="task2"))
@@ -342,7 +361,8 @@ class TestTrajectoryRetrieval:
 
     def test_get_latest_empty(self):
         """get_latest_trajectory returns None when empty."""
-        trainer = TrainerActor()
+        config = RolloutConfig()
+        trainer = TrainerActorBase(config)
         assert trainer.get_latest_trajectory() is None
 
 
@@ -352,13 +372,14 @@ class TestFlushOutput:
     def test_flush_creates_file(self):
         """Flush creates output file."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=2, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=2, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             trainer.submit_trajectory(create_chunk(env_id=0, task_id="task1"))
             trainer.submit_trajectory(create_chunk(env_id=1, task_id="task1"))
 
             # Check file was created
-            files = list(Path(tmpdir).glob("task1_*.json"))
+            files = list(Path(tmpdir).glob("trajectories/task1_*.json"))
             assert len(files) == 1
 
     def test_flush_file_content(self):
@@ -366,13 +387,14 @@ class TestFlushOutput:
         import json
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            trainer = TrainerActor(grpo_k=2, output_dir=tmpdir)
+            config = RolloutConfig(grpo_k=2, output_dir=tmpdir)
+            trainer = TrainerActorBase(config)
 
             trainer.submit_trajectory(create_chunk(env_id=0, task_id="task1", reward=1.0))
             trainer.submit_trajectory(create_chunk(env_id=1, task_id="task1", reward=3.0))
 
             # Read file
-            files = list(Path(tmpdir).glob("task1_*.json"))
+            files = list(Path(tmpdir).glob("trajectories/task1_*.json"))
             with open(files[0]) as f:
                 data = json.load(f)
 

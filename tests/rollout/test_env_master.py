@@ -9,23 +9,20 @@ from w8_rl.rollout.env_master import (
     MasterState,
     NodeHealth,
     MasterMetrics,
-    EnvMaster as EnvMasterActor,  # Ray actor wrapper
+    EnvMasterBase,
 )
 from w8_rl.rollout.config import RolloutConfig
 from w8_rl.rollout.messages import EnvError, StartEpisode
 
-# Get the underlying class without Ray decorator for unit testing
-EnvMaster = EnvMasterActor.__ray_actor_class__
-
 
 def make_master(tasks=None, grpo_k=1, scheduler_type="fifo", max_episodes=None):
-    """Helper to create EnvMaster with tasks."""
+    """Helper to create EnvMasterBase with tasks."""
     config = RolloutConfig(
         grpo_k=grpo_k,
         scheduler_type=scheduler_type,
         max_episodes=max_episodes,
     )
-    master = EnvMaster(config)
+    master = EnvMasterBase(config)
     if tasks:
         master.load_tasks(tasks)
     return master

@@ -67,14 +67,12 @@ class MasterMetrics:
     nodes_quarantined: int = 0
 
 
-@ray.remote(num_cpus=1)
-class EnvMaster:
+class EnvMasterBase:
     """
-    Singleton Ray Actor that allocates tasks to EnvActors.
+    Base class for environment master task allocation.
 
-    Ray Configuration:
-    - num_cpus=1: Full CPU for scheduling
-    - Singleton: Use named actor with lifetime="detached"
+    This base class contains all the implementation logic and can be
+    instantiated directly for testing without Ray.
 
     Key behaviors:
     - Immediate slot reassignment on worker_ready()
@@ -573,3 +571,17 @@ class EnvMaster:
             # Scheduler stats
             **{f"scheduler_{k}": v for k, v in scheduler_stats.items()},
         }
+
+
+@ray.remote(num_cpus=1)
+class EnvMaster(EnvMasterBase):
+    """
+    Ray Actor wrapper for EnvMasterBase.
+
+    Ray Configuration:
+    - num_cpus=1: Full CPU for scheduling
+    - Singleton: Use named actor with lifetime="detached"
+
+    Use EnvMasterBase directly for testing without Ray.
+    """
+    pass

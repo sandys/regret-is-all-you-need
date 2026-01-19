@@ -24,7 +24,7 @@ from unittest.mock import Mock, AsyncMock, MagicMock
 import pytest
 
 from w8_rl.rollout.config import RolloutConfig
-from w8_rl.rollout.env_actor import EnvActor, EnvState
+from w8_rl.rollout.env_actor import EnvActorBase, EnvState
 from w8_rl.rollout.flow_control import FairScheduler, BatchCollector
 from w8_rl.rollout.messages import ObsReady, ObsRef, ActionReady, ActionSpec, ActionType
 
@@ -274,14 +274,13 @@ class TestActionQueueIsolation:
     """Tests that action queues are isolated per environment."""
 
     def test_each_env_has_own_action_queue(self):
-        """Each EnvActor should have its own action queue."""
+        """Each EnvActorBase should have its own action queue."""
         import asyncio
         config = RolloutConfig(cdp_url='http://localhost:9224')
 
-        # Use __ray_actor_class__ to get the underlying class for direct instantiation
-        EnvActorClass = EnvActor.__ray_actor_class__
-        actor1 = EnvActorClass(env_id=0, config=config)
-        actor2 = EnvActorClass(env_id=1, config=config)
+        # Use EnvActorBase for direct instantiation without Ray
+        actor1 = EnvActorBase(env_id=0, config=config)
+        actor2 = EnvActorBase(env_id=1, config=config)
 
         # Action queues are created lazily in boot(), so create them manually
         actor1.action_queue = asyncio.Queue()
@@ -295,9 +294,8 @@ class TestActionQueueIsolation:
         import asyncio
         config = RolloutConfig(cdp_url='http://localhost:9224')
 
-        # Use __ray_actor_class__ to get the underlying class for direct instantiation
-        EnvActorClass = EnvActor.__ray_actor_class__
-        actor = EnvActorClass(env_id=0, config=config)
+        # Use EnvActorBase for direct instantiation without Ray
+        actor = EnvActorBase(env_id=0, config=config)
 
         # Action queue is created lazily in boot(), so create it manually
         actor.action_queue = asyncio.Queue()

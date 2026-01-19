@@ -15,7 +15,7 @@ from w8_rl.rollout.flow_control import FairScheduler
 from w8_rl.rollout.inference_router import (
     RouterState,
     RouterMetrics,
-    InferenceRouter,
+    InferenceRouterBase,
 )
 from w8_rl.rollout.messages import ActionReady, ActionSpec, ActionType, ObsRef, ObsReady
 
@@ -127,7 +127,7 @@ class TestInferenceRouter:
         """InferenceRouter starts in IDLE state."""
         config = RolloutConfig()
         backend = MockBackend()
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         assert router.state == RouterState.IDLE
 
@@ -135,7 +135,7 @@ class TestInferenceRouter:
         """InferenceRouter registers envs."""
         config = RolloutConfig()
         backend = MockBackend()
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         dispatcher = Mock()
         router.register_env(0, dispatcher)
@@ -147,7 +147,7 @@ class TestInferenceRouter:
         """submit_obs() is fire-and-forget (returns None)."""
         config = RolloutConfig()
         backend = MockBackend()
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         router.register_env(0, Mock())
         result = router.submit_obs(create_obs(env_id=0))
@@ -159,7 +159,7 @@ class TestInferenceRouter:
         """submit_obs() queues observation."""
         config = RolloutConfig()
         backend = MockBackend()
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         router.register_env(0, Mock())
         router.submit_obs(create_obs(env_id=0))
@@ -171,7 +171,7 @@ class TestInferenceRouter:
         """Router batches by time (max_wait_ms), not waiting for full batch."""
         config = RolloutConfig(max_batch_size=8, max_wait_ms=100)
         backend = MockBackend()
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         dispatched = []
 
@@ -202,7 +202,7 @@ class TestInferenceRouter:
         """Router returns NOOP on backend timeout."""
         config = RolloutConfig(backend_timeout_s=0.1, max_wait_ms=50)
         backend = MockBackend(delay_s=1.0)  # Slower than timeout
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         dispatched = []
 
@@ -233,7 +233,7 @@ class TestInferenceRouter:
                 2: ActionSpec(type=ActionType.SCROLL, direction="down", amount=100),
             }
         )
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         env_actions = {0: [], 1: [], 2: []}
 
@@ -270,7 +270,7 @@ class TestInferenceRouter:
         """Router preserves epoch and step_id in dispatched actions."""
         config = RolloutConfig(max_wait_ms=50)
         backend = MockBackend()
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         dispatched = []
         router.register_env(0, lambda a: dispatched.append(a))
@@ -291,7 +291,7 @@ class TestInferenceRouter:
         """Router records metrics correctly."""
         config = RolloutConfig(max_wait_ms=50)
         backend = MockBackend()
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         router.register_env(0, Mock())
         router.submit_obs(create_obs(env_id=0))
@@ -310,7 +310,7 @@ class TestInferenceRouter:
         """Router records timeout metrics."""
         config = RolloutConfig(backend_timeout_s=0.05, max_wait_ms=30)
         backend = MockBackend(delay_s=1.0)  # Will timeout
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         router.register_env(0, Mock())
         router.submit_obs(create_obs(env_id=0))
@@ -327,7 +327,7 @@ class TestInferenceRouter:
         """Router get_state() returns current state."""
         config = RolloutConfig()
         backend = MockBackend()
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         assert router.get_state() == RouterState.IDLE
 
@@ -336,7 +336,7 @@ class TestInferenceRouter:
         """Router stops cleanly."""
         config = RolloutConfig()
         backend = MockBackend()
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         router.start()
         router.stop()
@@ -347,7 +347,7 @@ class TestInferenceRouter:
         """Router get_stats() returns all stats."""
         config = RolloutConfig()
         backend = MockBackend()
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
         router.register_env(0, Mock())
 
         stats = router.get_stats()
@@ -368,7 +368,7 @@ class TestRouterIntegration:
         """Router processes multiple batches continuously."""
         config = RolloutConfig(max_batch_size=2, max_wait_ms=50)
         backend = MockBackend()
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         dispatched = []
         router.register_env(0, lambda a: dispatched.append(a))
@@ -392,7 +392,7 @@ class TestRouterIntegration:
         """Router fairly schedules across multiple envs."""
         config = RolloutConfig(max_batch_size=4, max_wait_ms=100)
         backend = MockBackend()
-        router = InferenceRouter(backend, config)
+        router = InferenceRouterBase(backend, config)
 
         env_counts = {0: 0, 1: 0, 2: 0, 3: 0}
 

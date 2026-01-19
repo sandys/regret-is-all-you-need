@@ -23,7 +23,7 @@ from unittest.mock import Mock, AsyncMock, patch
 import pytest
 
 from w8_rl.rollout.config import RolloutConfig
-from w8_rl.rollout.env_actor import EnvActor, EnvState
+from w8_rl.rollout.env_actor import EnvActorBase, EnvState
 from w8_rl.rollout.messages import (
     ActionReady,
     ActionSpec,
@@ -113,14 +113,14 @@ class TrajectoryCollector:
         return errors
 
 
-def create_test_actor(env_id: int = 0, collector: TrajectoryCollector = None) -> EnvActor:
-    """Create an EnvActor for testing with trajectory collection."""
+def create_test_actor(env_id: int = 0, collector: TrajectoryCollector = None) -> EnvActorBase:
+    """Create an EnvActorBase for testing with trajectory collection."""
     config = RolloutConfig(
         cdp_url="http://localhost:9224",
         cdp_disconnect_threshold=3,
         action_timeout_s=5.0,
     )
-    actor = EnvActor(env_id=env_id, config=config)
+    actor = EnvActorBase(env_id=env_id, config=config)
 
     if collector:
         actor._trajectory_submitter = collector.submit

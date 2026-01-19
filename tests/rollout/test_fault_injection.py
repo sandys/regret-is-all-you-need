@@ -19,7 +19,7 @@ from unittest.mock import Mock, AsyncMock, patch, MagicMock
 import pytest
 
 from w8_rl.rollout.config import RolloutConfig
-from w8_rl.rollout.env_actor import EnvActor, EnvState, EnvMetrics
+from w8_rl.rollout.env_actor import EnvActorBase, EnvState, EnvMetrics
 from w8_rl.rollout.messages import ActionReady, ActionSpec, ActionType
 
 
@@ -27,8 +27,8 @@ from w8_rl.rollout.messages import ActionReady, ActionSpec, ActionType
 # Test Fixtures
 # =============================================================================
 
-def create_actor(env_id: int = 0, **kwargs) -> EnvActor:
-    """Create test EnvActor with configurable settings."""
+def create_actor(env_id: int = 0, **kwargs) -> EnvActorBase:
+    """Create test EnvActorBase with configurable settings."""
     config_kwargs = {
         'cdp_url': 'http://localhost:9224',
         'cdp_disconnect_threshold': 3,
@@ -36,7 +36,7 @@ def create_actor(env_id: int = 0, **kwargs) -> EnvActor:
     }
     config_kwargs.update(kwargs)
     config = RolloutConfig(**config_kwargs)
-    return EnvActor(env_id=env_id, config=config)
+    return EnvActorBase(env_id=env_id, config=config)
 
 
 def create_action(env_id: int, epoch: int, step_id: int,

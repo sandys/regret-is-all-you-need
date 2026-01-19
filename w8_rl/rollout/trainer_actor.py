@@ -94,15 +94,12 @@ class TrainerMetrics:
         return sum(self.rewards) / len(self.rewards)
 
 
-@ray.remote(num_cpus=2, num_gpus=0)
-class TrainerActor:
+class TrainerActorBase:
     """
-    Singleton Ray Actor for GRPO trajectory grouping.
+    Base class for GRPO trajectory grouping.
 
-    Ray Configuration:
-    - num_cpus=2: Extra CPU for advantage computation
-    - num_gpus=0: No GPU needed (uses Gemini API)
-    - Singleton: Use named actor with lifetime="detached"
+    This base class contains all the implementation logic and can be
+    instantiated directly for testing without Ray.
 
     Key behaviors:
     - Fire-and-forget receive_trajectory()
@@ -315,3 +312,18 @@ class TrainerActor:
             "avg_reward": self.metrics.get_avg_reward(),
             "trajectories_collected": len(self._all_trajectories),
         }
+
+
+@ray.remote(num_cpus=2, num_gpus=0)
+class TrainerActor(TrainerActorBase):
+    """
+    Ray Actor wrapper for TrainerActorBase.
+
+    Ray Configuration:
+    - num_cpus=2: Extra CPU for advantage computation
+    - num_gpus=0: No GPU needed (uses Gemini API)
+    - Singleton: Use named actor with lifetime="detached"
+
+    Use TrainerActorBase directly for testing without Ray.
+    """
+    pass

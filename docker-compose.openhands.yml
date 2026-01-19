@@ -42,8 +42,8 @@ services:
       # Task directories (pre-built SWE-bench tasks)
       - ./tasks:/home/openhands/app/tasks:ro
     environment:
-      # OpenHands will use Anthropic Claude
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      # OpenHands will use Gemini
+      - GOOGLE_APPLICATION_CREDENTIALS=/home/openhands/app/secrets/gcp-service-account.json
       # CDP URL for Android emulator (ChromiumRL rewards)
       - CDP_URL=http://android-world:9224
       # Android container name for restart between tasks
