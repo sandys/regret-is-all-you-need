@@ -54,6 +54,12 @@ DESIGN2CODE_OFFICIAL=""
 MODEL=""
 AVD_MODE="rehydrate"
 
+# Scheduler options (for coordinator_main)
+SCHEDULER_TYPE=""
+HORIZON_POLICY=""
+MAX_EPISODES=""
+MAX_STEPS=""
+
 while [[ $# -gt 0 ]]; do
     case $1 in
         --limit)
@@ -88,13 +94,47 @@ while [[ $# -gt 0 ]]; do
             AVD_MODE="cold"
             shift
             ;;
+        --scheduler-type)
+            SCHEDULER_TYPE="$2"
+            shift 2
+            ;;
+        --horizon-policy)
+            HORIZON_POLICY="$2"
+            shift 2
+            ;;
+        --max-episodes)
+            MAX_EPISODES="$2"
+            shift 2
+            ;;
+        --max-steps)
+            MAX_STEPS="$2"
+            shift 2
+            ;;
         *)
             echo "Unknown option: $1"
-            echo "Usage: $0 [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild] [--design2code-official] [--model MODEL] [--avd-rehydrate|--avd-cold-boot]"
+            echo "Usage: $0 [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild]"
+            echo "       [--design2code-official] [--model MODEL] [--avd-rehydrate|--avd-cold-boot]"
+            echo "       [--scheduler-type fifo|shds] [--horizon-policy fixed|bucketed]"
+            echo "       [--max-episodes N] [--max-steps N]"
             exit 1
             ;;
     esac
 done
+
+# Build scheduler args string (for future coordinator_main integration)
+SCHEDULER_ARGS=""
+if [ -n "$SCHEDULER_TYPE" ]; then
+    SCHEDULER_ARGS="$SCHEDULER_ARGS --scheduler-type $SCHEDULER_TYPE"
+fi
+if [ -n "$HORIZON_POLICY" ]; then
+    SCHEDULER_ARGS="$SCHEDULER_ARGS --horizon-policy $HORIZON_POLICY"
+fi
+if [ -n "$MAX_EPISODES" ]; then
+    SCHEDULER_ARGS="$SCHEDULER_ARGS --max-episodes $MAX_EPISODES"
+fi
+if [ -n "$MAX_STEPS" ]; then
+    SCHEDULER_ARGS="$SCHEDULER_ARGS --max-steps $MAX_STEPS"
+fi
 
 # Colors for output
 RED='\033[0;31m'

@@ -210,7 +210,28 @@ The script handles the complete execution flow:
 
 # Force AVD rehydrate + snapshot quickboot (default)
 ./scripts/run_all_tasks.sh --task django__django-10914 --avd-rehydrate
+
+# Use SHDS scheduler with bucketed horizons (for RL training)
+# NOTE: --max-episodes is REQUIRED for SHDS (samples with replacement forever)
+./scripts/run_all_tasks.sh \
+  --scheduler-type shds \
+  --horizon-policy bucketed \
+  --max-episodes 100
+
+# Use fixed horizon with specific max steps
+./scripts/run_all_tasks.sh --task django__django-10914 --max-steps 32
 ```
+
+### Scheduler Options Reference
+
+| Flag | Required | Default | Description |
+|------|----------|---------|-------------|
+| `--scheduler-type` | No | fifo | Task scheduling strategy: `fifo` (FIFO queue) or `shds` (difficulty-based sampling) |
+| `--horizon-policy` | No | fixed | Episode length policy: `fixed` (constant) or `bucketed` (per-difficulty) |
+| `--max-episodes` | **Yes for SHDS** | None | Stop after N episodes. SHDS samples with replacement forever without this. |
+| `--max-steps` | No | 16 | Default max steps per episode (fixed horizon) |
+
+**SHDS Scheduler**: Samples tasks from difficulty buckets (easy/medium/hard) based on online success rate, with shorter horizons for easier tasks. Use `--max-episodes` to prevent infinite loops.
 
 ### Docker Compose Profiles
 

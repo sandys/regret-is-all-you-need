@@ -1049,15 +1049,45 @@ class RewardCollector:
 
         raise TimeoutError(f"URL not ready after {timeout}s: {url} (last status: {last_status})")
 
-    def _get_container_ip(self, container) -> str:
-        """Get container IP address."""
-        container.reload()
-        networks = container.attrs.get("NetworkSettings", {}).get("Networks", {})
-        for net in networks.values():
-            ip = net.get("IPAddress")
-            if ip:
-                return ip
-        return ""
+    def _get_container_ip(self, container, retries: int = 5, delay: float = 1.0) -> str:
+        """
+        Get container IP address with retry logic.
+
+        Args:
+            container: Docker container object
+            retries: Number of retry attempts (default: 5)
+            delay: Delay between retries in seconds (default: 1.0)
+
+        Returns:
+            Container IP address
+
+        Raises:
+            RuntimeError: If no IP is found after all retries
+        """
+        for attempt in range(retries):
+            container.reload()
+            networks = container.attrs.get("NetworkSettings", {}).get("Networks", {})
+
+            # Try specific network first (most reliable)
+            if self.docker_network and self.docker_network in networks:
+                ip = networks[self.docker_network].get("IPAddress")
+                if ip:
+                    return ip
+
+            # Fallback to first available network
+            for net in networks.values():
+                ip = net.get("IPAddress")
+                if ip:
+                    return ip
+
+            if attempt < retries - 1:
+                logger.debug(f"Container IP not ready, retrying ({attempt + 1}/{retries})...")
+                time.sleep(delay)
+
+        raise RuntimeError(
+            f"Container {container.id[:12]} has no IP address after {retries} attempts. "
+            f"Networks: {list(networks.keys())}"
+        )
 
     def _get_swebench_image(self, instance_id: str) -> str:
         """

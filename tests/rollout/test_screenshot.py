@@ -40,6 +40,27 @@ def create_test_image(width: int = 640, height: int = 480, color: str = "red") -
     return Image.new("RGB", (width, height), color=color)
 
 
+def create_noisy_image(width: int = 640, height: int = 480) -> Image.Image:
+    """
+    Create a noisy/complex test image that compresses differently at different quality levels.
+
+    Solid color images compress nearly identically regardless of WebP quality,
+    but noisy images show clear size differences between quality settings.
+    """
+    import random
+    img = Image.new("RGB", (width, height))
+    pixels = img.load()
+    random.seed(42)  # Deterministic for test reproducibility
+    for y in range(height):
+        for x in range(width):
+            pixels[x, y] = (
+                random.randint(0, 255),
+                random.randint(0, 255),
+                random.randint(0, 255),
+            )
+    return img
+
+
 class TestScreenshotMetrics:
     """Tests for ScreenshotMetrics dataclass."""
 
@@ -204,10 +225,15 @@ class TestWebPCompression:
             )
 
     def test_webp_quality_affects_size(self):
-        """Higher WebP quality produces larger files."""
+        """Higher WebP quality produces larger files.
+
+        Uses a noisy image instead of solid color because WebP compression
+        on solid colors produces nearly identical sizes regardless of quality.
+        """
         with tempfile.TemporaryDirectory() as tmpdir:
             manager = ScreenshotManager(base_dir=tmpdir)
-            img = create_test_image(640, 480, color="green")
+            # Use noisy image - solid colors compress nearly identically at any quality
+            img = create_noisy_image(640, 480)
 
             # Low quality
             low_path = Path(tmpdir) / "low.webp"
@@ -217,8 +243,12 @@ class TestWebPCompression:
             high_path = Path(tmpdir) / "high.webp"
             high_size = manager._save_webp(img, high_path, quality=95)
 
-            assert high_size > low_size, (
-                f"High quality ({high_size}) not larger than low ({low_size})"
+            # With noisy images, high quality should be noticeably larger
+            # Allow 10% minimum difference to avoid flakiness
+            min_delta = low_size * 0.1
+            assert high_size > low_size + min_delta, (
+                f"High quality ({high_size}) not significantly larger than low ({low_size}). "
+                f"Expected at least {min_delta:.0f} bytes difference."
             )
 
 
