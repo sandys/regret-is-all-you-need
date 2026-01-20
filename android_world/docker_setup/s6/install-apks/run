@@ -28,7 +28,8 @@ rm -f "$FAIL_MARKER"
 
 DEVICE_READY_MARKER="/tmp/adb-device-ready"
 echo "[install-apks] Waiting for emulator readiness marker..."
-timeout=300
+# Align with EMULATOR_TIMEOUT to handle slow cold boots
+timeout=${MARKER_TIMEOUT:-${EMULATOR_TIMEOUT:-300}}
 elapsed=0
 
 while [ $elapsed -lt $timeout ]; do

@@ -62,13 +62,12 @@ done
 
 snapshot_flags="-no-snapshot-save -no-snapshot-load"
 if [ "$snapshot_enable" -eq 1 ]; then
-    snapshot_flags="-no-snapshot-save"
     if [ -d "${avd_dir}/snapshots/${snapshot_name}" ]; then
         echo "Using snapshot ${snapshot_name} from ${avd_dir}"
         snapshot_flags="-snapshot ${snapshot_name} -no-snapshot-save"
     else
-        echo "Snapshot ${snapshot_name} not found; allowing default snapshot save"
-        snapshot_flags=""
+        echo "Snapshot ${snapshot_name} not found; cold boot with save enabled"
+        snapshot_flags="-no-snapshot-load"
     fi
 fi
 
@@ -153,6 +152,16 @@ save_snapshot() {
 }
 
 save_snapshot &
+SNAPSHOT_PID=$!
+
+# Cleanup function to kill background jobs on exit
+cleanup_on_exit() {
+    if [ -n "$SNAPSHOT_PID" ] && kill -0 "$SNAPSHOT_PID" 2>/dev/null; then
+        echo "Cleaning up snapshot job (PID $SNAPSHOT_PID)..."
+        kill "$SNAPSHOT_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup_on_exit EXIT
 
 # NOTE: CDP setup (browser launch, adb forward, socat bridge) is now handled
 # by the cdp-bridge s6 service to ensure proper sequencing and health checks.

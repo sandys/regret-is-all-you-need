@@ -7,9 +7,17 @@ source /app/docker_setup/adb_guard.sh
 ensure_adb_ready
 
 DEVICE_READY_MARKER="/tmp/adb-device-ready"
+# Align with EMULATOR_TIMEOUT to handle slow cold boots
+MARKER_TIMEOUT=${MARKER_TIMEOUT:-${EMULATOR_TIMEOUT:-300}}
+marker_waited=0
 while [ ! -f "$DEVICE_READY_MARKER" ]; do
+    if [ $marker_waited -ge $MARKER_TIMEOUT ]; then
+        echo "[android_world] ERROR: Emulator readiness marker not found within ${MARKER_TIMEOUT}s"
+        exit 1
+    fi
     echo "[android_world] Waiting for emulator readiness marker..."
     sleep 2
+    marker_waited=$((marker_waited + 2))
 done
 
 echo "[android_world] Emulator is ready!"
