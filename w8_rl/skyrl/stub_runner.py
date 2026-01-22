@@ -19,6 +19,7 @@ Usage:
 
 import argparse
 import asyncio
+import concurrent.futures
 import json
 import logging
 import os
@@ -155,6 +156,8 @@ class OpenHandsPolicy(BasePolicy):
         self._llm_client = None
         self._task_spec = task_spec
         self._cached_submit_action: Optional[str] = None
+        self._coro_executor: Optional[concurrent.futures.ThreadPoolExecutor] = None
+        self._coro_timeout_s = float(os.getenv("W8RL_OPENHANDS_CORO_TIMEOUT_S", "120"))
 
     def reset(self) -> None:
         """Reset policy state."""
@@ -201,7 +204,7 @@ class OpenHandsPolicy(BasePolicy):
             # Design2Code: one-shot HTML generation, then submit
             if self._task_spec is not None and self._task_spec.is_design2code:
                 if self._cached_submit_action is None:
-                    result = asyncio.run(
+                    result = self._run_coroutine_sync(
                         self._llm_client.solve_design2code(
                             instance_id=self._task_spec.instance_id,
                             reference_image_path=str(self._task_spec.reference_image),
@@ -241,6 +244,19 @@ class OpenHandsPolicy(BasePolicy):
         prompt = "\n\n".join(parts)
         prompt += "\n\n[ASSISTANT]: Based on the above, I will now take the following action:\n"
         return prompt
+
+    def _run_coroutine_sync(self, coro):
+        """Run coroutine safely even if an event loop is already running."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(coro)
+
+        if self._coro_executor is None:
+            self._coro_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+
+        future = self._coro_executor.submit(asyncio.run, coro)
+        return future.result(timeout=self._coro_timeout_s)
 
 
 # Alias for backwards compatibility
