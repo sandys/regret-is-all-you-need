@@ -102,9 +102,13 @@ class OpenEnvDeployment:
     def __init__(self):
         """Initialize deployment with SessionManager."""
         # Connect to Ray (must be already initialized)
-        # Per spec: ray.init(address="auto") - no local fallback
+        # Use explicit RAY_ADDRESS when provided; fallback to auto for local dev.
         if not ray.is_initialized():
-            ray.init(address="auto")
+            ray_address = os.getenv("RAY_ADDRESS")
+            if ray_address:
+                ray.init(address=ray_address, ignore_reinit_error=True)
+            else:
+                ray.init(address="auto")
 
         # Get or create SessionManager actor
         try:

@@ -3,7 +3,7 @@ Lint tests for Ray scale-out requirements.
 
 Per CODEX-RAY-SERVE.md:
 - OpenEnv uses @serve.deployment + @serve.ingress
-- ray.init(address="auto") - no local fallback
+- ray.init must specify address and honor RAY_ADDRESS when set
 - SkyRL uses Ray actor handles
 """
 
@@ -59,12 +59,15 @@ class TestOpenEnvRayServe:
             "OpenEnv must import ray.serve"
         )
 
-    def test_uses_ray_init_auto(self):
-        """Must use ray.init(address='auto') - no local fallback."""
+    def test_uses_ray_init_address(self):
+        """Must use ray.init with address, honoring RAY_ADDRESS."""
         source = get_serve_app_path().read_text()
 
+        assert "RAY_ADDRESS" in source, (
+            "OpenEnv must honor RAY_ADDRESS when initializing Ray"
+        )
         assert 'address="auto"' in source or "address='auto'" in source, (
-            "OpenEnv must use ray.init(address='auto') for cluster connection"
+            "OpenEnv must include address='auto' fallback for local development"
         )
 
     def test_no_ray_init_without_address(self):
@@ -121,12 +124,15 @@ class TestSkyRLRayUsage:
             "SkyRL env must use Ray actor handles"
         )
 
-    def test_uses_ray_init_auto(self):
-        """Must use ray.init(address='auto') for cluster connection."""
+    def test_uses_ray_init_address(self):
+        """Must use ray.init with address, honoring RAY_ADDRESS."""
         source = get_ray_backed_env_path().read_text()
 
+        assert "RAY_ADDRESS" in source, (
+            "SkyRL must honor RAY_ADDRESS when initializing Ray"
+        )
         assert 'address="auto"' in source or "address='auto'" in source, (
-            "SkyRL must use ray.init(address='auto') for cluster connection"
+            "SkyRL must include address='auto' fallback for local development"
         )
 
 

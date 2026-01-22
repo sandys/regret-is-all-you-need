@@ -17,6 +17,8 @@ import logging
 import re
 import os
 import time
+import threading
+import urllib.request
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 import ray
@@ -120,6 +122,10 @@ class RayBackedTextEnv(BaseTextEnv):
         self._serve_url: Optional[str] = None
         self._serve_port: int = 3000
         self._task_spec = None
+        self._ensure_lock = threading.Lock()
+        self._step_timeout_s = float(os.getenv("W8RL_SKYRL_STEP_TIMEOUT_S", "60"))
+        self._serve_url_timeout_s = float(os.getenv("W8RL_SERVE_URL_TIMEOUT_S", "30"))
+        self._serve_url_poll_s = float(os.getenv("W8RL_SERVE_URL_POLL_S", "1"))
 
     def init(
         self,
@@ -167,6 +173,7 @@ class RayBackedTextEnv(BaseTextEnv):
                     "Set W8RL_PRE_STARTED_CONTAINERS=false or provide serve_url."
                 )
             logger.info(f"Using pre-started container at {self._serve_url}")
+            self._wait_for_serve_url(self._serve_url)
         else:
             # Normal mode: start task container via TaskExecutor
             self._serve_url, self._serve_port = self._start_task_container(
@@ -272,15 +279,17 @@ class RayBackedTextEnv(BaseTextEnv):
                     step_id=self._step_id,
                 )
             )
-        except Exception as e:
-            logger.error(f"Step failed: {e}")
-            # Return error state
+        except ValueError as e:
+            logger.error(f"Invalid action: {e}")
             return {
                 "observations": self._conversation.copy(),
                 "reward": 0.0,
                 "done": True,
-                "metadata": {"error": str(e)},
+                "metadata": {"error": str(e), "termination_reason": "invalid_action"},
             }
+        except Exception as e:
+            logger.exception(f"Step failed: {e}")
+            raise
 
         # Update state
         self._step_id += 1
@@ -378,9 +387,11 @@ class RayBackedTextEnv(BaseTextEnv):
         """
         # Ray ObjectRef path
         if isinstance(obj, ray.ObjectRef):
-            ready, _ = ray.wait([obj], timeout=300)  # 5 min timeout
+            ready, _ = ray.wait([obj], timeout=self._step_timeout_s)
             if not ready:
-                raise TimeoutError("Ray ObjectRef timed out after 300s")
+                raise TimeoutError(
+                    f"Ray ObjectRef timed out after {self._step_timeout_s}s"
+                )
             return ray.get(ready[0])
 
         # Coroutine path
@@ -390,7 +401,7 @@ class RayBackedTextEnv(BaseTextEnv):
                 import concurrent.futures
                 with concurrent.futures.ThreadPoolExecutor() as pool:
                     future = pool.submit(asyncio.run, obj)
-                    return future.result(timeout=300)
+                    return future.result(timeout=self._step_timeout_s)
             except RuntimeError:
                 return asyncio.run(obj)
 
@@ -432,9 +443,6 @@ class RayBackedTextEnv(BaseTextEnv):
             container = executor.start_container(spec)
             self._task_container = container
 
-            # Wait for container to be ready
-            time.sleep(2.0)
-
             # Extract IP from container
             # Pattern from reward_collector.py:1069-1079
             container.reload()
@@ -458,6 +466,7 @@ class RayBackedTextEnv(BaseTextEnv):
 
             self._serve_url = serve_url
             self._serve_port = serve_port
+            self._wait_for_serve_url(serve_url)
 
             logger.info(f"Task container started: {serve_url}")
             return serve_url, serve_port
@@ -483,25 +492,55 @@ class RayBackedTextEnv(BaseTextEnv):
 
     def _ensure_actor(self):
         """Ensure EnvActor exists, creating if needed."""
-        if self._env_actor is not None:
-            return
+        with self._ensure_lock:
+            if self._env_actor is not None:
+                return
 
-        # Connect to Ray
-        if not ray.is_initialized():
-            ray.init(address="auto")
+            # Connect to Ray
+            if not ray.is_initialized():
+                ray_address = os.getenv("RAY_ADDRESS")
+                try:
+                    if ray_address:
+                        ray.init(address=ray_address, ignore_reinit_error=True)
+                        logger.info(f"Connected to Ray at {ray_address}")
+                    else:
+                        ray.init(address="auto")
+                        logger.info("Connected to Ray via address='auto'")
+                except Exception as e:
+                    raise RuntimeError(f"Failed to initialize Ray: {e}") from e
 
-        # Create new EnvActor
-        from w8_rl.rollout.env_actor import EnvActor
+            # Create new EnvActor
+            from w8_rl.rollout.env_actor import EnvActor
 
-        self._env_actor = EnvActor.remote(
-            env_id=self._env_id,
-            config=self.config,
+            self._env_actor = EnvActor.remote(
+                env_id=self._env_id,
+                config=self.config,
+            )
+
+            # Boot the actor
+            self._run_sync(self._env_actor.boot.remote())
+
+            logger.info(f"Created and booted EnvActor {self._env_id}")
+
+    def _wait_for_serve_url(self, serve_url: str) -> None:
+        """Wait until task serve_url responds or timeout."""
+        deadline = time.monotonic() + self._serve_url_timeout_s
+        last_error: Optional[Exception] = None
+
+        while time.monotonic() < deadline:
+            try:
+                req = urllib.request.Request(serve_url, method="GET")
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    if 200 <= resp.status < 500:
+                        return
+            except Exception as e:
+                last_error = e
+            time.sleep(self._serve_url_poll_s)
+
+        raise TimeoutError(
+            f"serve_url did not respond within {self._serve_url_timeout_s}s: "
+            f"{serve_url} ({last_error})"
         )
-
-        # Boot the actor
-        self._run_sync(self._env_actor.boot.remote())
-
-        logger.info(f"Created and booted EnvActor {self._env_id}")
 
     def _extract_task_info(self, prompt: ConversationType) -> Dict[str, Any]:
         """Extract task information from prompt conversation."""

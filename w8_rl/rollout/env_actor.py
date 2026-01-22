@@ -1419,9 +1419,9 @@ class EnvActorBase:
         Returns:
             Tuple of (obs_ref, epoch, step_id) for the initial observation
         """
-        if self.state not in (EnvState.READY, EnvState.BOOTING):
-            logger.warning(
-                f"Env {self.env_id} reset_external called in state {self.state}"
+        if self.state not in (EnvState.READY, EnvState.BOOTING, EnvState.DEGRADED):
+            raise RuntimeError(
+                f"Env {self.env_id} reset_external invalid state {self.state}"
             )
 
         # Extract task_id from payload
