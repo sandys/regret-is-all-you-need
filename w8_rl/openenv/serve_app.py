@@ -99,7 +99,7 @@ class OpenEnvDeployment:
     compatibility. Scale-out is achieved via multiple server instances.
     """
 
-    def __init__(self):
+    def __init__(self, cdp_url: Optional[str] = None, adb_host: Optional[str] = None):
         """Initialize deployment with SessionManager."""
         # Connect to Ray (must be already initialized)
         # Use explicit RAY_ADDRESS when provided; fallback to auto for local dev.
@@ -117,6 +117,12 @@ class OpenEnvDeployment:
         except ValueError:
             # Create new SessionManager
             config = RolloutConfig()
+            env_cdp = cdp_url or os.getenv("W8RL_CDP_URL") or os.getenv("CDP_URL")
+            if env_cdp:
+                config.cdp_url = env_cdp
+            env_adb = adb_host or os.getenv("W8RL_ADB_HOST") or os.getenv("ADB_HOST")
+            if env_adb:
+                config.adb_host = env_adb
             self._session_manager = SessionManager.options(
                 name="session_manager",
                 lifetime="detached",
@@ -181,6 +187,20 @@ class OpenEnvDeployment:
                 "problem_statement": request.problem_statement or "",
             }
 
+            # Load task spec for Design2Code metadata (reference image/html)
+            try:
+                from w8_rl.tasks.executor import TaskExecutor
+                executor = TaskExecutor()
+                spec = executor.load_task(request.instance_id)
+                if spec.reference_image:
+                    task_payload["reference_image"] = str(spec.reference_image)
+                if spec.reference_html_path:
+                    task_payload["reference_html"] = str(spec.reference_html_path)
+                if spec.task_type:
+                    task_payload["task_type"] = spec.task_type
+            except Exception as e:
+                logger.warning(f"Failed to load TaskSpec for {request.instance_id}: {e}")
+
             # Create session via SessionManager (starts task container)
             session_id = await self._session_manager.create_session.remote(
                 task_id=request.instance_id,
@@ -193,10 +213,10 @@ class OpenEnvDeployment:
                 raise HTTPException(status_code=500, detail="Failed to get EnvActor")
 
             # Get serve_url from session
-            session = await self._session_manager.get_session.remote(session_id)
-            if session:
-                task_payload["serve_url"] = session.serve_url
-                task_payload["serve_port"] = session.serve_port
+            session_info = await self._session_manager.get_session_info.remote(session_id)
+            if session_info:
+                task_payload["serve_url"] = session_info.get("serve_url")
+                task_payload["serve_port"] = session_info.get("serve_port")
 
             # Reset environment
             obs_ref, epoch, step_id = await actor.reset_external.remote(task_payload)
@@ -308,7 +328,7 @@ class OpenEnvDeployment:
             raise HTTPException(status_code=500, detail=str(e))
 
     @app.post("/close")
-    async def close(self, request: CloseRequest) -> Dict[str, str]:
+    async def close(self) -> Dict[str, str]:
         """
         Close session and clean up resources.
 

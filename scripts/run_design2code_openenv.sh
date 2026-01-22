@@ -6,6 +6,32 @@ shift || true
 
 docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head android-world
 
+start_openenv_server() {
+  docker compose -f docker-compose.ray.yml --profile standalone exec -T \
+    -e W8RL_TASK_TYPE=design2code \
+    -e W8RL_INSTANCE_ID="${INSTANCE_ID}" \
+    -e W8RL_CDP_URL=ws://android-world:9224 \
+    -e W8RL_ADB_HOST=container:android-world \
+    ray-head \
+    bash -lc "nohup python -c \"from ray import serve; import os, time; from w8_rl.openenv.serve_app import OpenEnvDeployment; serve.start(http_options={'host':'0.0.0.0','port':8000}); serve.run(OpenEnvDeployment.bind(cdp_url=os.getenv('W8RL_CDP_URL'), adb_host=os.getenv('W8RL_ADB_HOST')), route_prefix='/'); time.sleep(1e9)\" >/tmp/openenv_serve.log 2>&1 &"
+}
+
+wait_for_ray_head() {
+  local timeout="${1:-120}"
+  local start
+  start="$(date +%s)"
+  while true; do
+    if docker compose -f docker-compose.ray.yml exec -T ray-head ray status 2>/dev/null | grep -q "Node status"; then
+      return 0
+    fi
+    if [ $(( $(date +%s) - start )) -ge "$timeout" ]; then
+      echo "Ray head did not become ready within ${timeout}s" >&2
+      exit 1
+    fi
+    sleep 5
+  done
+}
+
 wait_for_cdp() {
   local timeout="${1:-180}"
   local start
@@ -22,10 +48,34 @@ wait_for_cdp() {
   done
 }
 
+wait_for_ray_head 120
 wait_for_cdp 180
 
+# Start Ray Serve OpenEnv server on ray-head if not already running
+if ! docker compose -f docker-compose.ray.yml exec -T ray-head \
+  python - <<'PY'
+import json,sys
+import requests
+try:
+    r = requests.get('http://127.0.0.1:8000/health', timeout=1)
+    if r.status_code == 200:
+        data = r.json()
+        if data.get('backend') == 'ray_serve':
+            sys.exit(0)
+except Exception:
+    pass
+sys.exit(1)
+PY
+then
+  start_openenv_server &
+  sleep 2
+fi
+
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
+  -e RAY_ADDRESS="${RAY_ADDRESS:-ray://ray-head:10001}" \
   -e W8RL_TASK_TYPE=design2code \
   -e W8RL_INSTANCE_ID="${INSTANCE_ID}" \
+  -e W8RL_CDP_URL=ws://android-world:9224 \
+  -e W8RL_ADB_HOST=container:android-world \
   ray-worker \
-  python scripts/run_design2code_openenv.py --instance-id "${INSTANCE_ID}" "$@"
+  python scripts/run_design2code_openenv.py --no-start-server --base-url "http://ray-head:8000" --instance-id "${INSTANCE_ID}" "$@"

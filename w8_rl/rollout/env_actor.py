@@ -1424,6 +1424,13 @@ class EnvActorBase:
                 f"Env {self.env_id} reset_external invalid state {self.state}"
             )
 
+        # Ensure external mode has a live CDP connection + dispatcher
+        # (idle actors may have stopped dispatcher during close_external)
+        if self._cdp is None:
+            await self._connect_cdp()
+        if not self._op_dispatcher._running:
+            self._op_dispatcher.start(self._execute_dispatched_operation)
+
         # Extract task_id from payload
         task_id = task_payload.get("task_id", f"external_{self.env_id}")
 

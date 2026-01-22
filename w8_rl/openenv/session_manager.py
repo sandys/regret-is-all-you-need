@@ -199,6 +199,26 @@ class SessionManagerBase:
             session.touch()
         return session
 
+    async def get_session_info(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Get serializable session info (safe for Ray return).
+
+        Returns a dict without non-serializable fields like task_container.
+        """
+        session = await self.get_session(session_id)
+        if not session:
+            return None
+        return {
+            "session_id": session.session_id,
+            "task_id": session.task_id,
+            "epoch": session.epoch,
+            "step_id": session.step_id,
+            "serve_url": session.serve_url,
+            "serve_port": session.serve_port,
+            "created_at": session.created_at,
+            "last_activity": session.last_activity,
+        }
+
     async def get_actor(self, session_id: str) -> Optional["ray.actor.ActorHandle"]:
         """
         Get EnvActor handle for session.

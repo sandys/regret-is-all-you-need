@@ -254,6 +254,8 @@ class W8RLEnvClient(EnvClient):
         response.raise_for_status()
 
         data = response.json()
+        if "observation" in data:
+            data = data["observation"]
         return W8RLObservation(**data)
 
     def step(self, action: W8RLAction) -> W8RLStepResult:
