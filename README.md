@@ -93,8 +93,11 @@ This builds:
 ### Step 2: Run Your First Task
 
 ```bash
-# Run a Design2Code task (generates HTML from an image)
+# Option A (SkyRL): Run a Design2Code task via Ray-backed BaseTextEnv
 ./scripts/run_design2code_skyrl.sh design2code_0000 --episodes 1 --policy openhands
+
+# Option B (OpenEnv): Run the same Design2Code task via Ray Serve HTTP
+./scripts/run_design2code_openenv.sh design2code_0000 --use-openhands
 ```
 
 ### Step 3: View Results
@@ -138,22 +141,33 @@ Design2Code tasks challenge the agent to generate HTML/CSS that visually matches
 | `design2code_0001` | Simple page (68KB reference) |
 | `design2code_0002` | Complex layout (124KB reference) |
 
-**Run a single task:**
+**Run a single task via SkyRL (Ray-backed BaseTextEnv):**
 ```bash
 ./scripts/run_design2code_skyrl.sh design2code_0000 --episodes 1 --policy openhands
 ```
 
-**Run with multiple episodes:**
+**Run with multiple episodes (SkyRL):**
 ```bash
 ./scripts/run_design2code_skyrl.sh design2code_0000 --episodes 5 --policy openhands
 ```
 
-**Run with more steps per episode:**
+**Run with more steps per episode (SkyRL):**
 ```bash
 ./scripts/run_design2code_skyrl.sh design2code_0000 --episodes 1 --policy openhands --max-steps 16
 ```
 
-**What happens:**
+**Run the same task via OpenEnv (Ray Serve HTTP):**
+```bash
+# Uses OpenHands to generate HTML, then submits via OpenEnv HTTP
+./scripts/run_design2code_openenv.sh design2code_0000 --use-openhands
+```
+
+**Reference HTML run (OpenEnv):**
+```bash
+./scripts/run_design2code_openenv.sh design2code_0000 --use-reference-html
+```
+
+**What happens (both interfaces):**
 1. The system loads the reference image for the task
 2. Gemini generates HTML/CSS code based on the image
 3. The generated HTML is rendered in the WootzApp browser
@@ -165,7 +179,7 @@ Design2Code tasks challenge the agent to generate HTML/CSS that visually matches
 
 SWE-bench tasks are real GitHub issues from popular repositories.
 
-**Run a single SWE-bench task:**
+**Run a single SWE-bench task (Ray rollout path):**
 ```bash
 ./scripts/run_all_tasks.sh --task django__django-10914
 ```
@@ -436,9 +450,10 @@ W8-RL supports two independent interfaces for running evaluations:
 │   ─────────────────────────────────────────                             │
 │   Your Policy → stub_runner.py → RayBackedTextEnv → EnvActor → Browser  │
 │                                                                          │
-│   PATH 2: OpenEnv (HTTP/WebSocket, FastAPI)                             │
+│   PATH 2: OpenEnv (HTTP via Ray Serve)                                  │
 │   ─────────────────────────────────────────                             │
-│   HTTP Client → serve_app.py → SessionManager → EnvActor → Browser      │
+│   OpenEnv Client (ray-worker) → Ray Serve (ray-head) → SessionManager  │
+│   → EnvActor → Browser                                                  │
 │                                                                          │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
@@ -448,6 +463,25 @@ W8-RL supports two independent interfaces for running evaluations:
 - **OpenEnv**: For commercial tools (like OpenHands) that expect HTTP APIs
 
 Both paths eventually call the same `EnvActor` which manages the browser and computes rewards.
+
+---
+
+### `scripts/run_design2code_skyrl.sh` — SkyRL Runner Script
+
+**What it does:** Runs Design2Code via SkyRL in a Ray worker container.  
+It starts `ray-head` + `android-world`, then invokes `scripts/run_design2code_skyrl.py`.
+
+**Key behavior:** OpenHands runs inside the **ray-worker**, not on the head.
+
+---
+
+### `scripts/run_design2code_openenv.sh` — OpenEnv Runner Script
+
+**What it does:** Runs Design2Code via OpenEnv with Ray Serve.  
+It starts Ray Serve on the **ray-head** (HTTP on port 8000, bound to 0.0.0.0)  
+and runs the OpenEnv client (and OpenHands) inside a **ray-worker** container.
+
+**Key behavior:** OpenHands runs inside the **ray-worker**, not on the head.
 
 ---
 
@@ -500,6 +534,9 @@ while not done:
 - `skyrl_results.steps.jsonl` - One JSON object per step with intermediate rewards
 - `skyrl_results.steps.csv` - Same as above in CSV format
 
+**OpenEnv output:** OpenEnv runs print reward and breakdown to stdout. If you want
+persistent files, wrap the script output or add a `--output` flag to the client.
+
 ---
 
 ### `w8_rl/skyrl/env/ray_backed_env.py` — The SkyRL Adapter
@@ -517,6 +554,17 @@ env.close()
 ```
 
 But our environment runs in a distributed Ray cluster. This adapter bridges the gap.
+
+---
+
+### `w8_rl/openenv/serve_app.py` — The OpenEnv Ray Serve App
+
+**What it does:** Exposes `/reset`, `/step`, `/close` over HTTP using Ray Serve.  
+Each request is routed through `SessionManager` to an `EnvActor`, which runs
+the emulator and computes rewards.
+
+**Key behavior:** OpenEnv is served by **ray-head**, while the OpenEnv client
+can run in **ray-worker** (or any container that can reach `ray-head:8000`).
 
 **How it works:**
 
@@ -868,6 +916,10 @@ w8_rl/
 │   ├── stub_runner.py        # Main entry point for SkyRL
 │   └── env/
 │       └── ray_backed_env.py # SkyRL environment adapter
+├── openenv/
+│   ├── serve_app.py          # Ray Serve OpenEnv HTTP app
+│   ├── session_manager.py    # Session → EnvActor mapping
+│   └── client.py             # OpenEnv HTTP client
 ├── openhands/
 │   └── agent.py              # Gemini-based code generation
 ├── rewards/
