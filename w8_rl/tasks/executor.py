@@ -58,7 +58,7 @@ class TaskExecutor:
         tasks_dir: Optional[Path] = None,
         docker_client: Optional[docker.DockerClient] = None,
         image_prefix: str = "w8-rl-task",
-        network: str = "w8-rl-net",
+        network: str = "ray-w8-rl",
     ):
         """
         Initialize the executor.

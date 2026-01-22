@@ -18,7 +18,7 @@ cdp:
   viewport_height: 720
 
 docker:
-  network: w8-rl-net
+  network: ray-w8-rl
   image_prefix: w8-rl-task
   android_container: android-world
 

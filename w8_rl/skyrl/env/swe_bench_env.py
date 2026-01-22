@@ -3,15 +3,26 @@ SkyRL-compatible environment wrapper for SWE-bench visual tasks.
 
 Provides BaseTextEnv implementation that wraps our Docker-based
 SWEBenchVisualEnv for use with SkyRL's training framework.
+
+Per SkyRL spec:
+- init() accepts ConversationType (List[Message])
+- step() returns BaseTextEnvStepOutput (TypedDict)
+- Tracks turns via self.turns (not _turn_count)
+- Provides get_metrics()
 """
 
 import asyncio
 import json
 import logging
 import re
-from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from w8_rl.skyrl.env.base_text_env import (
+    BaseTextEnv,
+    BaseTextEnvStepOutput,
+    ConversationType,
+    Message,
+)
 from w8_rl.skyrl.reward.multi_signal import (
     RewardWeights,
     compute_skyrl_reward,
@@ -21,21 +32,7 @@ from w8_rl.skyrl.reward.multi_signal import (
 logger = logging.getLogger(__name__)
 
 
-@dataclass
-class SkyRLEnvStepOutput:
-    """
-    Output from a single environment step.
-
-    Compatible with SkyRL's BaseTextEnvStepOutput interface.
-    """
-
-    observations: List[str] = field(default_factory=list)
-    reward: float = 0.0
-    done: bool = False
-    metadata: Dict[str, Any] = field(default_factory=dict)
-
-
-class SWEBenchSkyRLEnv:
+class SWEBenchSkyRLEnv(BaseTextEnv):
     """
     SkyRL-compatible wrapper for SWE-bench visual environment.
 
@@ -46,11 +43,13 @@ class SWEBenchSkyRLEnv:
 
     Usage:
         env = SWEBenchSkyRLEnv(instance_id="django__django-12345")
-        prompt, meta = env.init(problem_statement)
+
+        # ConversationType input (SkyRL spec)
+        prompt_conv, meta = env.init([{"role": "user", "content": problem_statement}])
 
         for response in model_responses:
             result = env.step(response)
-            if result.done:
+            if result["done"]:  # TypedDict uses dict access
                 break
 
         env.close()
@@ -60,7 +59,7 @@ class SWEBenchSkyRLEnv:
         self,
         instance_id: str,
         cdp_url: str = "http://localhost:9224",
-        docker_network: str = "w8-rl-net",
+        docker_network: str = "ray-w8-rl",
         max_turns: int = 30,
         reward_weights: Optional[Dict[str, float]] = None,
         dataset: str = "verified",
@@ -76,10 +75,13 @@ class SWEBenchSkyRLEnv:
             reward_weights: Custom reward weights (uses defaults if None)
             dataset: Which dataset ("verified" or "multimodal")
         """
+        # Initialize base class (sets self.turns, self.max_turns, tool_groups)
+        super().__init__()
+
         self.instance_id = instance_id
         self.cdp_url = cdp_url
         self.docker_network = docker_network
-        self.max_turns = max_turns
+        self.max_turns = max_turns  # Override base class default
         self.dataset = dataset
 
         # Reward configuration
@@ -91,8 +93,13 @@ class SWEBenchSkyRLEnv:
         self._visual_env = None
         self._task = None
         self._config = None
-        self._turn_count: int = 0
         self._event_loop = None
+
+        # Episode state
+        self._tests_passed = False
+        self._agent_made_changes = False
+        self._final_reward = 0.0
+        self._reward_components: Dict[str, float] = {}
 
     def _get_event_loop(self) -> asyncio.AbstractEventLoop:
         """Get or create an event loop for async operations."""
@@ -126,30 +133,50 @@ class SWEBenchSkyRLEnv:
             self._task = loader.get_task(self.instance_id)
             self._visual_env = SWEBenchVisualEnv(self._config)
 
-    def init(self, problem_statement: Optional[str] = None) -> Tuple[str, Dict[str, Any]]:
+    def init(self, prompt: ConversationType) -> Tuple[ConversationType, Dict[str, Any]]:
         """
         Initialize the environment for a new episode.
 
-        SkyRL calls this at episode start.
+        Per SkyRL spec: Accepts ConversationType (not str).
 
         Args:
-            problem_statement: Optional override for problem statement
+            prompt: Initial conversation, e.g.:
+                   [{"role": "user", "content": "Fix this bug: ..."}]
 
         Returns:
-            Tuple of (initial_prompt, metadata)
+            Tuple of (initial_conversation, metadata)
         """
         self._run_async(self._ensure_initialized())
 
         # Reset visual env
         observation = self._run_async(self._visual_env.reset(self._task))
 
-        self._turn_count = 0
+        # Reset turn counter (use self.turns per SkyRL spec)
+        self.turns = 0
 
-        # Use task's problem statement if not overridden
+        # Reset episode state
+        self._tests_passed = False
+        self._agent_made_changes = False
+        self._final_reward = 0.0
+        self._reward_components = {}
+
+        # Extract problem statement from prompt if provided
+        problem_statement = None
+        for msg in prompt:
+            if msg.get("role") == "user":
+                problem_statement = msg.get("content", "")
+                break
+
+        # Use task's problem statement if not in prompt
         ps = problem_statement or self._task.problem_statement
 
         # Format initial prompt for LLM
         initial_prompt = self._format_initial_prompt(ps)
+
+        # Return as ConversationType
+        initial_conversation: ConversationType = [
+            {"role": "user", "content": initial_prompt}
+        ]
 
         metadata = {
             "instance_id": self.instance_id,
@@ -158,7 +185,7 @@ class SWEBenchSkyRLEnv:
             "language": self._task.language,
         }
 
-        return initial_prompt, metadata
+        return initial_conversation, metadata
 
     def _format_initial_prompt(self, problem_statement: str) -> str:
         """Format the initial prompt for the LLM."""
@@ -200,7 +227,7 @@ Begin by exploring the codebase to understand the bug.
 """
         return prompt
 
-    def step(self, action: str) -> SkyRLEnvStepOutput:
+    def step(self, action: str) -> BaseTextEnvStepOutput:
         """
         Execute agent's text action.
 
@@ -208,9 +235,10 @@ Begin by exploring the codebase to understand the bug.
             action: LLM output containing thought and action JSON
 
         Returns:
-            SkyRLEnvStepOutput with observation, reward, done, metadata
+            BaseTextEnvStepOutput (TypedDict) with observations, reward, done, metadata
         """
-        self._turn_count += 1
+        # Use self.turns per SkyRL spec
+        self.turns += 1
 
         # Parse action from LLM output
         parsed_action = self._parse_action(action)
@@ -221,7 +249,7 @@ Begin by exploring the codebase to understand the bug.
         )
 
         # Check turn limit
-        if self._turn_count >= self.max_turns:
+        if self.turns >= self.max_turns:
             done = True
             logger.info(f"Max turns ({self.max_turns}) reached")
 
@@ -234,21 +262,33 @@ Begin by exploring the codebase to understand the bug.
         # Only return reward on episode end (SkyRL convention)
         final_reward = scalar_reward if done else 0.0
 
-        return SkyRLEnvStepOutput(
-            observations=[obs_text] if obs_text else [],
+        # Store episode state for get_metrics()
+        if done:
+            self._tests_passed = info.get("tests_passed", False)
+            self._agent_made_changes = len(info.get("patch_reward", {}).get("agent_files", [])) > 0
+            self._final_reward = scalar_reward
+            self._reward_components = reward_components
+
+        # Return as ConversationType (list of messages)
+        observations: ConversationType = [
+            {"role": "user", "content": obs_text}
+        ] if obs_text else []
+
+        # Return TypedDict (use dict literal, not constructor)
+        return BaseTextEnvStepOutput(
+            observations=observations,
             reward=final_reward,
             done=done,
             metadata={
-                "turn": self._turn_count,
+                "turn": self.turns,
                 "action_type": parsed_action.get("type", "unknown"),
                 "tests_passed": info.get("tests_passed", False),
                 "agent_made_changes": len(info.get("patch_reward", {}).get("agent_files", [])) > 0,
-                # Full reward breakdown for logging/analysis
                 "reward_components": reward_components,
                 "scalar_reward": scalar_reward,
-                # ChromiumRL-specific signals
                 "chromiumrl": info.get("chromiumrl_reward", {}),
-            }
+            },
+            postprocessed_action=json.dumps(parsed_action),
         )
 
     def _parse_action(self, llm_output: str) -> Dict[str, Any]:
@@ -323,6 +363,29 @@ Begin by exploring the codebase to understand the bug.
             )
 
         return "\n\n".join(parts) if parts else ""
+
+    def get_metrics(self) -> Dict[str, Any]:
+        """
+        Get metrics for this episode.
+
+        Per SkyRL spec: Returns dict with episode metrics.
+
+        Returns:
+            Dict with turns, max_turns, and W8-RL specific metrics
+        """
+        # Start with base metrics
+        metrics = super().get_metrics()
+
+        # Add W8-RL specific metrics
+        metrics.update({
+            "instance_id": self.instance_id,
+            "tests_passed": self._tests_passed,
+            "agent_made_changes": self._agent_made_changes,
+            "final_reward": self._final_reward,
+            "reward_components": self._reward_components,
+        })
+
+        return metrics
 
     def close(self):
         """Cleanup resources."""

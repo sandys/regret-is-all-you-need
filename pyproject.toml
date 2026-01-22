@@ -31,6 +31,9 @@ dependencies = [
     "docker>=7.0.0",
     "pyyaml>=6.0",
 
+    # OpenEnv (meta-pytorch spec) - pinned to 0.1.x for stability
+    "openenv-core>=0.1,<0.2",
+
     # LLM (Gemini via Vertex AI) - kept for backward compat
     "google-cloud-aiplatform>=1.38.0",
     "google-auth>=2.23.0",
@@ -74,6 +77,9 @@ dependencies = [
     "uvicorn>=0.23.0",
     "typer>=0.9.0",
     "httpx>=0.25.0",
+
+    # WebSocket client for OpenEnv step()
+    "websockets>=12.0",
 ]
 
 [project.optional-dependencies]

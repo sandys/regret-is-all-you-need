@@ -1,0 +1,11 @@
+# W8-RL OpenEnv Manifest
+#
+# Required by OpenEnv CLI tooling for discovery and launch.
+# Schema follows meta-pytorch/OpenEnv/envs/echo_env/openenv.yaml
+
+spec_version: 1
+name: w8-rl
+type: space
+runtime: fastapi
+app: server.app:app
+port: 8000

@@ -1,0 +1,73 @@
+# W8-RL OpenEnv - Standalone Package
+#
+# This allows w8_rl.openenv to be installed separately for use with
+# OpenEnv-compatible trainers (e.g., SkyRL, veRL).
+#
+# Install from parent directory:
+#   pip install ./w8_rl/openenv
+#
+# Or install the main w8-rl package (recommended):
+#   pip install w8-rl
+
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "w8-rl-openenv"
+version = "0.1.0"
+description = "W8-RL OpenEnv client/server for SWE-bench tasks"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+    {name = "W8-RL Team"}
+]
+keywords = ["openenv", "reinforcement-learning", "swe-bench"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+
+dependencies = [
+    # OpenEnv spec (meta-pytorch)
+    "openenv-core>=0.1,<0.2",
+
+    # Pydantic for models
+    "pydantic>=2.0.0",
+
+    # HTTP client
+    "httpx>=0.25.0",
+
+    # WebSocket client (for step_ws)
+    "websockets>=12.0",
+
+    # Server dependencies
+    "fastapi>=0.100.0",
+    "uvicorn>=0.23.0",
+
+    # Docker for from_docker_image()
+    "docker>=7.0.0",
+]
+
+[project.optional-dependencies]
+server = [
+    # Full w8-rl for server-side environment
+    "w8-rl",
+]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-asyncio>=0.21.0",
+]
+
+[project.urls]
+"Homepage" = "https://github.com/w8-rl/w8-rl"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["*"]

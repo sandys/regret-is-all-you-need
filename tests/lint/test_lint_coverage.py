@@ -16,6 +16,10 @@ LINT_EQUIVALENTS = {
     "tests/openhands/test_code_quality.py",
     "tests/rollout/test_cleanup_verification.py",
     "tests/rollout/test_config.py",
+    # OpenEnv interface tests
+    "tests/openenv/test_models.py",
+    # SkyRL interface tests
+    "tests/skyrl/test_base_text_env.py",
 }
 
 

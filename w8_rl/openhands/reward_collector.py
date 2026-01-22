@@ -1049,7 +1049,7 @@ class RewardCollector:
 
         raise TimeoutError(f"URL not ready after {timeout}s: {url} (last status: {last_status})")
 
-    def _get_container_ip(self, container, retries: int = 5, delay: float = 1.0) -> str:
+    def _get_container_ip(self, container, retries: int = 10, delay: float = 2.0) -> str:
         """
         Get container IP address with retry logic.
 
@@ -1081,7 +1081,7 @@ class RewardCollector:
                     return ip
 
             if attempt < retries - 1:
-                logger.debug(f"Container IP not ready, retrying ({attempt + 1}/{retries})...")
+                logger.info(f"Container {container.id[:12]} IP not ready, waiting ({attempt + 1}/{retries})...")
                 time.sleep(delay)
 
         raise RuntimeError(
@@ -1385,25 +1385,21 @@ class RewardCollector:
                         ref_html_content = Path(reference_html_path).read_text(encoding='utf-8')
                         logger.info(f"Computing semantic reward using reference HTML from {reference_html_path}")
 
-                        # Create container for reference HTML
-                        ref_container = await self._create_html_server_container(ref_html_content)
-                        try:
-                            ref_ip = self._get_container_ip(ref_container)
-                            ref_url = f"http://{ref_ip}:8000/"
-                            await self._wait_for_url_ready(ref_url, timeout=30.0)
+                        # Reuse the existing HTML server container to avoid IP resolution issues
+                        self._write_html_to_container(container, ref_html_content)
+                        ref_url = f"{html_url}?ref=1"
+                        await self._wait_for_url_ready(ref_url, timeout=30.0)
 
-                            # Navigate to reference HTML and capture its accessibility tree
-                            await navigate_and_enable_chromiumrl(self._cdp, ref_url, wait_time=2.0)
-                            reference_a11y = await capture_accessibility_tree(self._cdp)
+                        # Navigate to reference HTML and capture its accessibility tree
+                        await navigate_and_enable_chromiumrl(self._cdp, ref_url, wait_time=2.0)
+                        reference_a11y = await capture_accessibility_tree(self._cdp)
 
-                            # Compute semantic reward by comparing accessibility trees
-                            if reference_a11y and generated_a11y:
-                                semantic = compute_semantic_reward(reference_a11y, generated_a11y, strict=False)
-                                logger.info(f"Semantic reward (a11y comparison): {semantic.total:.4f}")
-                            else:
-                                logger.warning("Could not capture one or both accessibility trees for semantic comparison")
-                        finally:
-                            ref_container.remove(force=True)
+                        # Compute semantic reward by comparing accessibility trees
+                        if reference_a11y and generated_a11y:
+                            semantic = compute_semantic_reward(reference_a11y, generated_a11y, strict=False)
+                            logger.info(f"Semantic reward (a11y comparison): {semantic.total:.4f}")
+                        else:
+                            logger.warning("Could not capture one or both accessibility trees for semantic comparison")
                     except Exception as e:
                         logger.warning(f"Failed to compute semantic reward from reference HTML: {e}")
                         semantic = None
@@ -1426,19 +1422,29 @@ class RewardCollector:
 
         return visual, semantic, chromiumrl, generated_screenshot
 
+    def _write_html_to_container(self, container, html_content: str) -> None:
+        """Overwrite the HTML served by an existing container."""
+        import io
+        import tarfile
+
+        html_bytes = html_content.encode()
+        tar_stream = io.BytesIO()
+        with tarfile.open(fileobj=tar_stream, mode="w") as tar:
+            info = tarfile.TarInfo(name="index.html")
+            info.size = len(html_bytes)
+            info.mtime = int(time.time())
+            tar.addfile(info, io.BytesIO(html_bytes))
+        tar_stream.seek(0)
+
+        if not container.put_archive("/app", tar_stream.getvalue()):
+            raise RuntimeError("Failed to write HTML to container via put_archive")
+
     async def _create_html_server_container(self, html_content: str):
         """Create a container serving the generated HTML."""
         # Use a simple Python HTTP server image
         image_name = "python:3.11-slim"
 
-        # Encode HTML for safe transfer
-        html_b64 = base64.b64encode(html_content.encode()).decode()
-
-        # Command to decode HTML and start server
-        cmd = f"""
-        echo '{html_b64}' | base64 -d > /app/index.html && \
-        cd /app && python -m http.server 8000 --bind 0.0.0.0
-        """
+        cmd = "mkdir -p /app && cd /app && python -m http.server 8000 --bind 0.0.0.0"
 
         container = self.docker_client.containers.run(
             image_name,
@@ -1447,6 +1453,8 @@ class RewardCollector:
             network=self.docker_network,
             working_dir="/app",
         )
+
+        self._write_html_to_container(container, html_content)
 
         # Wait a moment for server to start
         await asyncio.sleep(2)

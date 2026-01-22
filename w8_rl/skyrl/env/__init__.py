@@ -6,18 +6,31 @@ SWEBenchVisualEnv for use with SkyRL's training framework.
 
 Exports:
     - BaseTextEnv: Abstract base class for text-based environments
-    - BaseTextEnvStepOutput: Dataclass for step output
+    - BaseTextEnvStepOutput: TypedDict for step output
+    - ConversationType: Type alias for conversation (List[Message])
+    - Message: TypedDict for single message
     - SWEBenchOpenEnv: OpenEnv-compatible SWE-bench environment
     - SWEBenchSkyRLEnv: Internal environment implementation
+    - DEFAULT_DOCKER_NETWORK: Default network name ("ray-w8-rl")
 """
 
-from w8_rl.skyrl.env.base_text_env import BaseTextEnv, BaseTextEnvStepOutput
-from w8_rl.skyrl.env.openenv_wrapper import SWEBenchOpenEnv
+from w8_rl.skyrl.env.base_text_env import (
+    BaseTextEnv,
+    BaseTextEnvStepOutput,
+    ConversationType,
+    Message,
+)
+from w8_rl.skyrl.env.openenv_wrapper import (
+    SWEBenchOpenEnv,
+    DEFAULT_DOCKER_NETWORK,
+)
+from w8_rl.skyrl.env.design2code_env import Design2CodeSkyRLEnv
 from w8_rl.skyrl.env.swe_bench_env import SWEBenchSkyRLEnv
 
 # Environment registry for SkyRL discovery
 ENV_REGISTRY = {
     "swe-bench": SWEBenchOpenEnv,
+    "design2code": Design2CodeSkyRLEnv,
 }
 
 
@@ -40,10 +53,18 @@ def get_env(name: str) -> type:
 
 
 __all__ = [
+    # Base types
     "BaseTextEnv",
     "BaseTextEnvStepOutput",
+    "ConversationType",
+    "Message",
+    # Environments
     "SWEBenchOpenEnv",
     "SWEBenchSkyRLEnv",
+    "Design2CodeSkyRLEnv",
+    # Constants
+    "DEFAULT_DOCKER_NETWORK",
+    # Registry
     "ENV_REGISTRY",
     "get_env",
 ]

@@ -913,19 +913,40 @@ class SWEBenchVisualEnv:
 
         raise TimeoutError(f"Server not ready after {timeout}s: {url}")
 
-    def _get_container_ip(self, container) -> str:
-        """Get the IP address of a container on the Docker network."""
-        container.reload()
-        networks = container.attrs.get("NetworkSettings", {}).get("Networks", {})
-        # Get IP from our network
+    def _get_container_ip(self, container, retries: int = 10, delay: float = 2.0) -> str:
+        """Get the IP address of a container on the Docker network with retry logic.
+
+        Args:
+            container: Docker container object
+            retries: Number of retry attempts (default: 10)
+            delay: Delay between retries in seconds (default: 2.0)
+
+        Returns:
+            Container IP address, or empty string if not found after all retries
+        """
         network_name = self.config.docker.network
-        if network_name in networks:
-            return networks[network_name].get("IPAddress", "")
-        # Fallback to first network
-        for net in networks.values():
-            ip = net.get("IPAddress")
-            if ip:
-                return ip
+
+        for attempt in range(retries):
+            container.reload()
+            networks = container.attrs.get("NetworkSettings", {}).get("Networks", {})
+
+            # Get IP from our network first (most reliable)
+            if network_name in networks:
+                ip = networks[network_name].get("IPAddress", "")
+                if ip:
+                    return ip
+
+            # Fallback to first available network
+            for net in networks.values():
+                ip = net.get("IPAddress")
+                if ip:
+                    return ip
+
+            if attempt < retries - 1:
+                logger.info(f"Container {container.id[:12]} IP not ready, waiting ({attempt + 1}/{retries})...")
+                time.sleep(delay)
+
+        logger.warning(f"Container {container.id[:12]} has no IP after {retries} attempts")
         return ""
 
     def _get_task_url(self) -> str:

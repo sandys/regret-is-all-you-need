@@ -3,12 +3,25 @@ OpenEnv-compatible wrapper for SWE-bench environment.
 
 Provides SWEBenchOpenEnv that extends BaseTextEnv interface,
 enabling compatibility with SkyRL's training framework.
+
+Per SkyRL spec:
+- init() accepts ConversationType
+- step() returns BaseTextEnvStepOutput (TypedDict)
+- docker_network defaults to "ray-w8-rl"
 """
 
-from typing import Any, Dict, Optional, Tuple, Union, List
+from typing import Any, Dict, Optional, Tuple
 
-from w8_rl.skyrl.env.base_text_env import BaseTextEnv, BaseTextEnvStepOutput
+from w8_rl.skyrl.env.base_text_env import (
+    BaseTextEnv,
+    BaseTextEnvStepOutput,
+    ConversationType,
+)
 from w8_rl.skyrl.env.swe_bench_env import SWEBenchSkyRLEnv
+
+
+# Default docker network (per CLAUDE.md: ray-w8-rl, NOT w8-rl-net)
+DEFAULT_DOCKER_NETWORK = "ray-w8-rl"
 
 
 class SWEBenchOpenEnv(BaseTextEnv):
@@ -28,14 +41,14 @@ class SWEBenchOpenEnv(BaseTextEnv):
         # Direct initialization
         env = SWEBenchOpenEnv(inner_env)
 
-        # Run episode
-        prompt, meta = env.init(problem_statement)
+        # Run episode (ConversationType input per SkyRL spec)
+        prompt_conv, meta = env.init([{"role": "user", "content": problem_statement}])
         while True:
-            action = model.generate(prompt)
+            action = model.generate(prompt_conv)
             result = env.step(action)
-            if result.done:
+            if result["done"]:  # TypedDict uses dict access
                 break
-            prompt = result.observations
+            prompt_conv = result["observations"]
         env.close()
     """
 
@@ -46,14 +59,19 @@ class SWEBenchOpenEnv(BaseTextEnv):
         Args:
             inner_env: The wrapped environment instance
         """
+        # Initialize base class (sets self.turns, self.max_turns, tool_groups)
+        super().__init__()
+
         self._inner = inner_env
+        # Sync max_turns with inner env
+        self.max_turns = inner_env.max_turns
 
     @classmethod
     def from_instance(
         cls,
         instance_id: str,
         cdp_url: str = "http://localhost:9224",
-        docker_network: str = "w8-rl-net",
+        docker_network: str = DEFAULT_DOCKER_NETWORK,
         max_turns: int = 30,
         reward_weights: Optional[Dict[str, float]] = None,
         dataset: str = "verified",
@@ -65,6 +83,7 @@ class SWEBenchOpenEnv(BaseTextEnv):
             instance_id: SWE-bench task identifier (e.g., "django__django-12345")
             cdp_url: Chrome DevTools Protocol URL
             docker_network: Docker network for container communication
+                           (default: "ray-w8-rl" per CLAUDE.md)
             max_turns: Maximum agent turns before termination
             reward_weights: Custom reward weights (uses defaults if None)
             dataset: Dataset to use ("verified" or "multimodal")
@@ -87,7 +106,7 @@ class SWEBenchOpenEnv(BaseTextEnv):
         cls,
         image_name: str,
         cdp_url: str = "http://localhost:9224",
-        docker_network: str = "w8-rl-net",
+        docker_network: str = DEFAULT_DOCKER_NETWORK,
         max_turns: int = 30,
         reward_weights: Optional[Dict[str, float]] = None,
         dataset: str = "verified",
@@ -102,6 +121,7 @@ class SWEBenchOpenEnv(BaseTextEnv):
             image_name: Docker image name (e.g., "w8-rl-task-django__django-12345")
             cdp_url: Chrome DevTools Protocol URL
             docker_network: Docker network for container communication
+                           (default: "ray-w8-rl" per CLAUDE.md)
             max_turns: Maximum agent turns before termination
             reward_weights: Custom reward weights (uses defaults if None)
             dataset: Dataset to use ("verified" or "multimodal")
@@ -125,17 +145,23 @@ class SWEBenchOpenEnv(BaseTextEnv):
             dataset=dataset,
         )
 
-    def init(self, problem_statement: str) -> Tuple[str, Dict[str, Any]]:
+    def init(self, prompt: ConversationType) -> Tuple[ConversationType, Dict[str, Any]]:
         """
         Initialize the environment for a new episode.
 
+        Per SkyRL spec: Accepts ConversationType.
+
         Args:
-            problem_statement: The problem/task description for the agent
+            prompt: Initial conversation (ConversationType)
+                   Example: [{"role": "user", "content": "Fix this bug: ..."}]
 
         Returns:
-            Tuple of (initial_prompt, metadata)
+            Tuple of (initial_conversation, metadata)
         """
-        return self._inner.init(problem_statement)
+        result = self._inner.init(prompt)
+        # Sync turns with inner env
+        self.turns = self._inner.turns
+        return result
 
     def step(self, action: str) -> BaseTextEnvStepOutput:
         """
@@ -145,27 +171,25 @@ class SWEBenchOpenEnv(BaseTextEnv):
             action: The LLM's output containing thought and action
 
         Returns:
-            BaseTextEnvStepOutput with observations, reward, done, metadata
+            BaseTextEnvStepOutput (TypedDict) with observations, reward, done, metadata
         """
         result = self._inner.step(action)
-
-        # Convert observations to string if needed
-        observations: Union[str, List[str]]
-        if isinstance(result.observations, list):
-            observations = result.observations
-        else:
-            observations = str(result.observations)
-
-        return BaseTextEnvStepOutput(
-            observations=observations,
-            reward=result.reward,
-            done=result.done,
-            metadata=result.metadata,
-        )
+        # Sync turns with inner env
+        self.turns = self._inner.turns
+        return result
 
     def close(self):
         """Clean up environment resources."""
         self._inner.close()
+
+    def get_metrics(self) -> Dict[str, Any]:
+        """
+        Get metrics for this episode.
+
+        Returns:
+            Dict with episode metrics from inner env
+        """
+        return self._inner.get_metrics()
 
     @property
     def instance_id(self) -> str:
@@ -174,10 +198,5 @@ class SWEBenchOpenEnv(BaseTextEnv):
 
     @property
     def turn_count(self) -> int:
-        """Get current turn count."""
-        return self._inner._turn_count
-
-    @property
-    def max_turns(self) -> int:
-        """Get maximum turns."""
-        return self._inner.max_turns
+        """Get current turn count (alias for self.turns)."""
+        return self._inner.turns

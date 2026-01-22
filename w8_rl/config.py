@@ -12,6 +12,9 @@ from typing import Dict, Optional
 import yaml
 
 
+OPENENV_BASE_URL: str = os.environ.get("W8RL_OPENENV_URL", "http://localhost:8000")
+
+
 @dataclass
 class LLMConfig:
     """Configuration for the LLM (Gemini via Vertex AI)."""
@@ -72,7 +75,7 @@ class CDPConfig:
 class DockerConfig:
     """Configuration for Docker containers."""
 
-    network: str = "w8-rl-net"
+    network: str = "ray-w8-rl"
     image_prefix: str = "w8-rl-task"
     android_container: str = "android-world"
 

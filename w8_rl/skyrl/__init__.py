@@ -15,6 +15,7 @@ Components:
 from w8_rl.skyrl.env import (
     BaseTextEnv,
     BaseTextEnvStepOutput,
+    Design2CodeSkyRLEnv,
     SWEBenchOpenEnv,
     SWEBenchSkyRLEnv,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "BaseTextEnv",
     "BaseTextEnvStepOutput",
     "SWEBenchOpenEnv",
+    "Design2CodeSkyRLEnv",
     # Legacy (internal use)
     "SWEBenchSkyRLEnv",
     # Rewards

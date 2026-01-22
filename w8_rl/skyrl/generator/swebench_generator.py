@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 import docker
 
-from w8_rl.skyrl.env import SWEBenchOpenEnv
+from w8_rl.skyrl.env import SWEBenchOpenEnv, ConversationType
 from w8_rl.skyrl.reward.multi_signal import RewardWeights
 
 logger = logging.getLogger(__name__)
@@ -72,7 +72,7 @@ class SWEBenchGenerator:
         self,
         max_turns: int = 30,
         cdp_url: str = "http://localhost:9224",
-        docker_network: str = "w8-rl-net",
+        docker_network: str = "ray-w8-rl",
         android_container_name: str = "android-world",
         reward_weights: Optional[Dict[str, float]] = None,
         restart_emulator: bool = True,
@@ -183,9 +183,11 @@ class SWEBenchGenerator:
         )
 
         try:
-            # Initialize environment
-            prompt, init_meta = env.init(problem_statement)
-            result.prompt = prompt
+            # Initialize environment (ConversationType input per SkyRL spec)
+            prompt_conv: ConversationType = [{"role": "user", "content": problem_statement}]
+            initial_conv, init_meta = env.init(prompt_conv)
+            # Extract prompt string from conversation for result
+            result.prompt = initial_conv[0]["content"] if initial_conv else ""
 
             # Execute multi-turn interaction
             for i, response in enumerate(model_responses):
@@ -193,22 +195,24 @@ class SWEBenchGenerator:
 
                 step_result = env.step(response)
 
+                # TypedDict uses dict access (step_result["key"] not step_result.key)
                 result.turns.append({
                     "turn": i + 1,
                     "response": response,
-                    "observations": step_result.observations,
-                    "reward": step_result.reward,
-                    "done": step_result.done,
-                    "metadata": step_result.metadata,
+                    "observations": step_result["observations"],
+                    "reward": step_result["reward"],
+                    "done": step_result["done"],
+                    "metadata": step_result.get("metadata", {}),
                 })
 
-                if step_result.done:
-                    result.final_reward = step_result.reward
-                    result.tests_passed = step_result.metadata.get("tests_passed", False)
-                    result.agent_made_changes = step_result.metadata.get(
+                if step_result["done"]:
+                    result.final_reward = step_result["reward"]
+                    metadata = step_result.get("metadata", {})
+                    result.tests_passed = metadata.get("tests_passed", False)
+                    result.agent_made_changes = metadata.get(
                         "agent_made_changes", False
                     )
-                    result.reward_components = step_result.metadata.get(
+                    result.reward_components = metadata.get(
                         "reward_components", {}
                     )
                     break
@@ -274,7 +278,7 @@ class SWEBenchGenerator:
 def create_ray_generator_actor(
     max_turns: int = 30,
     cdp_url: str = "http://localhost:9224",
-    docker_network: str = "w8-rl-net",
+    docker_network: str = "ray-w8-rl",
     android_container_name: str = "android-world",
     reward_weights: Optional[Dict[str, float]] = None,
 ):

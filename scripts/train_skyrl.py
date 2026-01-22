@@ -217,7 +217,11 @@ def main():
             )
 
             try:
-                prompt, meta = env.init(sample.get("problem_statement", ""))
+                # ConversationType input per SkyRL spec
+                problem_statement = sample.get("problem_statement", "")
+                prompt_conv = [{"role": "user", "content": problem_statement}]
+                initial_conv, meta = env.init(prompt_conv)
+                prompt = initial_conv[0]["content"] if initial_conv else ""
                 logger.info(f"Environment initialized. Prompt length: {len(prompt)}")
                 logger.info(f"Metadata: {meta}")
             finally:
