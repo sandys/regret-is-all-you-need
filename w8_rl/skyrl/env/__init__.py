@@ -26,11 +26,21 @@ from w8_rl.skyrl.env.openenv_wrapper import (
 )
 from w8_rl.skyrl.env.design2code_env import Design2CodeSkyRLEnv
 from w8_rl.skyrl.env.swe_bench_env import SWEBenchSkyRLEnv
+from w8_rl.skyrl.env.ray_backed_env import (
+    RayBackedTextEnv,
+    create_env_from_task,
+)
+from w8_rl.skyrl.env.obsref_adapter import (
+    obsref_to_conversation,
+    obsref_to_assistant_response,
+    create_system_prompt,
+)
 
 # Environment registry for SkyRL discovery
 ENV_REGISTRY = {
     "swe-bench": SWEBenchOpenEnv,
     "design2code": Design2CodeSkyRLEnv,
+    "ray-backed": RayBackedTextEnv,
 }
 
 
@@ -62,6 +72,13 @@ __all__ = [
     "SWEBenchOpenEnv",
     "SWEBenchSkyRLEnv",
     "Design2CodeSkyRLEnv",
+    "RayBackedTextEnv",
+    # Factory functions
+    "create_env_from_task",
+    # ObsRef adapter
+    "obsref_to_conversation",
+    "obsref_to_assistant_response",
+    "create_system_prompt",
     # Constants
     "DEFAULT_DOCKER_NETWORK",
     # Registry

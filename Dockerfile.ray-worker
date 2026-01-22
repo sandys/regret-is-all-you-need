@@ -88,6 +88,10 @@ COPY Dockerfile.ray-worker ./Dockerfile.ray-worker
 # The group might be 'users' in some ray images
 RUN chown -R ray:users /home/ray/app || chown -R ray /home/ray/app
 
+# Ensure screenshot directory is writable by ray
+RUN mkdir -p /tmp/rollout/screenshots && \
+    chown -R ray:users /tmp/rollout || chown -R ray /tmp/rollout
+
 # Switch back to ray user
 USER ray
 WORKDIR /home/ray/app

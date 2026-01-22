@@ -42,6 +42,18 @@ def _elapsed_ms(start_time: float) -> int:
     return max(1, int((time.monotonic() - start_time) * 1000))
 
 
+def _adb_command_prefix(adb_host: str) -> tuple[str, Optional[str]]:
+    """Return (prefix, target) for adb commands.
+
+    - container:<name> => ("docker exec <name> adb", None)
+    - host:port => ("adb", "host:port")
+    """
+    if adb_host.startswith("container:"):
+        container = adb_host.split(":", 1)[1]
+        return f"docker exec {container} adb", None
+    return "adb", adb_host
+
+
 async def adb_shell(host: str, command: str, timeout_s: float = 30.0) -> str:
     """
     Execute ADB shell command.
@@ -58,7 +70,12 @@ async def adb_shell(host: str, command: str, timeout_s: float = 30.0) -> str:
         asyncio.TimeoutError: If command times out
         RuntimeError: If command fails
     """
-    adb_cmd = f"adb -s {host} shell {command}"
+    await adb_connect(host, timeout_s=timeout_s)
+    prefix, target = _adb_command_prefix(host)
+    if target:
+        adb_cmd = f"{prefix} -s {target} shell {command}"
+    else:
+        adb_cmd = f"{prefix} shell {command}"
     try:
         proc = await asyncio.create_subprocess_shell(
             adb_cmd,
@@ -90,8 +107,14 @@ async def adb_is_online(host: str, timeout_s: float = 5.0) -> bool:
         True if device is online and responsive
     """
     try:
+        await adb_connect(host, timeout_s=timeout_s)
+        prefix, target = _adb_command_prefix(host)
+
         # Check device state
-        state_cmd = f"adb -s {host} get-state"
+        if target:
+            state_cmd = f"{prefix} -s {target} get-state"
+        else:
+            state_cmd = f"{prefix} get-state"
         proc = await asyncio.create_subprocess_shell(
             state_cmd,
             stdout=asyncio.subprocess.PIPE,
@@ -109,6 +132,22 @@ async def adb_is_online(host: str, timeout_s: float = 5.0) -> bool:
         return True
     except (asyncio.TimeoutError, RuntimeError):
         return False
+
+
+async def adb_connect(host: str, timeout_s: float = 5.0) -> None:
+    """Ensure ADB is connected to the target host."""
+    prefix, target = _adb_command_prefix(host)
+    if target is None:
+        return
+    cmd = f"{prefix} connect {target}"
+    proc = await asyncio.create_subprocess_shell(
+        cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
+    if proc.returncode != 0:
+        raise RuntimeError(f"ADB connect failed for {host}")
 
 
 async def userspace_reboot(
@@ -297,10 +336,12 @@ async def reconnect_cdp(
         metrics.cdp_reconnect_attempts = attempt + 1
 
         try:
+            # CDP requires Host: localhost header when connecting from external hosts
             async with aiohttp.ClientSession() as session:
                 request_cm = session.get(
                     cdp_url,
                     timeout=aiohttp.ClientTimeout(total=5.0),
+                    headers={"Host": "localhost"},
                 )
                 if inspect.isawaitable(request_cm):
                     request_cm = await request_cm

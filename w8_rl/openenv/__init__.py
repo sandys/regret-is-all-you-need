@@ -23,11 +23,29 @@ from w8_rl.openenv.models import (
     W8RLState,
 )
 from w8_rl.openenv.client import W8RLEnvClient
+from w8_rl.openenv.obsref_adapter import (
+    obsref_to_observation,
+    observation_to_obsref,
+)
+from w8_rl.openenv.session_manager import (
+    SessionManager,
+    SessionManagerBase,
+    SessionInfo,
+)
 
 __all__ = [
+    # Models
     "W8RLAction",
     "W8RLObservation",
     "W8RLStepResult",
     "W8RLState",
+    # Client
     "W8RLEnvClient",
+    # ObsRef adapter
+    "obsref_to_observation",
+    "observation_to_obsref",
+    # Session management
+    "SessionManager",
+    "SessionManagerBase",
+    "SessionInfo",
 ]

@@ -25,13 +25,14 @@ Ray Actor:
 import asyncio
 import base64
 import json
+import os
 import logging
 import time
 from dataclasses import dataclass, field
 from enum import Enum
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 import ray
 from ray.util.metrics import Gauge, Counter
@@ -275,6 +276,10 @@ class EnvActorBase:
                 description="Total CDP disconnections",
                 tag_keys=("env_id", "node_id"),
             )
+            # Set default tags immediately to avoid missing-tag errors during _connect_cdp
+            default_tags = {"env_id": str(self.env_id), "node_id": "unknown"}
+            self._cdp_connected_gauge.set_default_tags(default_tags)
+            self._cdp_disconnect_counter.set_default_tags(default_tags)
 
             # In real implementation, this would:
             # - Connect to emulator
@@ -1168,6 +1173,10 @@ class EnvActorBase:
                     await self._op_dispatcher.submit_and_wait(op, timeout=60.0)
             elif action.type == ActionType.NOOP:
                 await asyncio.sleep(0.5)
+            elif action.type == ActionType.SUBMIT:
+                # Design2Code HTML submission - evaluation handled by step_external
+                # Here we just capture the current state
+                pass
             # FINISH and ABORT handled by caller
 
             # Wait for page to settle
@@ -1375,6 +1384,501 @@ class EnvActorBase:
             "avg_step_time_ms": self.metrics.get_avg_step_time_ms(),
             "op_dispatcher": self._op_dispatcher.get_stats(),
         }
+
+    # =========================================================================
+    # External Sync API (OpenEnv/SkyRL interfaces)
+    # =========================================================================
+    #
+    # These methods provide a synchronous execution path for external policies
+    # (OpenEnv HTTP, SkyRL adapter). Unlike the async rollout path, these:
+    # - Return ObsRef directly (don't push to InferenceRouter)
+    # - Validate epoch/step_id on every call
+    # - Are blocking (caller waits for result)
+    #
+    # This is a PARALLEL execution path to the async rollout system.
+
+    async def reset_external(
+        self,
+        task_payload: Dict[str, Any],
+    ) -> Tuple["ObsRef", int, int]:
+        """
+        Reset environment for external policy use.
+
+        Unlike start_episode(), this method:
+        - Returns (obs_ref, epoch, step_id) directly
+        - Does NOT submit to InferenceRouter
+        - Is meant for OpenEnv/SkyRL sync interfaces
+
+        Args:
+            task_payload: Task configuration dict with:
+                - task_id: Task identifier
+                - serve_url: URL of task container (optional)
+                - serve_port: Port of task container (optional)
+                - max_steps: Episode horizon (optional)
+
+        Returns:
+            Tuple of (obs_ref, epoch, step_id) for the initial observation
+        """
+        if self.state not in (EnvState.READY, EnvState.BOOTING):
+            logger.warning(
+                f"Env {self.env_id} reset_external called in state {self.state}"
+            )
+
+        # Extract task_id from payload
+        task_id = task_payload.get("task_id", f"external_{self.env_id}")
+
+        # Increment epoch for new episode
+        self.epoch += 1
+        self.step_id = 0
+        self.action_received_for_step = False
+        self.transitions = []
+        self.current_task_id = task_id
+        self.current_task_payload = task_payload
+        self.episode_start_time = time.monotonic()
+        self.metrics.total_episodes += 1
+
+        # Extract max_steps from payload
+        self.max_steps = int(task_payload.get("max_steps", self.config.max_steps))
+
+        # Reset early stop policy
+        self._early_stop.reset()
+
+        logger.info(
+            f"Env {self.env_id} reset_external: epoch={self.epoch}, task={task_id}"
+        )
+
+        # Transition: -> RESETTING
+        self.state = EnvState.RESETTING
+
+        try:
+            await self._reset_environment()
+            await self._load_task(task_payload)
+
+            # Capture initial observation (but don't submit to router)
+            self.state = EnvState.OBSERVING
+            obs_ref = await self._capture_obs()
+
+            # Save for transition recording
+            self._current_obs_ref = obs_ref
+
+            # Transition: OBSERVING -> WAITING_ACTION
+            self.state = EnvState.WAITING_ACTION
+
+            return (obs_ref, self.epoch, self.step_id)
+
+        except CDPDisconnectError as e:
+            logger.error(f"Env {self.env_id} reset_external CDP disconnect: {e}")
+            self.state = EnvState.DEGRADED
+            raise
+        except Exception as e:
+            logger.error(f"Env {self.env_id} reset_external failed: {e}")
+            self.state = EnvState.DEGRADED
+            raise
+
+    async def step_external(
+        self,
+        action: str,
+        epoch: int,
+        step_id: int,
+    ) -> Tuple["ObsRef", float, bool, Dict[str, Any]]:
+        """
+        Execute action for external policy use.
+
+        Unlike receive_action(), this method:
+        - Validates epoch/step_id strictly (raises on mismatch)
+        - Returns (obs_ref, reward, done, info) directly
+        - Does NOT submit to InferenceRouter
+        - Is meant for OpenEnv/SkyRL sync interfaces
+
+        Args:
+            action: Action string (parsed by ActionSpec)
+            epoch: Expected epoch (must match self.epoch)
+            step_id: Expected step_id (must match self.step_id)
+
+        Returns:
+            Tuple of (obs_ref, reward, done, info)
+
+        Raises:
+            ValueError: If epoch/step_id mismatch
+            CDPDisconnectError: If CDP connection lost
+        """
+        # Strict epoch/step_id validation
+        if epoch != self.epoch:
+            raise ValueError(
+                f"Epoch mismatch: expected {self.epoch}, got {epoch}"
+            )
+        if step_id != self.step_id:
+            raise ValueError(
+                f"Step ID mismatch: expected {self.step_id}, got {step_id}"
+            )
+
+        if self.state != EnvState.WAITING_ACTION:
+            logger.warning(
+                f"Env {self.env_id} step_external called in state {self.state}"
+            )
+
+        step_start = time.monotonic()
+        self.state = EnvState.ACTING
+
+        try:
+            # Parse action string to ActionSpec
+            # Support both raw type strings and JSON-formatted actions
+            action_spec = self._parse_action_string(action)
+
+            # Check for terminal actions
+            if action_spec.type in (ActionType.FINISH, ActionType.ABORT):
+                # Terminal action - return done=True
+                self.state = EnvState.TERMINATING
+
+                # Use current observation as final
+                final_obs = self._current_obs_ref or ObsRef(
+                    env_id=self.env_id,
+                    episode_epoch=self.epoch,
+                    step_id=self.step_id,
+                    screenshot_path="",
+                    url="",
+                )
+
+                info = {
+                    "termination_reason": action_spec.type.value,
+                    "total_steps": self.step_id,
+                }
+
+                # Clean up
+                await self._terminate(action_spec.type.value)
+
+                return (final_obs, 0.0, True, info)
+
+            # Check for SUBMIT action (Design2Code HTML submission)
+            if action_spec.type == ActionType.SUBMIT:
+                self.state = EnvState.TERMINATING
+
+                # Evaluate submitted HTML via Design2Code flow
+                html_content = action_spec.content or ""
+                reward, signals = await self._evaluate_design2code(html_content)
+
+                # Use current observation as final, with evaluation signals
+                final_obs = self._current_obs_ref or ObsRef(
+                    env_id=self.env_id,
+                    episode_epoch=self.epoch,
+                    step_id=self.step_id,
+                    screenshot_path="",
+                    url="",
+                )
+                # Add evaluation signals to observation
+                final_obs.signals.update(signals)
+
+                info = {
+                    "termination_reason": "submit",
+                    "total_steps": self.step_id,
+                    "action": "submit",
+                    "design2code_signals": signals,
+                    "reward_breakdown": {
+                        "ground_truth": signals.get("ground_truth", {}),
+                        "chromiumrl": {
+                            k: v for k, v in signals.items()
+                            if k not in ("ground_truth", "design2code_official", "visual_similarity", "error")
+                        },
+                        "design2code_official": signals.get("design2code_official"),
+                    },
+                }
+
+                # Clean up
+                await self._terminate("submit")
+
+                return (final_obs, reward, True, info)
+
+            # Execute action via CDP
+            result = await self._apply_action(action_spec)
+
+            # Check early termination
+            signals = result.get("signals", {})
+            done = False
+            termination_reason = None
+
+            if self._should_terminate(result):
+                done = True
+                termination_reason = "early_fail_detected"
+                self.metrics.early_terminations += 1
+            elif self._early_stop.should_stop(signals, self.step_id, self.max_steps):
+                done = True
+                termination_reason = "early_stop_policy"
+                self.metrics.early_terminations += 1
+            elif self.step_id + 1 >= self.max_steps:
+                done = True
+                termination_reason = "max_steps"
+
+            # Build ActionReady for transition recording
+            action_ready = ActionReady(
+                env_id=self.env_id,
+                episode_epoch=self.epoch,
+                step_id=self.step_id,
+                action=action_spec,
+            )
+
+            # Record transition
+            self._record_transition(action_ready, result)
+
+            # Record step metrics
+            step_time_ms = int((time.monotonic() - step_start) * 1000)
+            self.metrics.record_step(step_time_ms)
+
+            # Advance step
+            self.step_id += 1
+
+            # Capture new observation (but don't submit to router)
+            self.state = EnvState.OBSERVING
+            obs_ref = await self._capture_obs()
+            self._current_obs_ref = obs_ref
+
+            if done:
+                self.state = EnvState.TERMINATING
+                await self._terminate(termination_reason or "done")
+            else:
+                self.state = EnvState.WAITING_ACTION
+
+            # Build info dict
+            info = {
+                "reward_breakdown": result.get("reward_breakdown", {}),
+                "signals": signals,
+                "step_time_ms": step_time_ms,
+            }
+            if termination_reason:
+                info["termination_reason"] = termination_reason
+
+            return (obs_ref, result.get("reward", 0.0), done, info)
+
+        except CDPDisconnectError:
+            self.state = EnvState.DEGRADED
+            raise
+        except Exception as e:
+            logger.error(f"Env {self.env_id} step_external failed: {e}")
+            self.state = EnvState.DEGRADED
+            raise
+
+    async def close_external(self) -> None:
+        """
+        Close environment for external policy use.
+
+        Cleans up resources without waiting for episode loop.
+        For OpenEnv/SkyRL sync interfaces.
+        """
+        logger.info(f"Env {self.env_id} close_external")
+
+        # Stop episode loop if running
+        self.stop()
+
+        # Clean up
+        await self.cleanup()
+
+        self.state = EnvState.READY
+
+    def _parse_action_string(self, action: str) -> ActionSpec:
+        """
+        Parse action string into ActionSpec.
+
+        Supports:
+        - Raw type strings: "finish", "abort", "noop"
+        - JSON-formatted: {"type": "click", "x": 100, "y": 200}
+        - Tagged JSON format: <action>{"type":"submit","content":"..."}</action>
+        - Tagged attribute format: <action type="click" x="100" y="200"/>
+
+        Args:
+            action: Action string
+
+        Returns:
+            ActionSpec
+        """
+        action = action.strip()
+        import re
+
+        # Try <action>JSON</action> format first (for Design2Code)
+        # This handles: <action>{"type":"submit","content":"<html>..."}</action>
+        json_tag_match = re.search(
+            r'<action[^>]*>(.*?)</action>',
+            action,
+            re.DOTALL | re.IGNORECASE
+        )
+        if json_tag_match:
+            inner = json_tag_match.group(1).strip()
+            if inner.startswith("{"):
+                try:
+                    data = json.loads(inner)
+                    return ActionSpec.from_dict(data)
+                except json.JSONDecodeError as e:
+                    logger.debug(f"Failed to parse JSON in action tag: {e}")
+
+        # Try raw JSON format
+        if action.startswith("{"):
+            try:
+                data = json.loads(action)
+                return ActionSpec.from_dict(data)
+            except json.JSONDecodeError:
+                pass
+
+        # Try simple type match
+        action_lower = action.lower()
+        if action_lower in ("finish", "done"):
+            return ActionSpec(type=ActionType.FINISH)
+        if action_lower in ("abort", "cancel", "quit"):
+            return ActionSpec(type=ActionType.ABORT)
+        if action_lower in ("noop", "wait", "pass"):
+            return ActionSpec(type=ActionType.NOOP)
+        if action_lower == "submit":
+            # Bare "submit" without content - treat as FINISH
+            return ActionSpec(type=ActionType.FINISH)
+
+        # Try to extract from self-closing tagged format <action .../>
+        tag_match = re.search(r'<action\s+([^>]+)/?\s*>', action, re.IGNORECASE)
+        if tag_match:
+            attrs = tag_match.group(1)
+            attr_dict: Dict[str, Any] = {}
+
+            # Parse type attribute
+            type_match = re.search(r'type\s*=\s*["\']?(\w+)["\']?', attrs)
+            if type_match:
+                attr_dict["type"] = type_match.group(1)
+
+            # Parse numeric attributes
+            for attr in ("x", "y", "amount"):
+                match = re.search(rf'{attr}\s*=\s*["\']?(-?\d+)["\']?', attrs)
+                if match:
+                    attr_dict[attr] = int(match.group(1))
+
+            # Parse string attributes
+            for attr in ("text", "url", "direction", "content"):
+                match = re.search(rf'{attr}\s*=\s*["\']([^"\']*)["\']', attrs)
+                if match:
+                    attr_dict[attr] = match.group(1)
+
+            if "type" in attr_dict:
+                return ActionSpec.from_dict(attr_dict)
+
+        # Default to NOOP if can't parse
+        logger.warning(f"Could not parse action string, defaulting to NOOP: {action[:100]}")
+        return ActionSpec(type=ActionType.NOOP)
+
+    async def _evaluate_design2code(self, html_content: str) -> Tuple[float, Dict[str, Any]]:
+        """
+        Evaluate Design2Code HTML submission.
+
+        Sends the HTML to the emulator via CDP, captures a screenshot, and
+        computes Design2Code ground-truth metrics from that rendered output.
+
+        Args:
+            html_content: HTML content submitted by the policy
+
+        Returns:
+            Tuple of (reward, signals dict)
+        """
+        signals: Dict[str, Any] = {
+            "ground_truth": {},
+        }
+
+        if not html_content:
+            logger.warning("Empty HTML content submitted for Design2Code evaluation")
+            return 0.0, {"error": "empty_html", "visual_similarity": 0.0}
+
+        try:
+            # Load HTML into the browser via CDP
+            # Use data URL to load HTML directly
+            import base64
+            import tempfile
+            html_b64 = base64.b64encode(html_content.encode()).decode()
+            data_url = f"data:text/html;base64,{html_b64}"
+
+            session_id = self._session_id if self.config.cdp_isolation == "per_worker_tabs" else None
+
+            if self._cdp:
+                await self._cdp.navigate(data_url, wait_time=3.0, session_id=session_id)
+
+                # Wait for render
+                await asyncio.sleep(1.0)
+
+                # Capture screenshot for evaluation
+                screenshot_b64 = await self._cdp.capture_screenshot(
+                    format="png",
+                    session_id=session_id,
+                )
+
+                # Collect ChromiumRL signals
+                from w8_rl.rewards.chromiumrl import collect_all_chromiumrl_signals
+                chromiumrl_signals = await collect_all_chromiumrl_signals(
+                    self._cdp,
+                    session_id=session_id,
+                )
+                signals.update(chromiumrl_signals)
+
+                # Compute ground-truth metrics from emulator-rendered screenshot
+                reference_image_path = self.current_task_payload.get("reference_image")
+                reference_html_path = self.current_task_payload.get("reference_html")
+                if not reference_image_path:
+                    raise RuntimeError("Design2Code evaluation requires reference_image in task payload")
+
+                screenshot_bytes = base64.b64decode(screenshot_b64)
+                with tempfile.TemporaryDirectory(prefix="w8rl_d2c_") as tmpdir:
+                    gen_path = Path(tmpdir) / "generated.png"
+                    gen_path.write_bytes(screenshot_bytes)
+
+                    from w8_rl.rewards.ground_truth import (
+                        compute_ground_truth_from_paths,
+                        GroundTruthError,
+                    )
+
+                    try:
+                        gt_metrics = compute_ground_truth_from_paths(
+                            reference_image_path,
+                            gen_path,
+                            include_clip=True,
+                            include_text=True,
+                        )
+                    except GroundTruthError as e:
+                        logger.error(f"Ground truth evaluation failed: {e}")
+                        raise
+
+                    signals["ground_truth"] = gt_metrics.to_dict()
+                    if not gt_metrics.is_complete():
+                        # Hard fail: commercial requirement is all 5 metrics
+                        raise RuntimeError(
+                            "Design2Code ground-truth metrics incomplete "
+                            "(missing CLIP or text). Ensure open-clip-torch "
+                            "and pytesseract are installed."
+                        )
+
+                    # Optional: official Design2Code eval (slow, Docker) when enabled
+                    if os.environ.get("W8RL_D2C_OFFICIAL_EVAL", "").lower() in ("1", "true", "yes"):
+                        try:
+                            from w8_rl.rewards.design2code_eval import run_design2code_eval
+                            docker_network = self.current_task_payload.get("docker_network", "ray-w8-rl")
+                            official = await asyncio.to_thread(
+                                run_design2code_eval,
+                                html_content,
+                                reference_image_path,
+                                reference_html_path,
+                                300,
+                                docker_network,
+                            )
+                            signals["design2code_official"] = official.to_dict()
+                        except Exception as e:
+                            logger.warning(f"Official Design2Code eval failed: {e}")
+
+                # Reward uses combined ground-truth score (browser-rendered)
+                reward = float(signals["ground_truth"].get("combined", 0.0))
+                signals["visual_similarity"] = reward
+
+                logger.info(
+                    f"Env {self.env_id} Design2Code evaluation: reward={reward:.4f}, "
+                    f"signals={list(signals.keys())}"
+                )
+
+                return reward, signals
+
+        except Exception as e:
+            logger.error(f"Design2Code evaluation failed: {e}")
+            signals["error"] = str(e)
+            return 0.0, signals
+
+        return 0.0, signals
 
     # =========================================================================
     # Fault Injection (for testing)

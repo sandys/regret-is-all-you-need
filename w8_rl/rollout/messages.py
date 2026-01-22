@@ -20,6 +20,7 @@ class ActionType(str, Enum):
     FINISH = "finish"
     ABORT = "abort"
     NOOP = "noop"
+    SUBMIT = "submit"  # Design2Code HTML submission
 
 
 @dataclass
@@ -32,6 +33,7 @@ class ActionSpec:
     - type: text
     - scroll: direction, amount
     - navigate: url
+    - submit: content (HTML for Design2Code)
     - finish/abort/noop: no extra fields
     """
     type: ActionType
@@ -41,6 +43,7 @@ class ActionSpec:
     direction: Optional[str] = None  # "up", "down", "left", "right"
     amount: Optional[int] = None
     url: Optional[str] = None
+    content: Optional[str] = None  # HTML content for submit action
     metadata: Optional[Dict[str, Any]] = None
 
     def __post_init__(self):
@@ -63,6 +66,8 @@ class ActionSpec:
             result["amount"] = self.amount
         if self.url is not None:
             result["url"] = self.url
+        if self.content is not None:
+            result["content"] = self.content
         if self.metadata is not None:
             result["metadata"] = self.metadata
         return result
@@ -78,6 +83,7 @@ class ActionSpec:
             direction=data.get("direction"),
             amount=data.get("amount"),
             url=data.get("url"),
+            content=data.get("content"),
             metadata=data.get("metadata"),
         )
 

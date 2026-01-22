@@ -171,3 +171,13 @@ def test_marker_timeout_uses_emulator_timeout():
         "Marker timeouts must use ${MARKER_TIMEOUT:-${EMULATOR_TIMEOUT:-300}}:\n"
         + "\n".join(violations)
     )
+
+
+def test_env_reset_ensures_adb_connect():
+    """env_reset must ensure adb connect is called before adb commands."""
+    content = Path("w8_rl/rollout/env_reset.py").read_text()
+
+    assert "def adb_connect" in content, "env_reset.py must define adb_connect helper"
+    assert "adb_connect(" in content, "env_reset.py must call adb_connect before adb commands"
+    assert " connect " in content, "adb_connect should invoke an adb connect command"
+    assert "container:" in content, "env_reset should support container: adb hosts via docker exec"

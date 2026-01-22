@@ -47,13 +47,22 @@ class W8RLAction(BaseModel, OpenEnvAction):
     - search: Search for files/code patterns
     - edit: Edit file content
     - exec: Execute shell command
-    - submit: Submit solution
+    - submit: Submit solution (for Design2Code: HTML content)
+    - noop: No operation (wait)
+    - click: Click at coordinates (x, y)
+    - scroll: Scroll page (direction, amount)
+    - navigate: Navigate to URL
+    - finish: Mark task complete
+    - abort: Abort task
     """
 
-    type: str = Field(..., description="Action type: read, search, edit, exec, submit")
+    type: str = Field(
+        default="noop",
+        description="Action type: read, search, edit, exec, submit, noop, click, scroll, navigate, finish, abort"
+    )
     path: Optional[str] = Field(None, description="File path for read/edit/search")
     query: Optional[str] = Field(None, description="Search query pattern")
-    content: Optional[str] = Field(None, description="New content for edit action")
+    content: Optional[str] = Field(None, description="Content for edit or submit action (HTML for Design2Code)")
     command: Optional[str] = Field(None, description="Shell command for exec action")
     # Inherited from OpenEnv Action - provides extensibility
     metadata: Dict[str, Any] = Field(default_factory=dict, description="Additional action metadata")

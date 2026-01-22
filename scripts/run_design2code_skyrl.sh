@@ -25,5 +25,6 @@ wait_for_cdp() {
 wait_for_cdp 180
 
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
+  -e RAY_ADDRESS="${RAY_ADDRESS:-ray://ray-head:10001}" \
   ray-worker \
   python scripts/run_design2code_skyrl.py --instance-id "${INSTANCE_ID}" "$@"
