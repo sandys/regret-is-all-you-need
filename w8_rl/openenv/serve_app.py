@@ -130,14 +130,29 @@ class OpenEnvDeployment:
             logger.info("Created new SessionManager")
 
         # Single-session state (server-side tracking)
+        self._state_lock = asyncio.Lock()
         self._current_session_id: Optional[str] = None
         self._current_task_id: Optional[str] = None
         self._current_epoch: int = 0
         self._current_step_id: int = 0
         self._last_url: str = ""
 
-        # Start the session manager
-        asyncio.create_task(self._start_session_manager())
+        # Ray call timeout for OpenEnv endpoints
+        self._ray_timeout_s = float(os.getenv("W8RL_OPENENV_RAY_TIMEOUT_S", "30"))
+
+        # Start the session manager (tracked task)
+        self._startup_task = asyncio.create_task(self._start_session_manager())
+        self._startup_task.add_done_callback(self._log_startup_task_error)
+
+    def _log_startup_task_error(self, task: asyncio.Task) -> None:
+        try:
+            task.result()
+        except Exception as e:
+            logger.error(f"SessionManager startup task failed: {e}")
+
+    async def _await_ray(self, coro, timeout_s: Optional[float] = None):
+        timeout = timeout_s or self._ray_timeout_s
+        return await asyncio.wait_for(coro, timeout=timeout)
 
     async def _start_session_manager(self):
         """Start SessionManager background tasks."""
@@ -150,8 +165,10 @@ class OpenEnvDeployment:
         """Close current session if exists."""
         if self._current_session_id:
             try:
-                await self._session_manager.close_session.remote(
-                    self._current_session_id
+                await self._await_ray(
+                    self._session_manager.close_session.remote(
+                        self._current_session_id
+                    )
                 )
                 logger.info(f"Closed previous session {self._current_session_id}")
             except Exception as e:
@@ -177,74 +194,85 @@ class OpenEnvDeployment:
         - Closes any existing session (single-session semantics)
         - Session tracking is server-side only
         """
-        try:
-            # Close any existing session (single-session per server)
-            await self._close_current_session()
-
-            # Build task payload
-            task_payload = {
-                "task_id": request.instance_id,
-                "problem_statement": request.problem_statement or "",
-            }
-
-            # Load task spec for Design2Code metadata (reference image/html)
+        async with self._state_lock:
             try:
-                from w8_rl.tasks.executor import TaskExecutor
-                executor = TaskExecutor()
-                spec = executor.load_task(request.instance_id)
-                if spec.reference_image:
-                    task_payload["reference_image"] = str(spec.reference_image)
-                if spec.reference_html_path:
-                    task_payload["reference_html"] = str(spec.reference_html_path)
-                if spec.task_type:
-                    task_payload["task_type"] = spec.task_type
+                # Close any existing session (single-session per server)
+                await self._close_current_session()
+
+                # Build task payload
+                task_payload = {
+                    "task_id": request.instance_id,
+                    "problem_statement": request.problem_statement or "",
+                }
+
+                # Load task spec for Design2Code metadata (reference image/html)
+                try:
+                    from w8_rl.tasks.executor import TaskExecutor
+                    executor = TaskExecutor()
+                    spec = executor.load_task(request.instance_id)
+                    if spec.reference_image:
+                        task_payload["reference_image"] = str(spec.reference_image)
+                    if spec.reference_html_path:
+                        task_payload["reference_html"] = str(spec.reference_html_path)
+                    if spec.task_type:
+                        task_payload["task_type"] = spec.task_type
+                except Exception as e:
+                    logger.warning(f"Failed to load TaskSpec for {request.instance_id}: {e}")
+
+                # Create session via SessionManager (starts task container)
+                session_id = await self._await_ray(
+                    self._session_manager.create_session.remote(
+                        task_id=request.instance_id,
+                        task_payload=task_payload,
+                    )
+                )
+
+                # Get actor and reset
+                actor = await self._await_ray(
+                    self._session_manager.get_actor.remote(session_id)
+                )
+                if not actor:
+                    raise HTTPException(status_code=500, detail="Failed to get EnvActor")
+
+                # Get serve_url from session
+                session_info = await self._await_ray(
+                    self._session_manager.get_session_info.remote(session_id)
+                )
+                if session_info:
+                    task_payload["serve_url"] = session_info.get("serve_url")
+                    task_payload["serve_port"] = session_info.get("serve_port")
+
+                # Reset environment
+                obs_ref, epoch, step_id = await self._await_ray(
+                    actor.reset_external.remote(task_payload)
+                )
+
+                # Update server-side state
+                self._current_session_id = session_id
+                self._current_task_id = request.instance_id
+                self._current_epoch = epoch
+                self._current_step_id = step_id
+                self._last_url = obs_ref.url
+
+                # Update session state in manager
+                await self._await_ray(
+                    self._session_manager.update_session.remote(
+                        session_id=session_id,
+                        epoch=epoch,
+                        step_id=step_id,
+                    )
+                )
+
+                # Convert to OpenEnv observation
+                observation = obsref_to_observation(obs_ref, include_screenshot=True)
+
+                return {
+                    "observation": observation.model_dump(),
+                }
+
             except Exception as e:
-                logger.warning(f"Failed to load TaskSpec for {request.instance_id}: {e}")
-
-            # Create session via SessionManager (starts task container)
-            session_id = await self._session_manager.create_session.remote(
-                task_id=request.instance_id,
-                task_payload=task_payload,
-            )
-
-            # Get actor and reset
-            actor = await self._session_manager.get_actor.remote(session_id)
-            if not actor:
-                raise HTTPException(status_code=500, detail="Failed to get EnvActor")
-
-            # Get serve_url from session
-            session_info = await self._session_manager.get_session_info.remote(session_id)
-            if session_info:
-                task_payload["serve_url"] = session_info.get("serve_url")
-                task_payload["serve_port"] = session_info.get("serve_port")
-
-            # Reset environment
-            obs_ref, epoch, step_id = await actor.reset_external.remote(task_payload)
-
-            # Update server-side state
-            self._current_session_id = session_id
-            self._current_task_id = request.instance_id
-            self._current_epoch = epoch
-            self._current_step_id = step_id
-            self._last_url = obs_ref.url
-
-            # Update session state in manager
-            await self._session_manager.update_session.remote(
-                session_id=session_id,
-                epoch=epoch,
-                step_id=step_id,
-            )
-
-            # Convert to OpenEnv observation
-            observation = obsref_to_observation(obs_ref, include_screenshot=True)
-
-            return {
-                "observation": observation.model_dump(),
-            }
-
-        except Exception as e:
-            logger.error(f"Reset failed: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+                logger.error(f"Reset failed: {e}")
+                raise HTTPException(status_code=500, detail=str(e))
 
     @app.post("/step")
     async def step(self, request: StepRequest) -> Dict[str, Any]:
@@ -255,77 +283,84 @@ class OpenEnvDeployment:
         - Accepts only W8RLAction fields
         - Server tracks session_id, epoch, step_id internally
         """
-        try:
-            # Check for active session
-            if not self._current_session_id:
-                raise HTTPException(
-                    status_code=400,
-                    detail="No active session. Call /reset first.",
+        async with self._state_lock:
+            try:
+                # Check for active session
+                if not self._current_session_id:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="No active session. Call /reset first.",
+                    )
+
+                # Get actor for current session
+                actor = await self._await_ray(
+                    self._session_manager.get_actor.remote(self._current_session_id)
+                )
+                if not actor:
+                    raise HTTPException(
+                        status_code=500,
+                        detail="Session actor not found",
+                    )
+
+                # Build action string from request
+                # Convert StepRequest to action string for EnvActor
+                import json
+                action_dict = {
+                    "type": request.type,
+                }
+                if request.path:
+                    action_dict["path"] = request.path
+                if request.query:
+                    action_dict["query"] = request.query
+                if request.content:
+                    action_dict["content"] = request.content
+                if request.command:
+                    action_dict["command"] = request.command
+                if request.metadata:
+                    action_dict["metadata"] = request.metadata
+
+                action_str = json.dumps(action_dict)
+
+                # Execute step with server-tracked epoch/step_id
+                obs_ref, reward, done, info = await self._await_ray(
+                    actor.step_external.remote(
+                        action=action_str,
+                        epoch=self._current_epoch,
+                        step_id=self._current_step_id,
+                    )
                 )
 
-            # Get actor for current session
-            actor = await self._session_manager.get_actor.remote(self._current_session_id)
-            if not actor:
-                raise HTTPException(
-                    status_code=500,
-                    detail="Session actor not found",
+                # Update server-side state
+                if not done:
+                    self._current_step_id += 1
+                self._last_url = obs_ref.url
+
+                # Update session state in manager
+                await self._await_ray(
+                    self._session_manager.update_session.remote(
+                        session_id=self._current_session_id,
+                        epoch=self._current_epoch,
+                        step_id=self._current_step_id,
+                    )
                 )
 
-            # Build action string from request
-            # Convert StepRequest to action string for EnvActor
-            import json
-            action_dict = {
-                "type": request.type,
-            }
-            if request.path:
-                action_dict["path"] = request.path
-            if request.query:
-                action_dict["query"] = request.query
-            if request.content:
-                action_dict["content"] = request.content
-            if request.command:
-                action_dict["command"] = request.command
-            if request.metadata:
-                action_dict["metadata"] = request.metadata
+                # Convert to OpenEnv observation
+                observation = obsref_to_observation(obs_ref, include_screenshot=True)
 
-            action_str = json.dumps(action_dict)
+                return {
+                    "observation": observation.model_dump(),
+                    "reward": reward,
+                    "done": done,
+                }
 
-            # Execute step with server-tracked epoch/step_id
-            obs_ref, reward, done, info = await actor.step_external.remote(
-                action=action_str,
-                epoch=self._current_epoch,
-                step_id=self._current_step_id,
-            )
-
-            # Update server-side state
-            if not done:
-                self._current_step_id += 1
-            self._last_url = obs_ref.url
-
-            # Update session state in manager
-            await self._session_manager.update_session.remote(
-                session_id=self._current_session_id,
-                epoch=self._current_epoch,
-                step_id=self._current_step_id,
-            )
-
-            # Convert to OpenEnv observation
-            observation = obsref_to_observation(obs_ref, include_screenshot=True)
-
-            return {
-                "observation": observation.model_dump(),
-                "reward": reward,
-                "done": done,
-            }
-
-        except ValueError as e:
-            # Epoch/step mismatch
-            raise HTTPException(status_code=400, detail=str(e))
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error(f"Step failed: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            except ValueError as e:
+                # Epoch/step mismatch
+                raise HTTPException(status_code=400, detail=str(e))
+            except HTTPException:
+                raise
+            except Exception as e:
+                logger.error(f"Step failed: {e}")
+                raise HTTPException(status_code=500, detail=str(e))
 
     @app.post("/close")
     async def close(self) -> Dict[str, str]:
@@ -335,17 +370,18 @@ class OpenEnvDeployment:
         Per OpenEnv spec: POST /close
         Single-session semantics: closes current session, no params needed.
         """
-        try:
-            if not self._current_session_id:
-                return {"status": "no_session"}
+        async with self._state_lock:
+            try:
+                if not self._current_session_id:
+                    return {"status": "no_session"}
 
-            await self._close_current_session()
+                await self._close_current_session()
 
-            return {"status": "closed"}
+                return {"status": "closed"}
 
-        except Exception as e:
-            logger.error(f"Close failed: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            except Exception as e:
+                logger.error(f"Close failed: {e}")
+                raise HTTPException(status_code=500, detail=str(e))
 
     @app.get("/state")
     async def state(self) -> Dict[str, Any]:
@@ -354,8 +390,9 @@ class OpenEnvDeployment:
 
         Per OpenEnv spec: GET /state returns W8RLState.
         """
-        if not self._current_session_id:
-            raise HTTPException(status_code=404, detail="No active session")
+        async with self._state_lock:
+            if not self._current_session_id:
+                raise HTTPException(status_code=404, detail="No active session")
 
         from w8_rl.openenv.models import W8RLState
 
@@ -387,61 +424,76 @@ class OpenEnvDeployment:
                 # Receive action JSON
                 data = await websocket.receive_json()
 
-                # Check for active session
-                if not self._current_session_id:
-                    await websocket.send_json({
-                        "error": "No active session. Call /reset first.",
-                    })
-                    continue
+                async with self._state_lock:
+                    # Check for active session
+                    if not self._current_session_id:
+                        await websocket.send_json({
+                            "error": "No active session. Call /reset first.",
+                        })
+                        continue
 
-                # Get actor
-                actor = await self._session_manager.get_actor.remote(
-                    self._current_session_id
-                )
-                if not actor:
-                    await websocket.send_json({
-                        "error": "Session actor not found",
-                    })
-                    continue
-
-                # Build action string
-                import json
-                action_str = json.dumps(data)
-
-                # Execute step
-                try:
-                    obs_ref, reward, done, info = await actor.step_external.remote(
-                        action=action_str,
-                        epoch=self._current_epoch,
-                        step_id=self._current_step_id,
+                    # Get actor
+                    actor = await self._await_ray(
+                        self._session_manager.get_actor.remote(
+                            self._current_session_id
+                        )
                     )
+                    if not actor:
+                        await websocket.send_json({
+                            "error": "Session actor not found",
+                        })
+                        continue
 
-                    # Update state
-                    if not done:
-                        self._current_step_id += 1
-                    self._last_url = obs_ref.url
+                    # Validate payload as W8RLAction
+                    try:
+                        action_model = W8RLAction.model_validate(data)
+                    except Exception as e:
+                        await websocket.send_json({
+                            "error": "Invalid action payload",
+                            "details": str(e),
+                        })
+                        continue
 
-                    # Convert to OpenEnv observation
-                    observation = obsref_to_observation(obs_ref, include_screenshot=True)
+                    # Build action string
+                    import json
+                    action_str = json.dumps(action_model.model_dump(exclude_none=True))
 
-                    # Send response
-                    await websocket.send_json({
-                        "observation": observation.model_dump(),
-                        "reward": reward,
-                        "done": done,
-                    })
+                    # Execute step
+                    try:
+                        obs_ref, reward, done, info = await self._await_ray(
+                            actor.step_external.remote(
+                                action=action_str,
+                                epoch=self._current_epoch,
+                                step_id=self._current_step_id,
+                            )
+                        )
 
-                    # Close connection if episode ended
-                    if done:
+                        # Update state
+                        if not done:
+                            self._current_step_id += 1
+                        self._last_url = obs_ref.url
+
+                        # Convert to OpenEnv observation
+                        observation = obsref_to_observation(obs_ref, include_screenshot=True)
+
+                        # Send response
+                        await websocket.send_json({
+                            "observation": observation.model_dump(),
+                            "reward": reward,
+                            "done": done,
+                        })
+
+                        # Close connection if episode ended
+                        if done:
+                            break
+
+                    except Exception as e:
+                        logger.error(f"WebSocket step failed: {e}")
+                        await websocket.send_json({
+                            "error": str(e),
+                            "done": True,
+                        })
                         break
-
-                except Exception as e:
-                    logger.error(f"WebSocket step failed: {e}")
-                    await websocket.send_json({
-                        "error": str(e),
-                        "done": True,
-                    })
-                    break
 
         except WebSocketDisconnect:
             logger.info("WebSocket client disconnected")

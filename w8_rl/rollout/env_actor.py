@@ -231,6 +231,9 @@ class EnvActorBase:
         self._loop_task: Optional[asyncio.Task] = None
         self._running = False
 
+        # Permanent degradation flag (prevents reuse)
+        self._permanently_degraded = False
+
         # CDP client (initialized in _connect_cdp)
         self._cdp: Optional[CDPClient] = None
 
@@ -320,8 +323,7 @@ class EnvActorBase:
 
         except Exception as e:
             logger.error(f"Env {self.env_id} boot failed: {e}")
-            self.state = EnvState.DEGRADED
-            self._report_error("boot_failed", str(e))
+            self._mark_permanently_degraded("boot_failed", str(e))
             return False
 
     async def start_episode(
@@ -336,6 +338,11 @@ class EnvActorBase:
             task_id: Task identifier
             task_payload: Task configuration
         """
+        if self._permanently_degraded:
+            raise RuntimeError(
+                f"Env {self.env_id} permanently degraded - create new actor"
+            )
+
         if self.state != EnvState.READY:
             logger.warning(
                 f"Env {self.env_id} start_episode called in state {self.state}"
@@ -598,7 +605,7 @@ class EnvActorBase:
             logger.error(
                 f"Env {self.env_id} CDP disconnect threshold exceeded, entering DEGRADED"
             )
-            self.state = EnvState.DEGRADED
+            self._mark_permanently_degraded("degraded", "cdp_disconnect_threshold")
             await self._terminate("degraded")
             return
 
@@ -612,7 +619,7 @@ class EnvActorBase:
             await self._produce_observation()
         except Exception as e:
             logger.error(f"Env {self.env_id} recovery failed: {e}")
-            self.state = EnvState.DEGRADED
+            self._mark_permanently_degraded("recovery_failed", str(e))
             await self._terminate("recovery_failed", str(e))
 
     async def _terminate(
@@ -683,9 +690,11 @@ class EnvActorBase:
                 f"(outcome={actual_outcome}, steps={completed_steps}, duration={completed_duration_s:.2f}s)"
             )
 
-        # Transition: TERMINATING -> READY (if not DEGRADED)
-        if prev_state != EnvState.DEGRADED:
+        # Transition: TERMINATING -> READY (if not permanently DEGRADED)
+        if prev_state != EnvState.DEGRADED and not self._permanently_degraded:
             self.state = EnvState.READY
+        else:
+            self.state = EnvState.DEGRADED
 
     def _record_transition(
         self,
@@ -769,6 +778,12 @@ class EnvActorBase:
         # Submit via Ray (non-blocking)
         if self._master_handle is not None:
             self._master_handle.report_error.remote(error)
+
+    def _mark_permanently_degraded(self, reason: str, details: str = "") -> None:
+        """Mark this EnvActor as permanently degraded (not reusable)."""
+        self._permanently_degraded = True
+        self.state = EnvState.DEGRADED
+        self._report_error(reason, details)
 
     # Real CDP implementations (replacing placeholders)
 
@@ -1340,7 +1355,9 @@ class EnvActorBase:
 
     async def cleanup(self) -> None:
         """Clean up resources."""
-        # Stop operation dispatcher
+        # Stop operation dispatcher (drain before stop)
+        if self._op_dispatcher._running:
+            await self._op_dispatcher.drain(timeout_s=10.0)
         self._op_dispatcher.stop()
 
         # Clean up dedicated tab if in per_worker_tabs mode
@@ -1423,6 +1440,10 @@ class EnvActorBase:
             raise RuntimeError(
                 f"Env {self.env_id} reset_external invalid state {self.state}"
             )
+        if self._permanently_degraded:
+            raise RuntimeError(
+                f"Env {self.env_id} permanently degraded - create new actor"
+            )
 
         # Ensure external mode has a live CDP connection + dispatcher
         # (idle actors may have stopped dispatcher during close_external)
@@ -1475,11 +1496,11 @@ class EnvActorBase:
 
         except CDPDisconnectError as e:
             logger.error(f"Env {self.env_id} reset_external CDP disconnect: {e}")
-            self.state = EnvState.DEGRADED
+            self._mark_permanently_degraded("cdp_disconnect", str(e))
             raise
         except Exception as e:
             logger.error(f"Env {self.env_id} reset_external failed: {e}")
-            self.state = EnvState.DEGRADED
+            self._mark_permanently_degraded("reset_external_failed", str(e))
             raise
 
     async def step_external(
@@ -1656,11 +1677,11 @@ class EnvActorBase:
             return (obs_ref, result.get("reward", 0.0), done, info)
 
         except CDPDisconnectError:
-            self.state = EnvState.DEGRADED
+            self._mark_permanently_degraded("cdp_disconnect", "step_external")
             raise
         except Exception as e:
             logger.error(f"Env {self.env_id} step_external failed: {e}")
-            self.state = EnvState.DEGRADED
+            self._mark_permanently_degraded("step_external_failed", str(e))
             raise
 
     async def close_external(self) -> None:
@@ -1675,10 +1696,12 @@ class EnvActorBase:
         # Stop episode loop if running
         self.stop()
 
-        # Clean up
-        await self.cleanup()
-
-        self.state = EnvState.READY
+        try:
+            # Clean up
+            await self.cleanup()
+        finally:
+            # Ensure state returns to READY even if cleanup fails
+            self.state = EnvState.READY
 
     def _parse_action_string(self, action: str) -> ActionSpec:
         """

@@ -12,6 +12,7 @@ Per CODEX-RAY-SERVE.md:
 """
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import re
@@ -126,6 +127,12 @@ class RayBackedTextEnv(BaseTextEnv):
         self._step_timeout_s = float(os.getenv("W8RL_SKYRL_STEP_TIMEOUT_S", "60"))
         self._serve_url_timeout_s = float(os.getenv("W8RL_SERVE_URL_TIMEOUT_S", "30"))
         self._serve_url_poll_s = float(os.getenv("W8RL_SERVE_URL_POLL_S", "1"))
+        self._sync_executor: Optional[concurrent.futures.ThreadPoolExecutor] = (
+            concurrent.futures.ThreadPoolExecutor(
+                max_workers=1,
+                thread_name_prefix="ray_backed_env",
+            )
+        )
 
     def init(
         self,
@@ -358,6 +365,10 @@ class RayBackedTextEnv(BaseTextEnv):
         if not PRE_STARTED_CONTAINER_MODE:
             self._stop_task_container()
 
+        if self._sync_executor is not None:
+            self._sync_executor.shutdown(wait=True)
+            self._sync_executor = None
+
         self._env_actor = None
         self._conversation = []
         self._serve_url = None
@@ -398,10 +409,13 @@ class RayBackedTextEnv(BaseTextEnv):
         if asyncio.iscoroutine(obj):
             try:
                 asyncio.get_running_loop()
-                import concurrent.futures
-                with concurrent.futures.ThreadPoolExecutor() as pool:
-                    future = pool.submit(asyncio.run, obj)
-                    return future.result(timeout=self._step_timeout_s)
+                if self._sync_executor is None:
+                    self._sync_executor = concurrent.futures.ThreadPoolExecutor(
+                        max_workers=1,
+                        thread_name_prefix="ray_backed_env",
+                    )
+                future = self._sync_executor.submit(asyncio.run, obj)
+                return future.result(timeout=self._step_timeout_s)
             except RuntimeError:
                 return asyncio.run(obj)
 
@@ -531,7 +545,7 @@ class RayBackedTextEnv(BaseTextEnv):
             try:
                 req = urllib.request.Request(serve_url, method="GET")
                 with urllib.request.urlopen(req, timeout=5) as resp:
-                    if 200 <= resp.status < 500:
+                    if 200 <= resp.status < 300:
                         return
             except Exception as e:
                 last_error = e

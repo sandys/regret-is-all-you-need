@@ -39,6 +39,13 @@ DEFAULT_SESSION_TTL_S = 3600
 # Cleanup interval: 5 minutes
 CLEANUP_INTERVAL_S = 300
 
+# Task container readiness timeout and poll interval
+TASK_START_TIMEOUT_S = float(os.getenv("W8RL_OPENENV_TASK_START_TIMEOUT_S", "30"))
+TASK_START_POLL_S = float(os.getenv("W8RL_OPENENV_TASK_START_POLL_S", "0.5"))
+
+# Max idle actors to retain in pool
+MAX_IDLE_ACTORS = int(os.getenv("W8RL_OPENENV_MAX_IDLE_ACTORS", "4"))
+
 
 @dataclass
 class SessionInfo:
@@ -90,6 +97,9 @@ class SessionManagerBase:
         self.config = config or RolloutConfig()
         self.session_ttl_s = session_ttl_s
         self._docker_network = docker_network
+        self._task_start_timeout_s = TASK_START_TIMEOUT_S
+        self._task_start_poll_s = TASK_START_POLL_S
+        self._max_idle_actors = MAX_IDLE_ACTORS
 
         # Session storage: session_id → SessionInfo
         self._sessions: Dict[str, SessionInfo] = {}
@@ -152,22 +162,30 @@ class SessionManagerBase:
         serve_port = 3000
         task_container = None
 
-        if PRE_STARTED_CONTAINER_MODE:
-            # Pre-started mode: require serve_url in payload
-            serve_url = task_payload.get("serve_url")
-            serve_port = int(task_payload.get("serve_port", 3000))
-            if not serve_url:
-                raise ValueError(
-                    "Pre-started container mode requires serve_url in task payload. "
-                    "Set W8RL_PRE_STARTED_CONTAINERS=false or provide serve_url."
-                )
-            logger.info(f"Using pre-started container at {serve_url}")
-        else:
-            # Normal mode: start task container via TaskExecutor
-            serve_url, serve_port, task_container = await self._start_task_container(task_id)
+        try:
+            if PRE_STARTED_CONTAINER_MODE:
+                # Pre-started mode: require serve_url in payload
+                serve_url = task_payload.get("serve_url")
+                serve_port = int(task_payload.get("serve_port", 3000))
+                if not serve_url:
+                    raise ValueError(
+                        "Pre-started container mode requires serve_url in task payload. "
+                        "Set W8RL_PRE_STARTED_CONTAINERS=false or provide serve_url."
+                    )
+                logger.info(f"Using pre-started container at {serve_url}")
+            else:
+                # Normal mode: start task container via TaskExecutor
+                serve_url, serve_port, task_container = await self._start_task_container(task_id)
 
-        # Get or create EnvActor
-        env_actor = await self._get_or_create_actor()
+            # Get or create EnvActor
+            env_actor = await self._get_or_create_actor()
+        except Exception:
+            if task_container:
+                try:
+                    await self._stop_task_container(task_container)
+                except Exception:
+                    pass
+            raise
 
         # Create session info
         session = SessionInfo(
@@ -278,11 +296,35 @@ class SessionManagerBase:
         if not PRE_STARTED_CONTAINER_MODE and session.task_container:
             await self._stop_task_container(session.task_container)
 
-        # Return actor to pool for reuse
-        self._idle_actors.append(session.env_actor_handle)
+        # Return actor to pool for reuse (validated + capped)
+        await self._return_actor(session.env_actor_handle)
 
         logger.info(f"Closed session {session_id}")
         return True
+
+    async def _return_actor(self, actor: "ray.actor.ActorHandle") -> None:
+        """Return actor to pool if healthy and pool not full."""
+        if len(self._idle_actors) >= self._max_idle_actors:
+            try:
+                ray.kill(actor, no_restart=True)
+            except Exception:
+                pass
+            return
+
+        try:
+            from w8_rl.rollout.env_actor import EnvState
+            state = await actor.get_state.remote()
+            if state == EnvState.DEGRADED or str(state) == EnvState.DEGRADED.value:
+                ray.kill(actor, no_restart=True)
+                return
+        except Exception:
+            try:
+                ray.kill(actor, no_restart=True)
+            except Exception:
+                pass
+            return
+
+        self._idle_actors.append(actor)
 
     def get_stats(self) -> Dict[str, Any]:
         """Get manager statistics."""
@@ -294,8 +336,21 @@ class SessionManagerBase:
 
     async def _get_or_create_actor(self) -> "ray.actor.ActorHandle":
         """Get an idle actor or create a new one."""
-        if self._idle_actors:
-            return self._idle_actors.pop()
+        while self._idle_actors:
+            actor = self._idle_actors.pop()
+            try:
+                from w8_rl.rollout.env_actor import EnvState
+                state = await actor.get_state.remote()
+                if state == EnvState.DEGRADED or str(state) == EnvState.DEGRADED.value:
+                    ray.kill(actor, no_restart=True)
+                    continue
+                return actor
+            except Exception:
+                try:
+                    ray.kill(actor, no_restart=True)
+                except Exception:
+                    pass
+                continue
 
         # Create new EnvActor
         from w8_rl.rollout.env_actor import EnvActor
@@ -347,31 +402,46 @@ class SessionManagerBase:
 
             # Start container
             container = executor.start_container(spec)
-
-            # Wait for container to be ready
             import time
-            time.sleep(2.0)
-
-            # Extract IP from container
-            container.reload()
-            networks = container.attrs.get("NetworkSettings", {}).get("Networks", {})
-            ip = networks.get(self._docker_network, {}).get("IPAddress", "")
-
-            # Fallback: try any network
-            if not ip:
-                for net in networks.values():
-                    ip = net.get("IPAddress")
-                    if ip:
-                        break
-
-            if not ip:
-                # Use container name as hostname
-                container_name = f"task-{task_id.replace('/', '-').replace('__', '-').lower()}"
-                ip = container_name
+            import socket
 
             serve_port = spec.serve_port or 3000
-            serve_url = f"http://{ip}:{serve_port}"
 
+            def _resolve_ip() -> str:
+                container.reload()
+                networks = container.attrs.get("NetworkSettings", {}).get("Networks", {})
+                ip_addr = networks.get(self._docker_network, {}).get("IPAddress", "")
+                if not ip_addr:
+                    for net in networks.values():
+                        ip_addr = net.get("IPAddress")
+                        if ip_addr:
+                            break
+                if not ip_addr:
+                    container_name = f"task-{task_id.replace('/', '-').replace('__', '-').lower()}"
+                    ip_addr = container_name
+                return ip_addr
+
+            def _port_open(host: str, port: int) -> bool:
+                try:
+                    with socket.create_connection((host, port), timeout=1):
+                        return True
+                except OSError:
+                    return False
+
+            deadline = time.monotonic() + self._task_start_timeout_s
+            ip = ""
+            while time.monotonic() < deadline:
+                ip = _resolve_ip()
+                if ip and _port_open(ip, serve_port):
+                    break
+                time.sleep(self._task_start_poll_s)
+
+            if not ip or not _port_open(ip, serve_port):
+                raise RuntimeError(
+                    f"Task container {task_id} did not become ready on port {serve_port}"
+                )
+
+            serve_url = f"http://{ip}:{serve_port}"
             logger.info(f"Task container started: {serve_url}")
             return serve_url, serve_port, container
 

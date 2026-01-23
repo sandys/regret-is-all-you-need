@@ -90,6 +90,10 @@ class BasePolicy(ABC):
         """
         pass
 
+    def close(self) -> None:
+        """Optional cleanup hook."""
+        return None
+
 
 class RandomPolicy(BasePolicy):
     """
@@ -257,6 +261,12 @@ class OpenHandsPolicy(BasePolicy):
 
         future = self._coro_executor.submit(asyncio.run, coro)
         return future.result(timeout=self._coro_timeout_s)
+
+    def close(self) -> None:
+        """Clean up any background resources."""
+        if self._coro_executor:
+            self._coro_executor.shutdown(wait=True)
+            self._coro_executor = None
 
 
 # Alias for backwards compatibility
@@ -459,7 +469,10 @@ def run_evaluation(
                     writer.writerow(asdict(step))
 
     finally:
-        env.close()
+        try:
+            policy.close()
+        finally:
+            env.close()
 
     return results
 

@@ -6,14 +6,22 @@ shift || true
 
 docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head android-world
 
+OPENENV_PORT="${OPENENV_PORT:-8000}"
+OPENENV_HEALTH_URL="${OPENENV_HEALTH_URL:-http://127.0.0.1:${OPENENV_PORT}}"
+BASE_URL_ARG=(--base-url "http://ray-head:8000")
+if [ -n "${OPENENV_BASE_URL:-}" ]; then
+  BASE_URL_ARG=(--base-url "${OPENENV_BASE_URL}")
+fi
+
 start_openenv_server() {
   docker compose -f docker-compose.ray.yml --profile standalone exec -T \
+    -e OPENENV_PORT="${OPENENV_PORT}" \
     -e W8RL_TASK_TYPE=design2code \
     -e W8RL_INSTANCE_ID="${INSTANCE_ID}" \
     -e W8RL_CDP_URL=ws://android-world:9224 \
     -e W8RL_ADB_HOST=container:android-world \
     ray-head \
-    bash -lc "nohup python -c \"from ray import serve; import os, time; from w8_rl.openenv.serve_app import OpenEnvDeployment; serve.start(http_options={'host':'0.0.0.0','port':8000}); serve.run(OpenEnvDeployment.bind(cdp_url=os.getenv('W8RL_CDP_URL'), adb_host=os.getenv('W8RL_ADB_HOST')), route_prefix='/'); time.sleep(1e9)\" >/tmp/openenv_serve.log 2>&1 &"
+    bash -lc "nohup python -c \"from ray import serve; import os, time; from w8_rl.openenv.serve_app import OpenEnvDeployment; port=int(os.getenv('OPENENV_PORT','8000')); serve.start(http_options={'host':'0.0.0.0','port':port}); serve.run(OpenEnvDeployment.bind(cdp_url=os.getenv('W8RL_CDP_URL'), adb_host=os.getenv('W8RL_ADB_HOST')), route_prefix='/'); time.sleep(1e9)\" >/tmp/openenv_serve.log 2>&1 &"
 }
 
 wait_for_ray_head() {
@@ -52,12 +60,17 @@ wait_for_ray_head 120
 wait_for_cdp 180
 
 # Start Ray Serve OpenEnv server on ray-head if not already running
-if ! docker compose -f docker-compose.ray.yml exec -T ray-head \
+if ! docker compose -f docker-compose.ray.yml exec -T \
+  -e OPENENV_HEALTH_URL="${OPENENV_HEALTH_URL}" \
+  ray-head \
   python - <<'PY'
-import json,sys
+import json,sys,os
 import requests
 try:
-    r = requests.get('http://127.0.0.1:8000/health', timeout=1)
+    base_url = os.environ.get("OPENENV_HEALTH_URL")
+    if not base_url:
+        sys.exit(1)
+    r = requests.get(f"{base_url}/health", timeout=1)
     if r.status_code == 200:
         data = r.json()
         if data.get('backend') == 'ray_serve':
@@ -78,4 +91,4 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm \
   -e W8RL_CDP_URL=ws://android-world:9224 \
   -e W8RL_ADB_HOST=container:android-world \
   ray-worker \
-  python scripts/run_design2code_openenv.py --no-start-server --base-url "http://ray-head:8000" --instance-id "${INSTANCE_ID}" "$@"
+  python scripts/run_design2code_openenv.py --no-start-server "${BASE_URL_ARG[@]}" --instance-id "${INSTANCE_ID}" "$@"

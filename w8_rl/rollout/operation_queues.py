@@ -316,6 +316,25 @@ class OperationDispatcher:
         self._workers.clear()
         logger.info("OperationDispatcher stopped")
 
+    async def drain(self, timeout_s: float = 10.0) -> bool:
+        """
+        Wait for queued operations to drain before shutdown.
+
+        Returns:
+            True if queues drained before timeout, False otherwise.
+        """
+        if not self._queues:
+            return True
+
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if all(queue.empty() for queue in self._queues.values()):
+                return True
+            await asyncio.sleep(0.05)
+
+        logger.warning("OperationDispatcher drain timed out")
+        return False
+
     async def _worker_loop(self, op_type: OperationType) -> None:
         """
         Worker loop for a single operation type.
