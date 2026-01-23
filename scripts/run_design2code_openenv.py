@@ -6,11 +6,13 @@ W8RLEnvClient to reset + step with generated HTML.
 """
 
 import argparse
+import csv
+import json
 import os
 import threading
 import time
 from pathlib import Path
-import json
+from typing import Dict, List
 
 import httpx
 import ray
@@ -87,6 +89,35 @@ def _print_reward_breakdown(metadata: dict) -> None:
     print(json.dumps(bundle, indent=2, sort_keys=True))
 
 
+def _write_step_results(
+    steps_output_path: Path,
+    steps_csv_path: Path,
+    step_results: List[Dict[str, object]],
+) -> None:
+    with open(steps_output_path, "a", encoding="utf-8") as f:
+        for step in step_results:
+            f.write(json.dumps(step) + "\n")
+
+    write_header = not steps_csv_path.exists()
+    with open(steps_csv_path, "a", newline="", encoding="utf-8") as csvf:
+        writer = csv.DictWriter(
+            csvf,
+            fieldnames=[
+                "task_id",
+                "episode",
+                "step",
+                "reward",
+                "done",
+                "termination_reason",
+                "timestamp_s",
+            ],
+        )
+        if write_header:
+            writer.writeheader()
+        for step in step_results:
+            writer.writerow(step)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Design2Code via OpenEnv")
     parser.add_argument("--instance-id", default="design2code_0000")
@@ -97,15 +128,27 @@ def main() -> int:
     parser.add_argument("--use-gemini", action="store_true")
     parser.add_argument("--run-official-eval", action="store_true")
     parser.add_argument(
-        "--output",
-        type=str,
-        default="/home/ray/app/output/openenv_results.json",
-        help="Output path for JSON result payload",
-    )
-    parser.add_argument(
         "--no-start-server",
         action="store_true",
         help="Skip starting Ray Serve in-process; assume external server.",
+    )
+    parser.add_argument(
+        "--episodes",
+        type=int,
+        default=1,
+        help="Number of episodes to run (default: 1)",
+    )
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=1,
+        help="Max steps per episode (Design2Code uses submit, default: 1)",
+    )
+    parser.add_argument(
+        "--output",
+        type=str,
+        default="/home/ray/app/output/openenv_results.jsonl",
+        help="Output path for JSONL episode results",
     )
     args = parser.parse_args()
 
@@ -141,39 +184,82 @@ def main() -> int:
     if not spec.reference_image:
         raise RuntimeError(f"Design2Code task missing reference image: {args.instance_id}")
 
-    if args.use_openhands or args.use_gemini:
-        html = _generate_html_with_openhands(
-            instance_id=args.instance_id,
-            reference_image=spec.reference_image,
-            problem_statement=spec.problem_statement,
-        )
-    else:
-        html = _load_reference_html(spec.task_dir)
-
-    client = W8RLEnvClient(base_url=args.base_url)
-    client.reset(instance_id=args.instance_id, problem_statement=spec.problem_statement)
-    result = client.step(W8RLAction(type="submit", content=html))
-    client.close()
-
-    print("OpenEnv result:")
-    print(f"  reward={result.reward:.4f} done={result.done}")
-    _print_reward_breakdown(result.observation.metadata)
-
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "instance_id": args.instance_id,
-        "reward": result.reward,
-        "done": result.done,
-        "metadata": result.observation.metadata,
-    }
-    output_path.write_text(json.dumps(payload, indent=2, sort_keys=True))
+    steps_output_path = output_path.with_suffix(".steps.jsonl")
+    steps_csv_path = output_path.with_suffix(".steps.csv")
+    if output_path.exists():
+        output_path.unlink()
+    if steps_output_path.exists():
+        steps_output_path.unlink()
+    if steps_csv_path.exists():
+        steps_csv_path.unlink()
 
-    if args.use_openhands or args.use_gemini:
-        generated_path = output_path.with_suffix(".generated.html")
-        generated_path.write_text(html, encoding="utf-8")
-        print(f"  generated_html={generated_path}")
-    print(f"  output_json={output_path}")
+    client = W8RLEnvClient(base_url=args.base_url)
+    try:
+        for episode in range(args.episodes):
+            start = time.monotonic()
+
+            if args.use_openhands or args.use_gemini:
+                html = _generate_html_with_openhands(
+                    instance_id=args.instance_id,
+                    reference_image=spec.reference_image,
+                    problem_statement=spec.problem_statement,
+                )
+            else:
+                html = _load_reference_html(spec.task_dir)
+
+            client.reset(
+                instance_id=args.instance_id,
+                problem_statement=spec.problem_statement,
+            )
+            result = client.step(W8RLAction(type="submit", content=html))
+
+            duration_s = time.monotonic() - start
+            termination_reason = (
+                result.observation.metadata.get("termination_reason")
+                if result.observation and result.observation.metadata
+                else None
+            )
+
+            print("OpenEnv result:")
+            print(f"  reward={result.reward:.4f} done={result.done}")
+            _print_reward_breakdown(result.observation.metadata)
+
+            episode_payload = {
+                "task_id": args.instance_id,
+                "episode": episode,
+                "reward": result.reward,
+                "done": result.done,
+                "duration_s": duration_s,
+                "termination_reason": termination_reason,
+                "metadata": result.observation.metadata,
+            }
+            with open(output_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(episode_payload) + "\n")
+
+            step_results = [
+                {
+                    "task_id": args.instance_id,
+                    "episode": episode,
+                    "step": 1,
+                    "reward": result.reward,
+                    "done": result.done,
+                    "termination_reason": termination_reason,
+                    "timestamp_s": time.time(),
+                }
+            ]
+            _write_step_results(steps_output_path, steps_csv_path, step_results)
+
+            if args.use_openhands or args.use_gemini:
+                generated_path = output_path.with_suffix(f".episode{episode}.generated.html")
+                generated_path.write_text(html, encoding="utf-8")
+                print(f"  generated_html={generated_path}")
+            print(f"  output_jsonl={output_path}")
+
+    finally:
+        client.close()
+
     return 0
 
 

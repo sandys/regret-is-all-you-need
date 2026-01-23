@@ -110,14 +110,21 @@ Reference HTML path (no OpenHands):
 ./scripts/run_design2code_openenv.sh design2code_0000 --use-reference-html
 ```
 
+Episodes/curves:
+```bash
+./scripts/run_design2code_openenv.sh design2code_0000 --use-openhands --episodes 3
+```
+
 Notes:
 - OpenEnv server is started in `ray-head` (Ray Serve deployment).
 - Client always talks to `http://ray-head:8000` by default.
 - Both paths go through EnvActor + emulator browser for reward.
 - **Design2Code requires a SUBMIT action**. If submit never happens, the server returns an error.
-- **OpenEnv saves output JSON + generated HTML**:
-  - `/home/ray/app/output/openenv_results.json`
-  - `/home/ray/app/output/openenv_results.generated.html`
+- **OpenEnv saves output JSONL + reward curves + generated HTML**:
+  - `/home/ray/app/output/openenv_results.jsonl`
+  - `/home/ray/app/output/openenv_results.steps.jsonl`
+  - `/home/ray/app/output/openenv_results.steps.csv`
+  - `/home/ray/app/output/openenv_results.episode0.generated.html`
 
 ---
 
@@ -166,8 +173,10 @@ reward_breakdown={...}
 OpenEnv also writes:
 ```
 output/
-├── openenv_results.json
-└── openenv_results.generated.html
+├── openenv_results.jsonl
+├── openenv_results.steps.jsonl
+├── openenv_results.steps.csv
+└── openenv_results.episode0.generated.html
 ```
 
 ---
