@@ -4,6 +4,13 @@ set -euo pipefail
 INSTANCE_ID="${1:-design2code_0000}"
 shift || true
 
+# Detect Docker socket GID dynamically (varies by system: 118, 998, 999, etc.)
+if [ -S /var/run/docker.sock ]; then
+    export DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)
+else
+    export DOCKER_GID=998  # fallback
+fi
+
 docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head android-world
 
 wait_for_cdp() {

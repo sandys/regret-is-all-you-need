@@ -269,6 +269,11 @@ class RayBackedTextEnv(BaseTextEnv):
         # Check horizon (Gap 6: Rollout algorithms)
         if self.turns >= self.max_turns:
             logger.info(f"Horizon reached: {self.turns} >= {self.max_turns}")
+            if self._is_design2code_task():
+                raise RuntimeError(
+                    "Design2Code episode ended without submit "
+                    "(reason=horizon)"
+                )
             return {
                 "observations": self._conversation.copy(),
                 "reward": 0.0,
@@ -325,6 +330,11 @@ class RayBackedTextEnv(BaseTextEnv):
             done = True
             info["termination_reason"] = "early_stop"
             logger.info(f"Early stop triggered at turn {self.turns}")
+            if self._is_design2code_task():
+                raise RuntimeError(
+                    "Design2Code episode ended without submit "
+                    "(reason=early_stop)"
+                )
 
         # Build metadata
         metadata: Dict[str, Any] = {
@@ -352,6 +362,12 @@ class RayBackedTextEnv(BaseTextEnv):
         )
 
         return output
+
+    def _is_design2code_task(self) -> bool:
+        return (
+            self._task_type == "design2code"
+            or (self._task_id or "").startswith("design2code_")
+        )
 
     def close(self):
         """Clean up environment resources."""

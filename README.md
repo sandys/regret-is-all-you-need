@@ -9,6 +9,27 @@ Both interfaces run the **same task execution path**: tasks are built/started by
 
 ---
 
+## ⚠️ IMPORTANT: Use the Scripts (Do NOT run `docker compose` directly)
+
+**Do not run `docker compose` manually** unless you explicitly export `DOCKER_GID` first.  
+If you skip this, Docker socket permissions default to **118** and you will hit:
+```
+PermissionError: [Errno 13] Permission denied: /var/run/docker.sock
+```
+
+✅ **Always use the provided scripts** (they auto-detect `DOCKER_GID`):
+- `./scripts/run_design2code_skyrl.sh`
+- `./scripts/run_design2code_openenv.sh`
+- `./scripts/run_all_tasks.sh`
+
+If you *must* run compose directly:
+```bash
+export DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)
+docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head android-world
+```
+
+---
+
 ## Contents
 
 - [Prerequisites](#prerequisites)
@@ -68,6 +89,8 @@ SkyRL runs **Ray-backed BaseTextEnv** (external-policy mode). EnvActor owns the 
   --policy openhands
 ```
 
+**Design2Code requires a SUBMIT action**. If the agent never submits HTML, the run **fails explicitly**.
+
 Optional controls:
 - `--max-steps 16` (episode horizon)
 - `--output /home/ray/app/output/skyrl_results.jsonl`
@@ -91,6 +114,10 @@ Notes:
 - OpenEnv server is started in `ray-head` (Ray Serve deployment).
 - Client always talks to `http://ray-head:8000` by default.
 - Both paths go through EnvActor + emulator browser for reward.
+- **Design2Code requires a SUBMIT action**. If submit never happens, the server returns an error.
+- **OpenEnv saves output JSON + generated HTML**:
+  - `/home/ray/app/output/openenv_results.json`
+  - `/home/ray/app/output/openenv_results.generated.html`
 
 ---
 
@@ -134,6 +161,13 @@ OpenEnv prints reward and breakdown to stdout:
 ```
 reward=0.6392 done=True
 reward_breakdown={...}
+```
+
+OpenEnv also writes:
+```
+output/
+├── openenv_results.json
+└── openenv_results.generated.html
 ```
 
 ---

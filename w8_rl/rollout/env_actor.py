@@ -763,6 +763,11 @@ class EnvActorBase:
             return True
         return False
 
+    def _is_design2code_task(self) -> bool:
+        task_type = self.current_task_payload.get("task_type")
+        task_id = self.current_task_id or ""
+        return task_type == "design2code" or task_id.startswith("design2code_")
+
     def _report_error(self, reason: str, details: str = "") -> None:
         """Report error to EnvMaster via Ray or callback."""
         error = EnvError(
@@ -1555,6 +1560,11 @@ class EnvActorBase:
 
             # Check for terminal actions
             if action_spec.type in (ActionType.FINISH, ActionType.ABORT):
+                if self._is_design2code_task():
+                    raise RuntimeError(
+                        "Design2Code episode ended without submit "
+                        f"(action={action_spec.type.value})"
+                    )
                 # Terminal action - return done=True
                 self.state = EnvState.TERMINATING
 
@@ -1660,6 +1670,11 @@ class EnvActorBase:
             self._current_obs_ref = obs_ref
 
             if done:
+                if self._is_design2code_task():
+                    raise RuntimeError(
+                        "Design2Code episode ended without submit "
+                        f"(reason={termination_reason})"
+                    )
                 self.state = EnvState.TERMINATING
                 await self._terminate(termination_reason or "done")
             else:
@@ -1831,13 +1846,38 @@ class EnvActorBase:
                     session_id=session_id,
                 )
 
+                # Enable ChromiumRL tracing before collecting signals
+                try:
+                    from w8_rl.rewards.chromiumrl import enable_chromiumrl_tracing
+                    await enable_chromiumrl_tracing(self._cdp, session_id=session_id)
+                except Exception as e:
+                    logger.warning(f"ChromiumRL enable failed (may not be available): {e}")
+
                 # Collect ChromiumRL signals
                 from w8_rl.rewards.chromiumrl import collect_all_chromiumrl_signals
                 chromiumrl_signals = await collect_all_chromiumrl_signals(
                     self._cdp,
                     session_id=session_id,
+                    strict=False,  # Don't fail on missing signals
                 )
                 signals.update(chromiumrl_signals)
+
+                # Collect accessibility tree for semantic analysis
+                try:
+                    await self._cdp.send("Accessibility.enable", {}, session_id=session_id)
+                    ax_result = await self._cdp.send(
+                        "Accessibility.getFullAXTree",
+                        {},
+                        session_id=session_id,
+                    )
+                    signals["accessibility"] = {
+                        "nodes": ax_result.get("nodes", []),
+                        "node_count": len(ax_result.get("nodes", [])),
+                    }
+                    logger.info(f"Collected {len(ax_result.get('nodes', []))} accessibility nodes")
+                except Exception as e:
+                    logger.warning(f"Accessibility tree collection failed: {e}")
+                    signals["accessibility"] = {"error": str(e)}
 
                 # Compute ground-truth metrics from emulator-rendered screenshot
                 reference_image_path = self.current_task_payload.get("reference_image")

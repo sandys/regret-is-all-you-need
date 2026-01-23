@@ -97,6 +97,12 @@ def main() -> int:
     parser.add_argument("--use-gemini", action="store_true")
     parser.add_argument("--run-official-eval", action="store_true")
     parser.add_argument(
+        "--output",
+        type=str,
+        default="/home/ray/app/output/openenv_results.json",
+        help="Output path for JSON result payload",
+    )
+    parser.add_argument(
         "--no-start-server",
         action="store_true",
         help="Skip starting Ray Serve in-process; assume external server.",
@@ -152,6 +158,22 @@ def main() -> int:
     print("OpenEnv result:")
     print(f"  reward={result.reward:.4f} done={result.done}")
     _print_reward_breakdown(result.observation.metadata)
+
+    output_path = Path(args.output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "instance_id": args.instance_id,
+        "reward": result.reward,
+        "done": result.done,
+        "metadata": result.observation.metadata,
+    }
+    output_path.write_text(json.dumps(payload, indent=2, sort_keys=True))
+
+    if args.use_openhands or args.use_gemini:
+        generated_path = output_path.with_suffix(".generated.html")
+        generated_path.write_text(html, encoding="utf-8")
+        print(f"  generated_html={generated_path}")
+    print(f"  output_json={output_path}")
     return 0
 
 
