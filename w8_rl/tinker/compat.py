@@ -18,6 +18,63 @@ class TinkerNotAvailableError(ImportError):
     pass
 
 
+class TinkerSamplingAdapter:
+    """
+    Adapter to provide a Tinker-compatible sample() signature.
+    """
+
+    def __init__(self, sampling_client: Any):
+        self._client = sampling_client
+
+    def sample(
+        self,
+        prompts: List[Any],
+        max_tokens: int = 2048,
+        stop_sequences: Optional[List[str]] = None,
+        **kwargs: Any,
+    ) -> List[dict]:
+        """
+        Synchronous sampling wrapper returning token lists.
+        """
+        import tinker
+
+        results: List[dict] = []
+        params = tinker.SamplingParams(max_tokens=max_tokens, stop=stop_sequences)
+        for prompt in prompts:
+            future = self._client.sample(
+                prompt=prompt,
+                num_samples=1,
+                sampling_params=params,
+            )
+            response = future.result()
+            seq = response.sequences[0]
+            results.append({
+                "tokens": seq.tokens,
+                "logprobs": seq.logprobs,
+            })
+        return results
+
+    async def sample_async(
+        self,
+        prompts: List[Any],
+        max_tokens: int = 2048,
+        stop_sequences: Optional[List[str]] = None,
+        **kwargs: Any,
+    ) -> List[dict]:
+        """
+        Async wrapper to avoid calling sync methods in async context.
+        """
+        import asyncio
+
+        return await asyncio.to_thread(
+            self.sample,
+            prompts,
+            max_tokens=max_tokens,
+            stop_sequences=stop_sequences,
+            **kwargs,
+        )
+
+
 def get_tinker_client(
     model_name: str,
     api_key: Optional[str] = None,
@@ -53,7 +110,8 @@ def get_tinker_client(
 
     # Prefer sampling client if available (Tinker cookbook pattern)
     try:
-        return service.create_sampling_client(model=model_name)
+        sampling_client = service.create_sampling_client(base_model=model_name)
+        return TinkerSamplingAdapter(sampling_client)
     except AttributeError:
         logger.warning(
             "tinker.ServiceClient has no create_sampling_client; "

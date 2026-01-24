@@ -85,6 +85,7 @@ COPY tests/ ./tests/
 COPY android_world/ ./android_world/
 COPY docker-compose.ray.yml ./docker-compose.ray.yml
 COPY Dockerfile.ray-worker ./Dockerfile.ray-worker
+COPY Dockerfile.ray-worker.tinker ./Dockerfile.ray-worker.tinker
 
 # Change ownership of app directory to ray user
 # The group might be 'users' in some ray images

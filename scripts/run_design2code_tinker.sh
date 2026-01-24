@@ -46,6 +46,7 @@ log_error() {
 INSTANCE_ID=""
 EXTRA_ARGS=()
 POLICY_IS_STUB=false
+HAS_TASK_DIR=false
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -55,6 +56,15 @@ while [[ $# -gt 0 ]]; do
             fi
             EXTRA_ARGS+=("$1" "$2")
             shift 2
+            ;;
+        --task-dir)
+            HAS_TASK_DIR=true
+            EXTRA_ARGS+=("$1")
+            if [[ $# -gt 1 && ! "${2:-}" == --* ]]; then
+                EXTRA_ARGS+=("$2")
+                shift
+            fi
+            shift
             ;;
         --*)
             EXTRA_ARGS+=("$1")
@@ -75,6 +85,12 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Disallow mixing instance-id and task-dir.
+if [ "${HAS_TASK_DIR}" = true ] && [ -n "${INSTANCE_ID}" ]; then
+    log_error "Cannot combine INSTANCE_ID with --task-dir. Use one or the other."
+    exit 1
+fi
+
 # Check for Tinker API key (only required for real tinker policy)
 if [ "$POLICY_IS_STUB" = false ] && [ -z "${TINKER_API_KEY:-}" ]; then
     log_error "TINKER_API_KEY environment variable is required for --policy tinker"
@@ -91,10 +107,16 @@ if [ "$POLICY_IS_STUB" = true ] && [ -z "${TINKER_API_KEY:-}" ]; then
     export TINKER_API_KEY="stub-key-not-used"
 fi
 
-# Default instance ID
-INSTANCE_ID="${INSTANCE_ID:-design2code_0000}"
+# Default instance ID (only if not using --task-dir)
+if [ "${HAS_TASK_DIR}" = false ]; then
+    INSTANCE_ID="${INSTANCE_ID:-design2code_0000}"
+fi
 
-log_info "Running Design2Code with Tinker: ${INSTANCE_ID}"
+if [ "${HAS_TASK_DIR}" = true ]; then
+    log_info "Running Design2Code with Tinker (task-dir mode)"
+else
+    log_info "Running Design2Code with Tinker: ${INSTANCE_ID}"
+fi
 log_info "Extra args: ${EXTRA_ARGS[*]:-none}"
 
 # Detect Docker socket GID for proper permissions
@@ -154,7 +176,7 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm \
     -e W8RL_D2C_INLINE_IMAGES="${W8RL_D2C_INLINE_IMAGES:-0}" \
     ray-worker-tinker \
     python scripts/run_design2code_tinker.py \
-        --instance-id "${INSTANCE_ID}" \
+        ${INSTANCE_ID:+--instance-id "${INSTANCE_ID}"} \
         "${EXTRA_ARGS[@]}"
 
 log_info "Tinker training complete"

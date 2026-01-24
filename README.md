@@ -124,7 +124,32 @@ Notes:
   - `/home/ray/app/output/openenv_results.jsonl`
   - `/home/ray/app/output/openenv_results.steps.jsonl`
   - `/home/ray/app/output/openenv_results.steps.csv`
-  - `/home/ray/app/output/openenv_results.episode0.generated.html`
+- `/home/ray/app/output/openenv_results.episode0.generated.html`
+
+---
+
+## Run Design2Code (Tinker)
+
+Tinker runs **Ray-backed EnvActor** directly with the Tinker sampling API.
+This run uses a **global token budget** plus a **per-step cap**.
+
+Example run (task-dir mode, 3 episodes, 3M token budget):
+```bash
+./scripts/run_design2code_tinker.sh --task-dir tasks --limit 12 \
+  --policy tinker \
+  --model Qwen/Qwen3-4B-Instruct-2507 \
+  --episodes 3 \
+  --max-tokens 4096 \
+  --max-total-tokens 3000000
+```
+
+Outputs:
+- `/home/ray/app/output/tinker_results.jsonl`
+- `/home/ray/app/output/tinker_summary.json`
+
+Note:
+- The repo currently ships **5 Design2Code tasks** (`tasks/design2code_*`). If you pass `--limit 12`,
+  only the available tasks are used and repeated across episodes.
 
 ---
 

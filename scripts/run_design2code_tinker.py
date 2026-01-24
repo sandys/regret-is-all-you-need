@@ -123,6 +123,12 @@ def parse_args() -> argparse.Namespace:
         help="Max tokens for action generation",
     )
     parser.add_argument(
+        "--max-total-tokens",
+        type=int,
+        default=None,
+        help="Global token budget across the run (stop when exceeded)",
+    )
+    parser.add_argument(
         "--episodes",
         type=int,
         default=1,
@@ -200,17 +206,19 @@ async def run_single_task(
         obs, stop_condition = await env.initial_observation()
 
         # Get action from policy
-        if hasattr(policy, "sample"):
-            # Tinker-style policy
+        if hasattr(policy, "sample_async"):
+            results = await policy.sample_async([obs], max_tokens=max_tokens)
+            tokens = results[0]["tokens"]
+        elif hasattr(policy, "sample"):
             results = policy.sample([obs], max_tokens=max_tokens)
             tokens = results[0]["tokens"]
         else:
-            # Stub policy
             results = policy.sample([obs])
             tokens = results[0]["tokens"]
 
         # Execute action
         step_result = await env.step(tokens)
+        num_tokens = len(tokens) if isinstance(tokens, list) else 0
 
         result = {
             "task_id": task_id,
@@ -219,6 +227,7 @@ async def run_single_task(
             "episode_done": step_result.episode_done,
             "metrics": step_result.metrics,
             "logs": step_result.logs,
+            "num_tokens": num_tokens,
         }
 
         logger.info(f"Task {task_id} completed: reward={step_result.reward}")
@@ -340,11 +349,21 @@ async def run_training(args: argparse.Namespace) -> None:
     # Run training loop
     all_results = []
     start_time = datetime.now()
+    total_tokens_used = 0
+    budget_exhausted = False
 
     for episode in range(args.episodes):
         logger.info(f"Episode {episode + 1}/{args.episodes}")
 
         for i, task in enumerate(tasks):
+            if args.max_total_tokens is not None and total_tokens_used >= args.max_total_tokens:
+                logger.warning(
+                    "Max total tokens budget reached (%s). Stopping run.",
+                    args.max_total_tokens,
+                )
+                budget_exhausted = True
+                break
+
             result = await run_single_task(
                 task_payload=task,
                 policy=policy,
@@ -354,11 +373,23 @@ async def run_training(args: argparse.Namespace) -> None:
             )
             result["episode"] = episode
             all_results.append(result)
+            total_tokens_used += int(result.get("num_tokens", 0))
 
             # Save incremental results
             results_file = output_dir / "tinker_results.jsonl"
             with open(results_file, "a") as f:
                 f.write(json.dumps(result) + "\n")
+
+            if args.max_total_tokens is not None and total_tokens_used >= args.max_total_tokens:
+                logger.warning(
+                    "Max total tokens budget reached (%s). Stopping run.",
+                    args.max_total_tokens,
+                )
+                budget_exhausted = True
+                break
+
+        if budget_exhausted:
+            break
 
     # Summary
     end_time = datetime.now()
@@ -376,6 +407,8 @@ async def run_training(args: argparse.Namespace) -> None:
         "avg_reward": total_reward / completed if completed > 0 else 0,
         "duration_s": duration,
         "episodes": args.episodes,
+        "total_tokens": total_tokens_used,
+        "max_total_tokens": args.max_total_tokens,
     }
 
     logger.info(f"Training complete: {summary}")
