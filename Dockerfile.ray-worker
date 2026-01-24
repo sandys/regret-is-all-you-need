@@ -26,6 +26,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     vim \
     ca-certificates \
+    # Build tools for native extensions (e.g., pylcs)
+    build-essential \
     # OCR for text matching in Design2Code evaluation
     tesseract-ocr \
     # ADB for userspace reboot in single_worker mode (env_reset.py)

@@ -97,9 +97,7 @@ openhands = [
 ]
 tinker = [
     # Tinker RL training framework
-    # Note: tinker and chz are placeholder names - update when actual package names are known
-    # "tinker>=0.1.0",
-    # "chz>=0.1.0",
+    "tinker>=0.1.0",
     # For tokenizer fallback when tinker not available
     "transformers>=4.35.0",
 ]

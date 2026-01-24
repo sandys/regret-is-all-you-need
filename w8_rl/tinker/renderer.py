@@ -100,8 +100,7 @@ class W8RLRenderer:
             # Try to create tinker.ModelInput if available
             try:
                 import tinker
-
-                return tinker.ModelInput(tokens=tokens)
+                return tinker.ModelInput(chunks=[tinker.EncodedTextChunk(tokens=tokens)])
             except ImportError:
                 # Fall back to returning tokens directly
                 return {"tokens": tokens, "messages": messages}

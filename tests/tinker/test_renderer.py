@@ -168,8 +168,8 @@ class TestW8RLRendererObsrefToObservation:
         # Should call apply_chat_template
         mock_tokenizer.apply_chat_template.assert_called_once()
 
-        # Result should contain tokens
-        assert "tokens" in result or hasattr(result, "tokens")
+        # Result should contain tokens (dict fallback) or chunks (tinker.ModelInput)
+        assert "tokens" in result or hasattr(result, "chunks")
 
 
 class TestW8RLRendererBuildMessages:

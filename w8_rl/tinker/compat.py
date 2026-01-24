@@ -114,7 +114,7 @@ def create_model_input(tokens: List[int]) -> Any:
     try:
         import tinker
 
-        return tinker.ModelInput(tokens=tokens)
+        return tinker.ModelInput(chunks=[tinker.EncodedTextChunk(tokens=tokens)])
     except (ImportError, AttributeError):
         # Return dict fallback
         return {"tokens": tokens}

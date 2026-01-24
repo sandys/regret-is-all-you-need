@@ -152,7 +152,7 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm \
     -e W8RL_TINKER_RAY_TIMEOUT_S="${W8RL_TINKER_RAY_TIMEOUT_S:-900}" \
     -e W8RL_D2C_GROUND_TRUTH="${W8RL_D2C_GROUND_TRUTH:-0}" \
     -e W8RL_D2C_INLINE_IMAGES="${W8RL_D2C_INLINE_IMAGES:-0}" \
-    ray-worker \
+    ray-worker-tinker \
     python scripts/run_design2code_tinker.py \
         --instance-id "${INSTANCE_ID}" \
         "${EXTRA_ARGS[@]}"
