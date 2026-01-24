@@ -95,6 +95,14 @@ openhands = [
     "openhands-ai>=0.14.0",
     "litellm>=1.56.0",  # 1.56+ fixes aiohttp.ConnectionTimeoutError with aiohttp 3.11+
 ]
+tinker = [
+    # Tinker RL training framework
+    # Note: tinker and chz are placeholder names - update when actual package names are known
+    # "tinker>=0.1.0",
+    # "chz>=0.1.0",
+    # For tokenizer fallback when tinker not available
+    "transformers>=4.35.0",
+]
 
 [project.urls]
 "Homepage" = "https://github.com/w8-rl/w8-rl"

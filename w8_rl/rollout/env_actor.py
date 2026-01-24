@@ -1819,6 +1819,12 @@ class EnvActorBase:
         signals: Dict[str, Any] = {
             "ground_truth": {},
         }
+        enable_ground_truth = os.environ.get("W8RL_D2C_GROUND_TRUTH", "1").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
 
         if not html_content:
             logger.warning("Empty HTML content submitted for Design2Code evaluation")
@@ -1840,11 +1846,13 @@ class EnvActorBase:
                 # Wait for render
                 await asyncio.sleep(1.0)
 
-                # Capture screenshot for evaluation
-                screenshot_b64 = await self._cdp.capture_screenshot(
-                    format="png",
-                    session_id=session_id,
-                )
+                screenshot_b64 = ""
+                if enable_ground_truth:
+                    # Capture screenshot for evaluation
+                    screenshot_b64 = await self._cdp.capture_screenshot(
+                        format="png",
+                        session_id=session_id,
+                    )
 
                 # Enable ChromiumRL tracing before collecting signals
                 try:
@@ -1880,61 +1888,73 @@ class EnvActorBase:
                     signals["accessibility"] = {"error": str(e)}
 
                 # Compute ground-truth metrics from emulator-rendered screenshot
-                reference_image_path = self.current_task_payload.get("reference_image")
-                reference_html_path = self.current_task_payload.get("reference_html")
-                if not reference_image_path:
-                    raise RuntimeError("Design2Code evaluation requires reference_image in task payload")
+                reward = 0.0
+                if enable_ground_truth:
+                    reference_image_path = self.current_task_payload.get("reference_image")
+                    reference_html_path = self.current_task_payload.get("reference_html")
+                    if not reference_image_path:
+                        raise RuntimeError("Design2Code evaluation requires reference_image in task payload")
 
-                screenshot_bytes = base64.b64decode(screenshot_b64)
-                with tempfile.TemporaryDirectory(prefix="w8rl_d2c_") as tmpdir:
-                    gen_path = Path(tmpdir) / "generated.png"
-                    gen_path.write_bytes(screenshot_bytes)
+                    screenshot_bytes = base64.b64decode(screenshot_b64)
+                    with tempfile.TemporaryDirectory(prefix="w8rl_d2c_") as tmpdir:
+                        gen_path = Path(tmpdir) / "generated.png"
+                        gen_path.write_bytes(screenshot_bytes)
 
-                    from w8_rl.rewards.ground_truth import (
-                        compute_ground_truth_from_paths,
-                        GroundTruthError,
-                    )
-
-                    try:
-                        gt_metrics = compute_ground_truth_from_paths(
-                            reference_image_path,
-                            gen_path,
-                            include_clip=True,
-                            include_text=True,
-                        )
-                    except GroundTruthError as e:
-                        logger.error(f"Ground truth evaluation failed: {e}")
-                        raise
-
-                    signals["ground_truth"] = gt_metrics.to_dict()
-                    if not gt_metrics.is_complete():
-                        # Hard fail: commercial requirement is all 5 metrics
-                        raise RuntimeError(
-                            "Design2Code ground-truth metrics incomplete "
-                            "(missing CLIP or text). Ensure open-clip-torch "
-                            "and pytesseract are installed."
+                        from w8_rl.rewards.ground_truth import (
+                            compute_ground_truth_from_paths,
+                            GroundTruthError,
                         )
 
-                    # Optional: official Design2Code eval (slow, Docker) when enabled
-                    if os.environ.get("W8RL_D2C_OFFICIAL_EVAL", "").lower() in ("1", "true", "yes"):
                         try:
-                            from w8_rl.rewards.design2code_eval import run_design2code_eval
-                            docker_network = self.current_task_payload.get("docker_network", "ray-w8-rl")
-                            official = await asyncio.to_thread(
-                                run_design2code_eval,
-                                html_content,
+                            gt_metrics = compute_ground_truth_from_paths(
                                 reference_image_path,
-                                reference_html_path,
-                                300,
-                                docker_network,
+                                gen_path,
+                                include_clip=True,
+                                include_text=True,
                             )
-                            signals["design2code_official"] = official.to_dict()
-                        except Exception as e:
-                            logger.warning(f"Official Design2Code eval failed: {e}")
+                        except GroundTruthError as e:
+                            logger.error(f"Ground truth evaluation failed: {e}")
+                            raise
 
-                # Reward uses combined ground-truth score (browser-rendered)
-                reward = float(signals["ground_truth"].get("combined", 0.0))
-                signals["visual_similarity"] = reward
+                        signals["ground_truth"] = gt_metrics.to_dict()
+                        if not gt_metrics.is_complete():
+                            # Hard fail: commercial requirement is all 5 metrics
+                            raise RuntimeError(
+                                "Design2Code ground-truth metrics incomplete "
+                                "(missing CLIP or text). Ensure open-clip-torch "
+                                "and pytesseract are installed."
+                            )
+
+                        # Optional: official Design2Code eval (slow, Docker) when enabled
+                        if os.environ.get("W8RL_D2C_OFFICIAL_EVAL", "").lower() in ("1", "true", "yes"):
+                            try:
+                                from w8_rl.rewards.design2code_eval import run_design2code_eval
+                                docker_network = self.current_task_payload.get("docker_network", "ray-w8-rl")
+                                official = await asyncio.to_thread(
+                                    run_design2code_eval,
+                                    html_content,
+                                    reference_image_path,
+                                    reference_html_path,
+                                    300,
+                                    docker_network,
+                                )
+                                signals["design2code_official"] = official.to_dict()
+                            except Exception as e:
+                                logger.warning(f"Official Design2Code eval failed: {e}")
+
+                    # Reward uses combined ground-truth score (browser-rendered)
+                    reward = float(signals["ground_truth"].get("combined", 0.0))
+                    signals["visual_similarity"] = reward
+                else:
+                    from w8_rl.rewards.chromiumrl import compute_chromiumrl_absolute_quality
+
+                    chromiumrl_reward = compute_chromiumrl_absolute_quality(signals)
+                    reward = float(chromiumrl_reward.total)
+                    signals["chromiumrl_quality"] = chromiumrl_reward.to_dict()
+                    signals["ground_truth"] = {"disabled": True}
+                    logger.info(
+                        f"Design2Code ground-truth disabled; chromiumrl_quality={reward:.4f}"
+                    )
 
                 logger.info(
                     f"Env {self.env_id} Design2Code evaluation: reward={reward:.4f}, "

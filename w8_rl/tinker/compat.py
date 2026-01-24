@@ -1,0 +1,315 @@
+"""
+Tinker API compatibility wrapper.
+
+Provides fallback implementations for Tinker APIs that may not be available
+or have different signatures across versions.
+"""
+
+import logging
+import os
+from typing import Any, List, Optional
+
+logger = logging.getLogger(__name__)
+
+
+class TinkerNotAvailableError(ImportError):
+    """Raised when Tinker is not installed."""
+
+    pass
+
+
+def get_tinker_client(
+    model_name: str,
+    api_key: Optional[str] = None,
+) -> Any:
+    """
+    Get Tinker ServiceClient.
+
+    Args:
+        api_key: Tinker API key (uses TINKER_API_KEY env var if not provided)
+
+    Returns:
+        tinker.ServiceClient instance
+
+    Raises:
+        TinkerNotAvailableError: If tinker is not installed
+        ValueError: If API key is not provided
+    """
+    try:
+        import tinker
+    except ImportError as e:
+        raise TinkerNotAvailableError(
+            "tinker package not installed. Install with: pip install tinker"
+        ) from e
+
+    key = api_key or os.environ.get("TINKER_API_KEY")
+    if not key:
+        raise ValueError(
+            "Tinker API key required. Set TINKER_API_KEY environment variable "
+            "or pass api_key argument."
+        )
+
+    service = tinker.ServiceClient(api_key=key)
+
+    # Prefer sampling client if available (Tinker cookbook pattern)
+    try:
+        return service.create_sampling_client(model=model_name)
+    except AttributeError:
+        logger.warning(
+            "tinker.ServiceClient has no create_sampling_client; "
+            "falling back to ServiceClient directly"
+        )
+        return service
+
+
+def load_tokenizer(model_name: str) -> Any:
+    """
+    Load tokenizer for a model.
+
+    Tries tinker.load_tokenizer first, falls back to transformers.
+
+    Args:
+        model_name: Model name (e.g., "Qwen/Qwen2.5-7B-Instruct")
+
+    Returns:
+        Tokenizer instance
+
+    Raises:
+        TinkerNotAvailableError: If neither tinker nor transformers is available
+    """
+    # Try tinker first
+    try:
+        import tinker
+
+        return tinker.load_tokenizer(model_name)
+    except ImportError:
+        pass
+    except AttributeError:
+        # tinker might not have load_tokenizer
+        pass
+
+    # Fall back to transformers
+    try:
+        from transformers import AutoTokenizer
+
+        logger.info(f"Loading tokenizer from transformers: {model_name}")
+        return AutoTokenizer.from_pretrained(model_name, trust_remote_code=True)
+    except ImportError as e:
+        raise TinkerNotAvailableError(
+            "Neither tinker nor transformers is available for tokenizer loading. "
+            "Install with: pip install tinker or pip install transformers"
+        ) from e
+
+
+def create_model_input(tokens: List[int]) -> Any:
+    """
+    Create a ModelInput from tokens.
+
+    Args:
+        tokens: Token IDs
+
+    Returns:
+        tinker.ModelInput or dict fallback
+    """
+    try:
+        import tinker
+
+        return tinker.ModelInput(tokens=tokens)
+    except (ImportError, AttributeError):
+        # Return dict fallback
+        return {"tokens": tokens}
+
+
+class StubPolicy:
+    """
+    Stub policy for testing without Tinker API.
+
+    Returns random tokens for each sample() call.
+    """
+
+    def __init__(
+        self,
+        tokenizer: Any,
+        default_response: str = "<html><body>Hello World</body></html>",
+    ):
+        """
+        Initialize stub policy.
+
+        Args:
+            tokenizer: Tokenizer for encoding default response
+            default_response: Default HTML response to return
+        """
+        self._tokenizer = tokenizer
+        self._default_response = default_response
+        self._call_count = 0
+
+    def sample(
+        self,
+        prompts: List[Any],
+        **kwargs: Any,
+    ) -> List[dict]:
+        """
+        Generate stub responses.
+
+        Args:
+            prompts: List of model inputs
+            **kwargs: Ignored
+
+        Returns:
+            List of response dicts with tokens and logprobs
+        """
+        import json
+        import random
+
+        self._call_count += 1
+        results = []
+
+        for _ in prompts:
+            # Generate action-wrapped response
+            action_json = json.dumps({
+                "type": "submit",
+                "content": self._default_response,
+            })
+            response_text = f"<action>{action_json}</action>"
+
+            # Tokenize if possible
+            if self._tokenizer is not None:
+                tokens = self._tokenizer.encode(response_text)
+            else:
+                # Mock tokens
+                tokens = list(range(100, 200))
+
+            # Generate mock logprobs (all low probability for stub)
+            logprobs = [-2.0 - random.random() for _ in tokens]
+
+            results.append({
+                "tokens": tokens,
+                "logprobs": logprobs,
+                "text": response_text,
+            })
+
+        logger.debug(f"StubPolicy.sample() call #{self._call_count}, {len(prompts)} prompts")
+        return results
+
+
+class MockTinkerClient:
+    """
+    Mock Tinker client for testing without API.
+
+    Provides stub implementations of sample(), forward_backward(), optim_step().
+    """
+
+    def __init__(self, model_name: str = "stub"):
+        """
+        Initialize mock client.
+
+        Args:
+            model_name: Model name (stored but not used)
+        """
+        self.model_name = model_name
+        self._sample_calls = 0
+        self._forward_backward_calls = 0
+        self._optim_step_calls = 0
+
+    def sample(
+        self,
+        prompts: List[Any],
+        max_tokens: int = 2048,
+        stop_sequences: Optional[List[str]] = None,
+        **kwargs: Any,
+    ) -> List[dict]:
+        """
+        Mock sample - returns stub responses.
+
+        Args:
+            prompts: List of model inputs
+            max_tokens: Max tokens to generate
+            stop_sequences: Stop sequences
+            **kwargs: Ignored
+
+        Returns:
+            List of response dicts
+        """
+        import json
+        import random
+
+        self._sample_calls += 1
+        results = []
+
+        for i, _ in enumerate(prompts):
+            # Generate stub HTML
+            html = f"<html><body><h1>Mock Response {i}</h1></body></html>"
+            action_json = json.dumps({"type": "submit", "content": html})
+            response_text = f"<action>{action_json}</action>"
+
+            # Mock tokens (just indices)
+            tokens = list(range(100 + i * 10, 200 + i * 10))
+            logprobs = [-1.5 - random.random() * 0.5 for _ in tokens]
+
+            results.append({
+                "tokens": tokens,
+                "logprobs": logprobs,
+                "text": response_text,
+            })
+
+        logger.debug(f"MockTinkerClient.sample() call #{self._sample_calls}")
+        return results
+
+    def forward_backward(
+        self,
+        trajectories: List[Any],
+        **kwargs: Any,
+    ) -> dict:
+        """
+        Mock forward_backward - returns stub gradients.
+
+        Args:
+            trajectories: List of trajectories
+            **kwargs: Ignored
+
+        Returns:
+            Dict with loss and gradient info
+        """
+        import random
+
+        self._forward_backward_calls += 1
+        logger.debug(
+            f"MockTinkerClient.forward_backward() call #{self._forward_backward_calls}"
+        )
+
+        return {
+            "loss": random.uniform(0.5, 2.0),
+            "grad_norm": random.uniform(0.1, 1.0),
+            "num_tokens": sum(len(t.transitions) * 100 for t in trajectories),
+        }
+
+    def optim_step(self, **kwargs: Any) -> dict:
+        """
+        Mock optim_step - no-op.
+
+        Args:
+            **kwargs: Ignored
+
+        Returns:
+            Dict with step info
+        """
+        self._optim_step_calls += 1
+        logger.debug(f"MockTinkerClient.optim_step() call #{self._optim_step_calls}")
+
+        return {
+            "step": self._optim_step_calls,
+            "lr": 1e-4,
+        }
+
+    def get_stats(self) -> dict:
+        """
+        Get client statistics.
+
+        Returns:
+            Dict with call counts
+        """
+        return {
+            "sample_calls": self._sample_calls,
+            "forward_backward_calls": self._forward_backward_calls,
+            "optim_step_calls": self._optim_step_calls,
+        }
