@@ -26,6 +26,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     vim \
     ca-certificates \
+    # Build tools for native extensions (e.g., pylcs)
+    build-essential \
     # OCR for text matching in Design2Code evaluation
     tesseract-ocr \
     # ADB for userspace reboot in single_worker mode (env_reset.py)
@@ -60,9 +62,9 @@ COPY README.md .
 COPY w8_rl/ ./w8_rl/
 
 # Install Python dependencies using uv (as root, to system Python)
-# Install with [openhands,dev] extras for SWE-bench task execution and testing
+# Install with [openhands,dev,tinker] extras for SWE-bench task execution, testing, and Tinker RL
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system -e ".[openhands,dev]"
+    uv pip install --system -e ".[openhands,dev,tinker]"
 
 # Design2Code ground-truth metrics (CPU torch to avoid CUDA wheel downloads)
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -83,6 +85,7 @@ COPY tests/ ./tests/
 COPY android_world/ ./android_world/
 COPY docker-compose.ray.yml ./docker-compose.ray.yml
 COPY Dockerfile.ray-worker ./Dockerfile.ray-worker
+COPY Dockerfile.ray-worker.tinker ./Dockerfile.ray-worker.tinker
 
 # Change ownership of app directory to ray user
 # The group might be 'users' in some ray images

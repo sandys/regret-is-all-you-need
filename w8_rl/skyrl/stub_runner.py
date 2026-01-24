@@ -305,15 +305,14 @@ def _extract_generated_code_from_action(action: str, logger) -> Optional[str]:
     Extracts generated HTML from a raw action string.
 
     Handles three cases:
-    1. <action>{"type":"submit", "content":"..."}</action>
-    2. Raw HTML submissions.
+    1. <action>{"type":"submit", "content":"..."}</action> (with or without attributes)
+    2. Raw HTML submissions (with or without markdown fences).
     3. Other action types (returns None).
     """
     if not action:
         return None
 
     # Case 1: <action> wrapped JSON (OpenHands standard)
-    # Check for 'submit' loosely to handle JSON spacing variations
     if '<action>' in action and 'submit' in action:
         import re
         import json

@@ -20,6 +20,10 @@ LINT_EQUIVALENTS = {
     "tests/openenv/test_models.py",
     # SkyRL interface tests
     "tests/skyrl/test_base_text_env.py",
+    # Tinker unit tests have lint equivalents
+    "tests/tinker/test_dataset.py",
+    "tests/tinker/test_renderer.py",
+    "tests/tinker/test_types.py",
 }
 
 

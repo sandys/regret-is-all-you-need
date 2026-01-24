@@ -1,0 +1,29 @@
+time="2026-01-23T18:33:38+01:00" level=warning msg="a network with name ray-w8-rl exists but was not created for project \"rollout_openenv2\".\nSet `external: true` to use an existing network"
+ Container android-world Running 
+ Container ray-head Running 
+time="2026-01-23T18:33:38+01:00" level=warning msg="a network with name ray-w8-rl exists but was not created for project \"rollout_openenv2\".\nSet `external: true` to use an existing network"
+ Container rollout_openenv2-ray-worker-run-7a950e7346af Creating 
+ Container rollout_openenv2-ray-worker-run-7a950e7346af Created 
+2026-01-23 09:33:44,526	INFO client_builder.py:244 -- Passing the following kwargs to ray.init() on the server: ignore_reinit_error, log_to_driver
+SIGTERM handler is not set because current thread is not the main thread.
+/home/ray/anaconda3/lib/python3.12/site-packages/vertexai/generative_models/_generative_models.py:433: UserWarning: This feature is deprecated as of June 24, 2025 and will be removed on June 24, 2026. For details, see https://cloud.google.com/vertex-ai/generative-ai/docs/deprecations/genai-vertexai-sdk.
+  warning_logs.show_deprecation_warning()
+[36m(EnvActor pid=624)[0m [ChromiumRL] WARNING: No layout elements returned - page may be too simple or ChromiumRL not capturing
+[36m(EnvActor pid=624)[0m [ChromiumRL] WARNING: No compositor layers returned - ChromiumRL.getCompositorLayers may not be working!
+[36m(EnvActor pid=624)[0m /home/ray/anaconda3/lib/python3.12/site-packages/open_clip/factory.py:450: UserWarning: QuickGELU mismatch between final model config (quick_gelu=False) and pretrained tag 'openai' (quick_gelu=True).
+[36m(EnvActor pid=624)[0m   warnings.warn(
+
+==================================================
+EVALUATION SUMMARY
+==================================================
+Task: design2code_0000
+Episodes: 1
+Total steps: 1
+Avg steps/episode: 1.0
+Total reward: 0.7195
+Avg reward/episode: 0.7195
+Total duration: 63.32s
+Avg duration/episode: 63.32s
+
+Termination reasons:
+  submit: 1

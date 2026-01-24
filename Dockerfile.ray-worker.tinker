@@ -1,0 +1,15 @@
+# syntax=docker/dockerfile:1.7
+# Dockerfile.ray-worker.tinker
+# Tinker-enabled Ray worker built on top of the base ray-worker image.
+
+FROM rollout-ray-worker
+
+USER root
+
+# Install Tinker client package for real policy runs.
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system tinker
+
+USER ray
+WORKDIR /home/ray/app
+

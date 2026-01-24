@@ -161,8 +161,45 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.ray-worker
+    image: rollout-ray-worker
     container_name: ray-worker
     hostname: ray-worker
+    # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
+    group_add:
+      - "${DOCKER_GID:-118}"  # Docker socket GID on host (override with DOCKER_GID env var)
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./tasks:/home/ray/app/tasks
+      - ./data:/home/ray/app/data
+      - ./output:/home/ray/app/output
+      - ./secrets:/home/ray/app/secrets:ro
+      # Mount source code for development (avoid rebuilding)
+      - ./w8_rl:/home/ray/app/w8_rl:ro
+    environment:
+      - RAY_ADDRESS=ray-head:6379
+      - RAY_NAMESPACE=w8rl
+      - CDP_URL=http://android-world:9224
+      - ANDROID_CONTAINER=android-world
+      - DOCKER_NETWORK=ray-w8-rl
+      - W8_RL_TASKS_DIR=/home/ray/app/tasks
+      - DOCKER_BUILDKIT=1
+      - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
+      # Host project directory for sibling container mounts
+      - HOST_PROJECT_DIR=${PWD}
+    networks:
+      - ray-w8-rl
+    profiles:
+      - standalone
+
+  # Standalone Tinker worker (inherits from ray-worker image)
+  # Run with: docker compose run ray-worker-tinker
+  ray-worker-tinker:
+    build:
+      context: .
+      dockerfile: Dockerfile.ray-worker.tinker
+    image: rollout-ray-worker-tinker
+    container_name: ray-worker-tinker
+    hostname: ray-worker-tinker
     # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
     group_add:
       - "${DOCKER_GID:-118}"  # Docker socket GID on host (override with DOCKER_GID env var)

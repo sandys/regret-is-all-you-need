@@ -110,14 +110,46 @@ Reference HTML path (no OpenHands):
 ./scripts/run_design2code_openenv.sh design2code_0000 --use-reference-html
 ```
 
+Episodes/curves:
+```bash
+./scripts/run_design2code_openenv.sh design2code_0000 --use-openhands --episodes 3
+```
+
 Notes:
 - OpenEnv server is started in `ray-head` (Ray Serve deployment).
 - Client always talks to `http://ray-head:8000` by default.
 - Both paths go through EnvActor + emulator browser for reward.
 - **Design2Code requires a SUBMIT action**. If submit never happens, the server returns an error.
-- **OpenEnv saves output JSON + generated HTML**:
-  - `/home/ray/app/output/openenv_results.json`
-  - `/home/ray/app/output/openenv_results.generated.html`
+- **OpenEnv saves output JSONL + reward curves + generated HTML**:
+  - `/home/ray/app/output/openenv_results.jsonl`
+  - `/home/ray/app/output/openenv_results.steps.jsonl`
+  - `/home/ray/app/output/openenv_results.steps.csv`
+- `/home/ray/app/output/openenv_results.episode0.generated.html`
+
+---
+
+## Run Design2Code (Tinker)
+
+Tinker runs **Ray-backed EnvActor** directly with the Tinker sampling API.
+This run uses a **global token budget** plus a **per-step cap**.
+
+Example run (task-dir mode, 3 episodes, 3M token budget):
+```bash
+./scripts/run_design2code_tinker.sh --task-dir tasks --limit 12 \
+  --policy tinker \
+  --model Qwen/Qwen3-4B-Instruct-2507 \
+  --episodes 3 \
+  --max-tokens 4096 \
+  --max-total-tokens 3000000
+```
+
+Outputs:
+- `/home/ray/app/output/tinker_results.jsonl`
+- `/home/ray/app/output/tinker_summary.json`
+
+Note:
+- The repo currently ships **5 Design2Code tasks** (`tasks/design2code_*`). If you pass `--limit 12`,
+  only the available tasks are used and repeated across episodes.
 
 ---
 
@@ -166,8 +198,10 @@ reward_breakdown={...}
 OpenEnv also writes:
 ```
 output/
-├── openenv_results.json
-└── openenv_results.generated.html
+├── openenv_results.jsonl
+├── openenv_results.steps.jsonl
+├── openenv_results.steps.csv
+└── openenv_results.episode0.generated.html
 ```
 
 ---
@@ -248,6 +282,34 @@ OpenEnv compatibility:
 Tasks:
 - `w8_rl/tasks/executor.py` — build/start task containers
 - `tasks/` — task definitions (Design2Code, SWE-bench-verified)
+
+---
+
+## Key Fixes & Learnings (January 2026)
+
+This branch underwent significant fixes to align its reward calculation and output generation with the original `skyrl` project's standards.
+
+### 1. **Fixed "Hardcoded" Rewards (ChromiumRL & Semantic)**
+
+*   **Problem:** Both ChromiumRL and Semantic rewards were consistently returning `1.0` ("perfect score"). This was not a hardcoded value, but a fallback that was triggered because the underlying browser signals and reference files were not being accessed correctly.
+*   **Fixes:**
+    *   **ChromiumRL:** The logic was updated to implement the mandatory **"Renderer Warmup Pattern"**. This involves loading the page, enabling tracing, and then reloading the page to ensure the browser's performance hooks are active when signals are captured. This now produces real metrics for GPU memory, compositor layers, etc.
+    *   **Semantic:** The file path resolution was made more robust. The system now correctly finds the `reference.html` file inside the Docker container, allowing for a true comparison between the agent's generated accessibility tree and the gold standard.
+*   **Result:** The system now generates real, meaningful reward signals for both ChromiumRL and Semantic evaluations, providing accurate feedback on agent performance.
+
+### 2. **Standardized Artifact Generation**
+
+*   **Problem:** The different ways of running tasks (`SkyRL` vs. `OpenEnv`) produced inconsistent outputs. The `SkyRL` path produced detailed, structured directories, while the `OpenEnv` path only saved a single flat JSON file. Additionally, the saved code (`agent_patch.diff`) was often corrupted with action tags.
+*   **Fixes:**
+    *   **Consistent Output Structure:** The `OpenEnv` script (`run_design2code_openenv.sh`) has been updated to produce the exact same structured output as the `SkyRL` script.
+    *   **Separate Directories:** To prevent conflicts, `SkyRL` outputs are saved in `output/instances/`, while `OpenEnv` outputs are now saved in `output/openenv_instances/`.
+    *   **Clean Code Extraction:** The logic for extracting HTML from the agent's `submit` action was made more robust. It now correctly removes all `<action>` tags and JSON wrappers, ensuring `agent_patch.diff` contains only pure HTML.
+*   **Result:** Both run paths now produce a consistent, easy-to-analyze set of artifacts, including `rewards.json`, `agent_patch.diff`, `tree_agent.json`, and screenshots.
+
+### 3. **New `openenv_response.json` Artifact**
+
+*   **Purpose:** To aid in debugging the API-driven `OpenEnv` path, a new artifact is now saved: `openenv_response.json`.
+*   **Content:** This file contains the complete, raw JSON response from the OpenEnv web server, including all signals, the base64-encoded screenshot, and server metadata. It serves as the "source of truth" for what the server reported for a given run.
 
 ---
 
