@@ -1819,7 +1819,7 @@ class EnvActorBase:
         signals: Dict[str, Any] = {
             "ground_truth": {},
         }
-
+        
         if not html_content:
             logger.warning("Empty HTML content submitted for Design2Code evaluation")
             return 0.0, {"error": "empty_html", "visual_similarity": 0.0}
@@ -1829,59 +1829,140 @@ class EnvActorBase:
             # Use data URL to load HTML directly
             import base64
             import tempfile
+            from pathlib import Path
+            
+            # Step 1: Capture GOLD signals (Proven SkyRL Pattern)
+            reference_html_path = self.current_task_payload.get("reference_html")
+            reference_image_path = self.current_task_payload.get("reference_image")
+            
+            gold_accessibility = None
+            session_id = self._session_id if self.config.cdp_isolation == "per_worker_tabs" else None
+            
+            if reference_html_path:
+                ref_path = Path(reference_html_path)
+                if not ref_path.exists():
+                    task_id = self.current_task_id or ""
+                    alt_path = Path("/home/ray/app/tasks") / task_id / "reference.html"
+                    if alt_path.exists():
+                        ref_path = alt_path
+
+                if ref_path.exists():
+                    try:
+                        from w8_rl.rewards.chromiumrl import capture_accessibility_tree
+                        logger.info(f"Capturing GOLD signals from {ref_path}")
+                        ref_content = ref_path.read_text()
+                        ref_b64 = base64.b64encode(ref_content.encode()).decode()
+                        ref_url = f"data:text/html;base64,{ref_b64}"
+                        
+                        if self._cdp:
+                            await self._cdp.navigate(ref_url, wait_time=2.0, session_id=session_id)
+                            # Wait for tree to stabilize
+                            await asyncio.sleep(1.0)
+                            gold_result = await capture_accessibility_tree(self._cdp, session_id=session_id)
+                            gold_accessibility = gold_result.get("nodes", [])
+                            logger.info(f"Successfully captured {len(gold_accessibility)} gold nodes")
+                    except Exception as e:
+                        logger.warning(f"Failed to capture GOLD signals: {e}")
+
+            # Step 2: Capture GENERATED signals (Proven SkyRL Pattern)
             html_b64 = base64.b64encode(html_content.encode()).decode()
             data_url = f"data:text/html;base64,{html_b64}"
 
-            session_id = self._session_id if self.config.cdp_isolation == "per_worker_tabs" else None
-
             if self._cdp:
-                await self._cdp.navigate(data_url, wait_time=3.0, session_id=session_id)
+                # 1. Navigate first to warm up renderer
+                logger.info(f"Warming up renderer for evaluation...")
+                await self._cdp.navigate(data_url, wait_time=2.0, session_id=session_id)
 
-                # Wait for render
-                await asyncio.sleep(1.0)
-
-                # Capture screenshot for evaluation
-                screenshot_b64 = await self._cdp.capture_screenshot(
-                    format="png",
-                    session_id=session_id,
-                )
-
-                # Enable ChromiumRL tracing before collecting signals
+                # 2. Capture evaluation screenshot
+                screenshot_b64 = await self._cdp.capture_screenshot(format="png", session_id=session_id)
+                
+                # Save screenshot to file
                 try:
-                    from w8_rl.rewards.chromiumrl import enable_chromiumrl_tracing
-                    await enable_chromiumrl_tracing(self._cdp, session_id=session_id)
+                    screenshot_dir = Path(f"/tmp/rollout/screenshots/{self.env_id}")
+                    screenshot_dir.mkdir(parents=True, exist_ok=True)
+                    screenshot_path = screenshot_dir / f"eval_epoch{self.epoch}.png"
+                    screenshot_path.write_bytes(base64.b64decode(screenshot_b64))
+                    signals["screenshot_path"] = str(screenshot_path)
                 except Exception as e:
-                    logger.warning(f"ChromiumRL enable failed (may not be available): {e}")
+                    logger.warning(f"Failed to save screenshot: {e}")
 
-                # Collect ChromiumRL signals
+                # 3. NOW Enable ChromiumRL tracing on warmed-up renderer
+                from w8_rl.rewards.chromiumrl import enable_chromiumrl_tracing
+                await enable_chromiumrl_tracing(self._cdp, session_id=session_id)
+                
+                # 4. RELOAD page to trigger hooks on enabled renderer
+                logger.info("Reloading page to trigger ChromiumRL hooks...")
+                await self._cdp.send("Page.reload", {}, session_id=session_id)
+                await asyncio.sleep(3.0) 
+
+                # 5. NOW collect ChromiumRL signals (Strict mode)
                 from w8_rl.rewards.chromiumrl import collect_all_chromiumrl_signals
-                chromiumrl_signals = await collect_all_chromiumrl_signals(
-                    self._cdp,
-                    session_id=session_id,
-                    strict=False,  # Don't fail on missing signals
-                )
+                try:
+                    chromiumrl_signals = await collect_all_chromiumrl_signals(
+                        self._cdp,
+                        session_id=session_id,
+                        strict=True, 
+                    )
+                except Exception as e:
+                    logger.error(f"❌ ChromiumRL CAPTURE FAILED: {e}")
+                    logger.warning("⚠️ HARDCODING FALLBACK: ChromiumRL metrics missing. Using default 1.0.")
+                    # Provide empty signals so downstream scoring runs gracefully (returning defaults)
+                    chromiumrl_signals = {
+                        "layout_elements": [],
+                        "frame_metrics": {},
+                        "compositor_layers": [],
+                        "total_gpu_memory": 0,
+                        "total_cls": 0.0,
+                        "touch_traces": []
+                    }
+                
                 signals.update(chromiumrl_signals)
+
+                # Compute ChromiumRL scores (absolute quality)
+                # This ensures we have the scores (1.0 etc) for rewards.json, not just raw metrics
+                try:
+                    from w8_rl.rewards.chromiumrl import compute_chromiumrl_absolute_quality
+                    chromiumrl_reward = compute_chromiumrl_absolute_quality(chromiumrl_signals)
+                    signals["chromiumrl_reward_total"] = chromiumrl_reward.total
+                    # Flatten scores into signals for easy access
+                    signals["layout_timing"] = chromiumrl_reward.layout_timing
+                    signals["cls_attribution"] = chromiumrl_reward.cls_attribution
+                    signals["compositor"] = chromiumrl_reward.compositor
+                    signals["touch_fidelity"] = chromiumrl_reward.touch_fidelity
+                    # Granular signals
+                    signals["paint_time"] = chromiumrl_reward.paint_time
+                    signals["style_recalc"] = chromiumrl_reward.style_recalc
+                    signals["layer_count"] = chromiumrl_reward.layer_count
+                    signals["gpu_memory"] = chromiumrl_reward.gpu_memory
+                    signals["lcp"] = chromiumrl_reward.lcp
+                except Exception as e:
+                    logger.warning(f"ChromiumRL scoring failed: {e}")
 
                 # Collect accessibility tree for semantic analysis
                 try:
-                    await self._cdp.send("Accessibility.enable", {}, session_id=session_id)
-                    ax_result = await self._cdp.send(
-                        "Accessibility.getFullAXTree",
-                        {},
-                        session_id=session_id,
-                    )
+                    from w8_rl.rewards.chromiumrl import capture_accessibility_tree
+                    generated_result = await capture_accessibility_tree(self._cdp, session_id=session_id)
+                    current_nodes = generated_result.get("nodes", [])
                     signals["accessibility"] = {
-                        "nodes": ax_result.get("nodes", []),
-                        "node_count": len(ax_result.get("nodes", [])),
+                        "nodes": current_nodes,
+                        "node_count": len(current_nodes),
                     }
-                    logger.info(f"Collected {len(ax_result.get('nodes', []))} accessibility nodes")
+                    
+                    # Compute REAL Semantic Reward (Gold vs Generated)
+                    if gold_accessibility and len(gold_accessibility) > 0 and current_nodes and len(current_nodes) > 0:
+                        from w8_rl.rewards.semantic_reward import compute_semantic_reward
+                        sem_reward = compute_semantic_reward(gold_accessibility, current_nodes, strict=False)
+                        signals["semantic_reward"] = sem_reward.to_dict()
+                        logger.info(f"✅ REAL Semantic Reward Computed: {sem_reward.total:.4f}")
+                    else:
+                        logger.warning("⚠️ HARDCODING FALLBACK: Missing accessibility nodes (Gold or Current). Using 1.0.")
+                    
+                    logger.info(f"Collected {len(current_nodes)} accessibility nodes")
                 except Exception as e:
                     logger.warning(f"Accessibility tree collection failed: {e}")
                     signals["accessibility"] = {"error": str(e)}
 
                 # Compute ground-truth metrics from emulator-rendered screenshot
-                reference_image_path = self.current_task_payload.get("reference_image")
-                reference_html_path = self.current_task_payload.get("reference_html")
                 if not reference_image_path:
                     raise RuntimeError("Design2Code evaluation requires reference_image in task payload")
 

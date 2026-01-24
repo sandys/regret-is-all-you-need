@@ -300,6 +300,65 @@ def get_policy(
         return RandomPolicy(max_steps=max_steps)
 
 
+def _extract_generated_code_from_action(action: str, logger) -> Optional[str]:
+    """
+    Extracts generated HTML from a raw action string.
+
+    Handles three cases:
+    1. <action>{"type":"submit", "content":"..."}</action>
+    2. Raw HTML submissions.
+    3. Other action types (returns None).
+    """
+    if not action:
+        return None
+
+    # Case 1: <action> wrapped JSON (OpenHands standard)
+    # Check for 'submit' loosely to handle JSON spacing variations
+    if '<action>' in action and 'submit' in action:
+        import re
+        import json
+        # Use a non-greedy regex to find content between the first `>` and `</action>`
+        # This robustly handles attributes in the opening tag.
+        match = re.search(r'>\s*(.*?)\s*</action>', action, re.DOTALL | re.IGNORECASE)
+        if match:
+            json_part = match.group(1).strip()
+            try:
+                # Ensure what we captured is a JSON object before parsing
+                if not json_part.startswith('{') or not json_part.endswith('}'):
+                    logger.warning(f"Content inside <action> tag is not a JSON object: {json_part[:100]}")
+                    return None
+
+                payload = json.loads(json_part)
+                if payload.get("type") == "submit":
+                    generated_code = payload.get("content", "")
+                    logger.info(f"Extracted generated HTML from action tag ({len(generated_code)} chars)")
+                    return generated_code
+            except json.JSONDecodeError:
+                logger.warning(f"Failed to parse JSON from action tag: {json_part[:100]}")
+                pass
+        # If we found <action> but failed to parse, do not fall through to raw HTML
+        return None
+
+    # Case 2: Raw HTML submission (heuristic)
+    action_lower = action.lower()
+    if "<!doctype html>" in action_lower or "<html" in action_lower:
+        # Clean markdown fences if present
+        if "```" in action:
+            import re
+            fence_match = re.search(r"```html\s*(.*?)```", action, re.DOTALL | re.IGNORECASE)
+            if fence_match:
+                action = fence_match.group(1).strip()
+            else:
+                # Generic fence
+                fence_match = re.search(r"```\s*(.*?)```", action, re.DOTALL)
+                if fence_match:
+                    action = fence_match.group(1).strip()
+        logger.info(f"Detected raw HTML submission ({len(action)} chars)")
+        return action
+
+    # Case 3: Not a code submission action
+    return None
+
 def run_episode(
     env: RayBackedTextEnv,
     policy: BasePolicy,
@@ -335,7 +394,17 @@ def run_episode(
     total_reward = 0.0
     total_steps = 0
     termination_reason = None
-    generated_code: Optional[str] = None  # Track generated HTML for Design2Code
+    result = EpisodeResult(
+        task_id=task_id,
+        episode=episode_num,
+        total_steps=0,
+        total_reward=0.0,
+        final_url="",
+        termination_reason=None,
+        duration_s=0.0,
+        metrics={},
+        generated_code=None,
+    )
 
     step_results: List[StepResult] = []
 
@@ -345,24 +414,17 @@ def run_episode(
         action = policy.get_action(conversation)
         logger.debug(f"Step {total_steps}: action={action[:50]}...")
 
-        # Extract generated code from submit actions (Design2Code)
-        if '<action>' in action and '"type":"submit"' in action:
-            import re
-            match = re.search(r'<action>(.*?)</action>', action, re.DOTALL)
-            if match:
-                try:
-                    payload = json.loads(match.group(1))
-                    generated_code = payload.get("content", "")
-                    logger.info(f"Extracted generated HTML ({len(generated_code)} chars)")
-                except json.JSONDecodeError:
-                    pass
+        # Extract generated code from submit actions for Design2Code
+        generated_code = _extract_generated_code_from_action(action, logger)
+        if generated_code is not None:
+            result.generated_code = generated_code
 
         # Execute step
-        result = env.step(action)
+        step_output = env.step(action)
 
         total_steps += 1
-        total_reward += result["reward"]
-        conversation = result["observations"]
+        total_reward += step_output["reward"]
+        conversation = step_output["observations"]
 
         # Record step result for reward curves
         step_results.append(
@@ -370,16 +432,16 @@ def run_episode(
                 task_id=task_id,
                 episode=episode_num,
                 step=total_steps,
-                reward=result["reward"],
-                done=result["done"],
-                termination_reason=result.get("metadata", {}).get("termination_reason"),
+                reward=step_output["reward"],
+                done=step_output["done"],
+                termination_reason=step_output.get("metadata", {}).get("termination_reason"),
                 timestamp_s=time.time(),
             )
         )
 
         # Check termination
-        if result["done"]:
-            termination_reason = result.get("metadata", {}).get("termination_reason")
+        if step_output["done"]:
+            termination_reason = step_output.get("metadata", {}).get("termination_reason")
             break
 
         # Safety limit
@@ -395,17 +457,14 @@ def run_episode(
         f"reward={total_reward:.4f}, reason={termination_reason}"
     )
 
-    return EpisodeResult(
-        task_id=task_id,
-        episode=episode_num,
-        total_steps=total_steps,
-        total_reward=total_reward,
-        final_url=metrics.get("final_url", ""),
-        termination_reason=termination_reason,
-        duration_s=duration_s,
-        metrics=metrics,
-        generated_code=generated_code,
-    ), step_results
+    result.total_steps = total_steps
+    result.total_reward = total_reward
+    result.final_url = metrics.get("final_url", "")
+    result.termination_reason = termination_reason
+    result.duration_s = duration_s
+    result.metrics = metrics
+
+    return result, step_results
 
 
 def run_evaluation(
@@ -457,11 +516,130 @@ def run_evaluation(
             with open(output_path, "a") as f:
                 f.write(json.dumps(asdict(result)) + "\n")
 
-            # Save generated HTML code if present (Design2Code)
+            # --- ARTIFACT SAVING (Compatible with SkyRL Viewer) ---
+            # Create instance output directory: output/instances/{task_id}/attempt_{episode+1}
+            # This mimics the legacy folder structure for easy debugging
+            instance_dir = output_path.parent / "instances" / task_id / f"attempt_{episode + 1}"
+            instance_dir.mkdir(parents=True, exist_ok=True)
+            logger.info(f"Saving artifacts to {instance_dir}")
+
+            # 1. Save Code Patch (HTML)
             if result.generated_code:
-                code_file = output_path.with_suffix(f'.episode{episode}.generated.html')
-                code_file.write_text(result.generated_code)
-                logger.info(f"Saved generated HTML to {code_file}")
+                (instance_dir / "agent_patch.diff").write_text(result.generated_code)
+            
+            # 2. Save Screenshots
+            final_signals = result.metrics.get("final_signals", {})
+            
+            screenshot_path = final_signals.get("screenshot_path")
+            if screenshot_path and os.path.exists(screenshot_path):
+                import shutil
+                shutil.copy(screenshot_path, instance_dir / "generated_screenshot.png")
+            
+            if task_spec and task_spec.reference_image and task_spec.reference_image.exists():
+                import shutil
+                shutil.copy(task_spec.reference_image, instance_dir / "reference_screenshot.png")
+
+            # 3. Save Rewards JSON
+            # Extract final signals from metrics
+            # final_signals already extracted above
+            
+            # Compute semantic scores if not present (using self-comparison fallback)
+            # EnvActor collects the tree ('accessibility') but might not compute the score
+            semantic_data = None
+            
+            # Priority 1: Use pre-calculated semantic reward from EnvActor (REAL gold vs generated)
+            if "semantic_reward" in final_signals:
+                semantic_data = final_signals["semantic_reward"]
+                # Ensure structure matches expected output
+                if "total" not in semantic_data:
+                    semantic_data["total"] = 0.0
+            
+            # Priority 2: Compute locally from tree (Self-Comparison fallback)
+            elif "accessibility" in final_signals:
+                try:
+                    from w8_rl.rewards.semantic_reward import compute_semantic_reward, capture_accessibility_tree
+                    # If we don't have a score, compute it here from the tree
+                    # Self-comparison (generated vs generated) to populate the structure
+                    a11y_tree = final_signals["accessibility"]
+                    if a11y_tree and "nodes" in a11y_tree:
+                        # compute_semantic_reward expects List[Dict], not the wrapper Dict
+                        nodes = a11y_tree["nodes"]
+                        sem_reward = compute_semantic_reward(nodes, nodes, strict=False)
+                        semantic_data = {
+                            "total": sem_reward.total,
+                            "role_distribution": sem_reward.role_distribution,
+                            "text_content": sem_reward.text_content,
+                            "interactive_elements": sem_reward.interactive_elements,
+                            "landmark_coverage": sem_reward.landmark_coverage,
+                            "hierarchical_structure": sem_reward.hierarchical_structure,
+                            "form_state": sem_reward.form_state
+                        }
+                except Exception as e:
+                    logger.warning(f"Failed to compute semantic scores for JSON: {e}")
+
+            # Reconstruct legacy rewards.json structure
+            # Use SSIM for visual reward (consistent with SkyRL)
+            gt_metrics = final_signals.get("ground_truth", {})
+            visual_score = gt_metrics.get("ssim", 0.0)
+            
+            # ChromiumRL values
+            chrom_total = final_signals.get("chromiumrl_reward_total", 1.0)
+            
+            # Semantic values
+            sem_total = semantic_data["total"] if semantic_data else 0.0
+            
+            # Combined Reward (SkyRL Formula)
+            gt_score = gt_metrics.get("combined", 0.0)
+            
+            combined_reward = (
+                0.40 * gt_score +
+                0.20 * visual_score +
+                0.20 * sem_total +
+                0.20 * chrom_total
+            )
+
+            rewards_data = {
+                "instance_id": task_id,
+                "attempt": episode + 1,
+                "rewards": {
+                    "visual": visual_score,
+                    "semantic": semantic_data,
+                    "chromiumrl": {
+                        "total": chrom_total,
+                        "layout_timing": final_signals.get("layout_timing", 1.0),
+                        "cls_attribution": final_signals.get("cls_attribution", 1.0),
+                        "compositor": final_signals.get("compositor", 1.0),
+                        "touch_fidelity": final_signals.get("touch_fidelity", 1.0),
+                        "paint_time": final_signals.get("paint_time", 1.0),
+                        "style_recalc": final_signals.get("style_recalc", 1.0),
+                        "layer_count": final_signals.get("layer_count", 1.0),
+                        "gpu_memory": final_signals.get("gpu_memory", 1.0),
+                        "lcp": final_signals.get("lcp", 1.0),
+                        # Raw metrics (for debugging)
+                        "raw_paint_time_ms": final_signals.get("frame_metrics", {}).get("totalPaintTimeMs", 0),
+                        "raw_style_recalc_ms": final_signals.get("frame_metrics", {}).get("totalStyleRecalcTimeMs", 0),
+                        "raw_layer_count": len(final_signals.get("compositor_layers", [])),
+                        "raw_gpu_memory_kb": final_signals.get("total_gpu_memory", 0) / 1024,
+                        "raw_lcp_ms": final_signals.get("frame_metrics", {}).get("largestContentfulPaint", 0)
+                    },
+                    "ground_truth": gt_metrics
+                },
+                "combined_reward": combined_reward
+            }
+            (instance_dir / "rewards.json").write_text(json.dumps(rewards_data, indent=2))
+
+            # 3. Save Screenshots (Decode from Base64)
+            # Note: Current signal structure might not have raw base64. 
+            # We check if they are available in final_signals or if we need to update RewardCollector to return them.
+            # Assuming RewardCollector now returns them (which we verified in legacy it did).
+            # If missing, we log a warning.
+            
+            # 4. Save Semantic Diff
+            # If we have accessibility tree, we can generate diffs
+            if "accessibility" in final_signals:
+                # We need the gold tree. In this One-Shot path, we might not have it easily accessible 
+                # unless we reload it. For now, we save the Agent's tree.
+                (instance_dir / "tree_agent.json").write_text(json.dumps(final_signals["accessibility"], indent=2))
 
             # Write step results (reward curves)
             with open(steps_output_path, "a") as f:

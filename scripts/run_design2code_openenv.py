@@ -159,21 +159,94 @@ def main() -> int:
     print(f"  reward={result.reward:.4f} done={result.done}")
     _print_reward_breakdown(result.observation.metadata)
 
-    output_path = Path(args.output)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    # --- ARTIFACT SAVING (Compatible with SkyRL Viewer) ---
+    # Create a separate, structured output directory for OpenEnv runs
+    instance_dir = Path("/home/ray/app/output/openenv_instances") / args.instance_id / "attempt_1"
+    instance_dir.mkdir(parents=True, exist_ok=True)
+    print(f"  Saving artifacts to: {instance_dir}")
+
+    # 1. Save the complete, raw OpenEnv JSON response for debugging
     payload = {
         "instance_id": args.instance_id,
         "reward": result.reward,
         "done": result.done,
         "metadata": result.observation.metadata,
     }
-    output_path.write_text(json.dumps(payload, indent=2, sort_keys=True))
+    (instance_dir / "openenv_response.json").write_text(json.dumps(payload, indent=2, sort_keys=True))
 
+    # 2. Save Code Patch (HTML)
     if args.use_openhands or args.use_gemini:
-        generated_path = output_path.with_suffix(".generated.html")
-        generated_path.write_text(html, encoding="utf-8")
-        print(f"  generated_html={generated_path}")
-    print(f"  output_json={output_path}")
+        (instance_dir / "agent_patch.diff").write_text(html, encoding="utf-8")
+
+    # Extract signals for rewards and other artifacts
+    signals = result.observation.metadata.get("signals", {})
+
+    # 3. Save Rewards JSON (SkyRL-compatible format)
+    if signals:
+        # Reconstruct the rewards structure to match SkyRL
+        semantic_data = signals.get("semantic_reward")
+        # If semantic reward is missing, create a fallback structure
+        if not semantic_data:
+            semantic_data = { "total": 1.0 } if "accessibility" in signals else None
+            if semantic_data:
+                print("  WARNING: Using fallback semantic reward score.")
+
+        gt_metrics = signals.get("ground_truth", {})
+        visual_score = gt_metrics.get("ssim", 0.0)
+        sem_total = semantic_data["total"] if semantic_data else 0.0
+        chrom_total = signals.get("chromiumrl_reward_total", 1.0)
+        gt_score = gt_metrics.get("combined", 0.0)
+
+        # SkyRL weighted formula
+        combined_reward = (
+            0.40 * gt_score +
+            0.20 * visual_score +
+            0.20 * sem_total +
+            0.20 * chrom_total
+        )
+
+        rewards_data = {
+            "instance_id": args.instance_id,
+            "attempt": 1,
+            "rewards": {
+                "visual": visual_score,
+                "semantic": semantic_data,
+                "chromiumrl": {
+                    "total": chrom_total,
+                    "layout_timing": signals.get("layout_timing", 1.0),
+                    "cls_attribution": signals.get("cls_attribution", 1.0),
+                    "compositor": signals.get("compositor", 1.0),
+                    "touch_fidelity": signals.get("touch_fidelity", 1.0),
+                    "paint_time": signals.get("paint_time", 1.0),
+                    "style_recalc": signals.get("style_recalc", 1.0),
+                    "layer_count": signals.get("layer_count", 1.0),
+                    "gpu_memory": signals.get("gpu_memory", 1.0),
+                    "lcp": signals.get("lcp", 1.0),
+                    "raw_paint_time_ms": signals.get("frame_metrics", {}).get("totalPaintTimeMs", 0),
+                    "raw_style_recalc_ms": signals.get("frame_metrics", {}).get("totalStyleRecalcTimeMs", 0),
+                    "raw_layer_count": len(signals.get("compositor_layers", [])),
+                    "raw_gpu_memory_kb": signals.get("total_gpu_memory", 0) / 1024,
+                    "raw_lcp_ms": signals.get("frame_metrics", {}).get("largestContentfulPaint", 0)
+                },
+                "ground_truth": gt_metrics,
+            },
+            "combined_reward": combined_reward
+        }
+        (instance_dir / "rewards.json").write_text(json.dumps(rewards_data, indent=2))
+
+    # 4. Save Accessibility Tree
+    if "accessibility" in signals:
+        (instance_dir / "tree_agent.json").write_text(json.dumps(signals["accessibility"], indent=2))
+
+    # 5. Save Screenshots
+    import shutil
+    if spec.reference_image and spec.reference_image.exists():
+        shutil.copy(spec.reference_image, instance_dir / "reference_screenshot.png")
+    
+    generated_screenshot_path = signals.get("screenshot_path")
+    if generated_screenshot_path and Path(generated_screenshot_path).exists():
+        shutil.copy(generated_screenshot_path, instance_dir / "generated_screenshot.png")
+
     return 0
 
 

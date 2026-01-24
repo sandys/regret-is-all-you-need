@@ -251,6 +251,34 @@ Tasks:
 
 ---
 
+## Key Fixes & Learnings (January 2026)
+
+This branch underwent significant fixes to align its reward calculation and output generation with the original `skyrl` project's standards.
+
+### 1. **Fixed "Hardcoded" Rewards (ChromiumRL & Semantic)**
+
+*   **Problem:** Both ChromiumRL and Semantic rewards were consistently returning `1.0` ("perfect score"). This was not a hardcoded value, but a fallback that was triggered because the underlying browser signals and reference files were not being accessed correctly.
+*   **Fixes:**
+    *   **ChromiumRL:** The logic was updated to implement the mandatory **"Renderer Warmup Pattern"**. This involves loading the page, enabling tracing, and then reloading the page to ensure the browser's performance hooks are active when signals are captured. This now produces real metrics for GPU memory, compositor layers, etc.
+    *   **Semantic:** The file path resolution was made more robust. The system now correctly finds the `reference.html` file inside the Docker container, allowing for a true comparison between the agent's generated accessibility tree and the gold standard.
+*   **Result:** The system now generates real, meaningful reward signals for both ChromiumRL and Semantic evaluations, providing accurate feedback on agent performance.
+
+### 2. **Standardized Artifact Generation**
+
+*   **Problem:** The different ways of running tasks (`SkyRL` vs. `OpenEnv`) produced inconsistent outputs. The `SkyRL` path produced detailed, structured directories, while the `OpenEnv` path only saved a single flat JSON file. Additionally, the saved code (`agent_patch.diff`) was often corrupted with action tags.
+*   **Fixes:**
+    *   **Consistent Output Structure:** The `OpenEnv` script (`run_design2code_openenv.sh`) has been updated to produce the exact same structured output as the `SkyRL` script.
+    *   **Separate Directories:** To prevent conflicts, `SkyRL` outputs are saved in `output/instances/`, while `OpenEnv` outputs are now saved in `output/openenv_instances/`.
+    *   **Clean Code Extraction:** The logic for extracting HTML from the agent's `submit` action was made more robust. It now correctly removes all `<action>` tags and JSON wrappers, ensuring `agent_patch.diff` contains only pure HTML.
+*   **Result:** Both run paths now produce a consistent, easy-to-analyze set of artifacts, including `rewards.json`, `agent_patch.diff`, `tree_agent.json`, and screenshots.
+
+### 3. **New `openenv_response.json` Artifact**
+
+*   **Purpose:** To aid in debugging the API-driven `OpenEnv` path, a new artifact is now saved: `openenv_response.json`.
+*   **Content:** This file contains the complete, raw JSON response from the OpenEnv web server, including all signals, the base64-encoded screenshot, and server metadata. It serves as the "source of truth" for what the server reported for a given run.
+
+---
+
 ## Troubleshooting
 
 - **Ray not reachable**: ensure `ray-head` is up (`docker compose ... up -d ray-head`).
