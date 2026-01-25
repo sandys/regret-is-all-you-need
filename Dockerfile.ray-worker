@@ -7,7 +7,7 @@
 # - Access to Android emulator sidecar for ChromiumRL
 # - GPU access for model inference (optional)
 
-FROM rayproject/ray:2.40.0-py312
+FROM rayproject/ray:2.40.0-py312 AS ray-worker
 
 # Labels
 LABEL maintainer="W8-RL Team"
@@ -105,3 +105,15 @@ ENV RAY_ADDRESS="auto"
 
 # Default command - start Ray worker
 CMD ["ray", "start", "--address=ray-head:6379", "--block"]
+
+# ===============================
+# Tinker-enabled worker variant
+# ===============================
+FROM ray-worker AS ray-worker-tinker
+
+USER root
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system tinker
+
+USER ray
+WORKDIR /home/ray/app

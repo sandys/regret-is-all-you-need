@@ -1,0 +1,576 @@
+"""
+Training utilities for Tinker RL integration.
+
+Provides GRPO-style advantage computation and training data assembly
+for Design2Code tasks.
+"""
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Tuple
+
+from w8_rl.tinker.types import (
+    Action,
+    Logprobs,
+    Trajectory,
+    Transition,
+    TokensWithLogprobs,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class TrainingDatum:
+    """
+    Single training example for Tinker's forward_backward.
+
+    Contains tokens (prompt + response), logprobs from sampling,
+    and advantages for policy gradient.
+    """
+
+    # Full token sequence (context + target)
+    tokens: List[int]
+
+    # Target tokens (response only)
+    target_tokens: List[int]
+
+    # Log probabilities from sampling policy
+    target_logprobs: List[float]
+
+    # Advantages: 0 for context tokens, advantage value for target tokens
+    target_advantages: List[float]
+
+    # Optional metadata
+    task_id: str = ""
+    reward: float = 0.0
+
+
+@dataclass
+class TrainingBatch:
+    """Batch of training data for forward_backward."""
+
+    datums: List[TrainingDatum]
+    metrics: Dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class TrajectoryWithAdvantage:
+    """Trajectory with computed advantage."""
+
+    trajectory: Trajectory
+    advantage: float
+    reward: float
+
+
+def compute_group_advantages(
+    trajectory_groups: List[List[Trajectory]],
+    normalize: bool = True,
+    eps: float = 1e-8,
+) -> List[List[float]]:
+    """
+    Compute per-group mean centering for GRPO.
+
+    In GRPO (Group Relative Policy Optimization), advantages are computed
+    relative to other trajectories in the same group (same task, different
+    rollouts). This encourages the policy to produce better responses than
+    its own alternatives.
+
+    Args:
+        trajectory_groups: List of trajectory groups, where each group
+            contains multiple trajectories for the same task.
+        normalize: Whether to normalize advantages by group std dev.
+        eps: Small epsilon for numerical stability.
+
+    Returns:
+        List of advantage lists, parallel to trajectory_groups.
+    """
+    all_advantages = []
+
+    for group in trajectory_groups:
+        # Extract total rewards from each trajectory
+        rewards = []
+        for traj in group:
+            total_reward = sum(t.reward for t in traj.transitions)
+            rewards.append(total_reward)
+
+        if len(rewards) == 0:
+            all_advantages.append([])
+            continue
+
+        # Compute group mean
+        mean_reward = sum(rewards) / len(rewards)
+
+        # Compute advantages (reward - mean)
+        advantages = [r - mean_reward for r in rewards]
+
+        # Optionally normalize by std dev
+        if normalize and len(advantages) > 1:
+            variance = sum((a - mean_reward) ** 2 for a in advantages) / len(advantages)
+            std = (variance + eps) ** 0.5
+            advantages = [a / std for a in advantages]
+
+        all_advantages.append(advantages)
+
+        logger.debug(
+            f"Group advantages: rewards={rewards}, mean={mean_reward:.4f}, "
+            f"advantages={[f'{a:.4f}' for a in advantages]}"
+        )
+
+    return all_advantages
+
+
+def compute_advantages_flat(
+    trajectories: List[Trajectory],
+    group_size: int,
+    normalize: bool = True,
+    eps: float = 1e-8,
+) -> List[float]:
+    """
+    Compute GRPO advantages for a flat list of trajectories.
+
+    Assumes trajectories are ordered by group (task), with group_size
+    consecutive trajectories belonging to the same group.
+
+    Args:
+        trajectories: Flat list of trajectories.
+        group_size: Number of trajectories per group (GRPO K).
+        normalize: Whether to normalize advantages.
+        eps: Small epsilon for numerical stability.
+
+    Returns:
+        List of advantages, parallel to trajectories.
+    """
+    if len(trajectories) % group_size != 0:
+        logger.warning(
+            f"Trajectory count {len(trajectories)} not divisible by "
+            f"group_size {group_size}. Last group may be incomplete."
+        )
+
+    # Split into groups
+    groups = []
+    for i in range(0, len(trajectories), group_size):
+        groups.append(trajectories[i : i + group_size])
+
+    # Compute advantages per group
+    group_advantages = compute_group_advantages(groups, normalize=normalize, eps=eps)
+
+    # Flatten back
+    flat_advantages = []
+    for group_advs in group_advantages:
+        flat_advantages.extend(group_advs)
+
+    return flat_advantages
+
+
+def extract_trajectory_tokens(
+    trajectory: Trajectory,
+) -> Tuple[List[int], List[int], List[float]]:
+    """
+    Extract tokens and logprobs from a trajectory.
+
+    For Design2Code (single-step tasks), the trajectory has exactly one
+    transition containing the prompt observation and the response action.
+
+    Args:
+        trajectory: Trajectory to extract from.
+
+    Returns:
+        Tuple of (context_tokens, target_tokens, target_logprobs).
+    """
+    if not trajectory.transitions:
+        return [], [], []
+
+    # For single-step tasks, use the first (and only) transition
+    transition = trajectory.transitions[0]
+
+    # Extract context tokens from observation
+    obs = transition.ob
+    if hasattr(obs, "chunks") and obs.chunks:
+        # Tinker ModelInput format
+        context_tokens = []
+        for chunk in obs.chunks:
+            if hasattr(chunk, "tokens"):
+                context_tokens.extend(chunk.tokens)
+    elif isinstance(obs, dict):
+        context_tokens = obs.get("tokens", [])
+    else:
+        context_tokens = []
+
+    # Extract target tokens and logprobs from action
+    action = transition.ac
+    if isinstance(action, TokensWithLogprobs):
+        target_tokens = action.tokens
+        target_logprobs = action.logprobs
+    elif isinstance(action, dict):
+        target_tokens = action.get("tokens", [])
+        target_logprobs = action.get("logprobs", [])
+    else:
+        target_tokens = list(action) if action else []
+        target_logprobs = [0.0] * len(target_tokens)
+
+    return context_tokens, target_tokens, target_logprobs
+
+
+def assemble_training_data(
+    trajectories: List[Trajectory],
+    advantages: List[float],
+    task_ids: Optional[List[str]] = None,
+) -> List[TrainingDatum]:
+    """
+    Convert trajectories to Tinker training format.
+
+    Args:
+        trajectories: List of trajectories from rollouts.
+        advantages: List of advantages, parallel to trajectories.
+        task_ids: Optional list of task IDs for logging.
+
+    Returns:
+        List of TrainingDatum objects for forward_backward.
+    """
+    if len(trajectories) != len(advantages):
+        raise ValueError(
+            f"trajectories ({len(trajectories)}) and advantages ({len(advantages)}) "
+            "must have same length"
+        )
+
+    datums = []
+    for i, (traj, adv) in enumerate(zip(trajectories, advantages)):
+        context_tokens, target_tokens, target_logprobs = extract_trajectory_tokens(traj)
+
+        if not target_tokens:
+            logger.warning(f"Trajectory {i} has no target tokens, skipping")
+            continue
+
+        # Ensure logprobs match target length
+        if len(target_logprobs) != len(target_tokens):
+            logger.warning(
+                f"Trajectory {i}: logprobs length ({len(target_logprobs)}) != "
+                f"target length ({len(target_tokens)}). Padding/truncating."
+            )
+            if len(target_logprobs) < len(target_tokens):
+                target_logprobs = target_logprobs + [0.0] * (
+                    len(target_tokens) - len(target_logprobs)
+                )
+            else:
+                target_logprobs = target_logprobs[: len(target_tokens)]
+
+        # Full token sequence
+        tokens = context_tokens + target_tokens
+
+        # Advantages: zeros for context, advantage value for each target token
+        target_advantages = [0.0] * len(context_tokens) + [adv] * len(target_tokens)
+
+        # Extract reward from trajectory
+        reward = sum(t.reward for t in traj.transitions)
+
+        # Task ID
+        task_id = task_ids[i] if task_ids and i < len(task_ids) else ""
+
+        datum = TrainingDatum(
+            tokens=tokens,
+            target_tokens=target_tokens,
+            target_logprobs=target_logprobs,
+            target_advantages=target_advantages,
+            task_id=task_id,
+            reward=reward,
+        )
+        datums.append(datum)
+
+    logger.info(f"Assembled {len(datums)} training datums from {len(trajectories)} trajectories")
+    return datums
+
+
+def compute_training_metrics(
+    datums: List[TrainingDatum],
+    trajectories: List[Trajectory],
+) -> Dict[str, float]:
+    """
+    Compute training metrics from datums and trajectories.
+
+    Args:
+        datums: Training data.
+        trajectories: Source trajectories.
+
+    Returns:
+        Dict of metric name to value.
+    """
+    if not datums:
+        return {}
+
+    rewards = [d.reward for d in datums]
+    advantages = [d.target_advantages[-1] if d.target_advantages else 0.0 for d in datums]
+    token_counts = [len(d.target_tokens) for d in datums]
+
+    metrics = {
+        "reward/mean": sum(rewards) / len(rewards),
+        "reward/min": min(rewards),
+        "reward/max": max(rewards),
+        "reward/correct": sum(1 for r in rewards if r > 0.5) / len(rewards),
+        "advantage/mean": sum(advantages) / len(advantages),
+        "advantage/std": (
+            sum((a - sum(advantages) / len(advantages)) ** 2 for a in advantages)
+            / len(advantages)
+        )
+        ** 0.5,
+        "tokens/mean": sum(token_counts) / len(token_counts),
+        "tokens/total": sum(token_counts),
+        "batch_size": len(datums),
+    }
+
+    return metrics
+
+
+@dataclass
+class AdamParams:
+    """Adam optimizer parameters."""
+
+    lr: float = 4e-5
+    beta1: float = 0.9
+    beta2: float = 0.999
+    eps: float = 1e-8
+    weight_decay: float = 0.0
+
+
+class TinkerTrainingClient:
+    """
+    Wrapper for Tinker's training API.
+
+    Provides forward_backward and optim_step methods that work with
+    our TrainingDatum format.
+    """
+
+    def __init__(
+        self,
+        service_client: Any,
+        model_name: str,
+        lora_rank: int = 32,
+        allow_mock: bool = False,
+    ):
+        """
+        Initialize training client.
+
+        Args:
+            service_client: Tinker ServiceClient instance.
+            model_name: Base model name.
+            lora_rank: LoRA rank for parameter-efficient training.
+        """
+        self._service = service_client
+        self._model_name = model_name
+        self._lora_rank = lora_rank
+        self._allow_mock = allow_mock
+        self._training_client = None
+        self._step_count = 0
+
+    def _ensure_training_client(self) -> Any:
+        """Ensure training client is created."""
+        if self._training_client is None:
+            if self._service is None:
+                if self._allow_mock:
+                    self._training_client = MockTrainingClient()
+                    return self._training_client
+                raise RuntimeError(
+                    "Tinker training API not available (service_client is None)."
+                )
+            try:
+                import tinker
+
+                self._training_client = self._service.create_lora_training_client(
+                    base_model=self._model_name,
+                    rank=self._lora_rank,
+                )
+            except (ImportError, AttributeError) as e:
+                if self._allow_mock:
+                    logger.warning(f"Could not create training client: {e}")
+                    self._training_client = MockTrainingClient()
+                else:
+                    raise RuntimeError(
+                        "Tinker training API not available (create_lora_training_client missing)."
+                    ) from e
+        return self._training_client
+
+    def forward_backward(
+        self,
+        datums: List[TrainingDatum],
+        loss_fn: str = "importance_sampling",
+    ) -> Dict[str, float]:
+        """
+        Compute forward pass and gradients.
+
+        Args:
+            datums: Training data.
+            loss_fn: Loss function to use.
+
+        Returns:
+            Dict with loss, grad_norm, etc.
+        """
+        client = self._ensure_training_client()
+
+        # If using mock client, use mock forward_backward
+        if isinstance(client, MockTrainingClient):
+            return client.forward_backward(datums, loss_fn=loss_fn)
+
+        try:
+            import tinker
+            import torch
+            from tinker.types import TensorData
+
+            # Convert datums to Tinker format per cookbook pattern
+            tinker_datums = []
+            for d in datums:
+                # Build model_input from tokens
+                model_input = tinker.ModelInput(
+                    chunks=[tinker.EncodedTextChunk(tokens=d.tokens)]
+                )
+
+                # Pad logprobs and advantages to match full sequence length
+                seq_len = len(d.tokens)
+                context_len = seq_len - len(d.target_tokens)
+
+                # target_tokens: zeros for context, actual tokens for target
+                target_tokens = [0] * context_len + d.target_tokens
+
+                # logprobs: zeros for context, actual logprobs for target
+                padded_logprobs = [0.0] * context_len + d.target_logprobs
+
+                # advantages: zeros for context, advantage value for target
+                # Note: d.target_advantages already has the full length with zeros for context
+                padded_advantages = d.target_advantages
+
+                tinker_datum = tinker.types.Datum(
+                    model_input=model_input,
+                    loss_fn_inputs={
+                        "target_tokens": TensorData.from_torch(torch.tensor(target_tokens)),
+                        "logprobs": TensorData.from_torch(torch.tensor(padded_logprobs)),
+                        "advantages": TensorData.from_torch(torch.tensor(padded_advantages)),
+                    },
+                )
+                tinker_datums.append(tinker_datum)
+
+            # Call forward_backward
+            future = client.forward_backward(
+                tinker_datums,
+                loss_fn=loss_fn,
+            )
+            result = future.result()
+
+            # ForwardBackwardOutput has loss_fn_outputs, not loss/grad_norm directly
+            # Metrics come from optim_step, not forward_backward
+            num_tokens = sum(len(d.target_tokens) for d in datums)
+
+            # Try to extract logprobs from loss_fn_outputs if available
+            training_logprobs = []
+            if hasattr(result, "loss_fn_outputs") and result.loss_fn_outputs:
+                import torch
+                for output in result.loss_fn_outputs:
+                    if "logprobs" in output:
+                        training_logprobs.append(output["logprobs"].to_torch())
+
+            return {
+                "num_tokens": num_tokens,
+                "num_datums": len(datums),
+                "has_logprobs": len(training_logprobs) > 0,
+            }
+        except (ImportError, AttributeError, Exception) as e:
+            if self._allow_mock and isinstance(client, MockTrainingClient):
+                logger.warning(f"forward_backward fallback to mock: {e}")
+                return client.forward_backward(datums, loss_fn=loss_fn)
+            raise
+
+    async def forward_backward_async(
+        self,
+        datums: List[TrainingDatum],
+        loss_fn: str = "importance_sampling",
+    ) -> Dict[str, float]:
+        """Async version of forward_backward."""
+        import asyncio
+
+        return await asyncio.to_thread(self.forward_backward, datums, loss_fn)
+
+    def optim_step(self, params: AdamParams) -> Dict[str, Any]:
+        """
+        Perform optimizer step.
+
+        Args:
+            params: Adam optimizer parameters.
+
+        Returns:
+            Dict with step info.
+        """
+        client = self._ensure_training_client()
+        self._step_count += 1
+
+        # If using mock client, use mock optim_step
+        if isinstance(client, MockTrainingClient):
+            return client.optim_step(params)
+
+        try:
+            import tinker
+
+            # Use tinker.types.AdamParams per cookbook pattern
+            tinker_params = tinker.types.AdamParams(
+                learning_rate=params.lr,
+                beta1=params.beta1,
+                beta2=params.beta2,
+                eps=params.eps,
+            )
+
+            future = client.optim_step(tinker_params)
+            result = future.result()
+
+            # OptimStepResponse has optional metrics dict
+            step_result = {
+                "step": self._step_count,
+                "lr": params.lr,
+            }
+
+            # Extract metrics from optim result if available (per cookbook pattern)
+            if hasattr(result, "metrics") and result.metrics:
+                step_result.update(result.metrics)
+
+            return step_result
+        except (ImportError, AttributeError, Exception) as e:
+            if self._allow_mock and isinstance(client, MockTrainingClient):
+                logger.warning(f"optim_step fallback to mock: {e}")
+                return {
+                    "step": self._step_count,
+                    "lr": params.lr,
+                }
+            raise
+
+    async def optim_step_async(self, params: AdamParams) -> Dict[str, Any]:
+        """Async version of optim_step."""
+        import asyncio
+
+        return await asyncio.to_thread(self.optim_step, params)
+
+
+class MockTrainingClient:
+    """Mock training client for testing without Tinker API."""
+
+    def __init__(self):
+        self._fwd_bwd_calls = 0
+        self._optim_calls = 0
+
+    def forward_backward(
+        self,
+        datums: List[TrainingDatum],
+        loss_fn: str = "importance_sampling",
+    ) -> Dict[str, float]:
+        """Mock forward_backward."""
+        import random
+
+        self._fwd_bwd_calls += 1
+        return {
+            "loss": random.uniform(0.5, 2.0),
+            "grad_norm": random.uniform(0.1, 1.0),
+            "num_tokens": sum(len(d.target_tokens) for d in datums),
+        }
+
+    def optim_step(self, params: AdamParams) -> Dict[str, Any]:
+        """Mock optim_step."""
+        self._optim_calls += 1
+        return {
+            "step": self._optim_calls,
+            "lr": params.lr,
+        }

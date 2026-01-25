@@ -73,6 +73,18 @@ from w8_rl.tinker.compat import (
     StubPolicy,
     MockTinkerClient,
 )
+from w8_rl.tinker.training import (
+    TrainingDatum,
+    TrainingBatch,
+    TrajectoryWithAdvantage,
+    AdamParams,
+    TinkerTrainingClient,
+    MockTrainingClient,
+    compute_group_advantages,
+    compute_advantages_flat,
+    assemble_training_data,
+    compute_training_metrics,
+)
 
 __all__ = [
     # Types
@@ -109,4 +121,15 @@ __all__ = [
     "create_model_input",
     "StubPolicy",
     "MockTinkerClient",
+    # Training utilities
+    "TrainingDatum",
+    "TrainingBatch",
+    "TrajectoryWithAdvantage",
+    "AdamParams",
+    "TinkerTrainingClient",
+    "MockTrainingClient",
+    "compute_group_advantages",
+    "compute_advantages_flat",
+    "assemble_training_data",
+    "compute_training_metrics",
 ]

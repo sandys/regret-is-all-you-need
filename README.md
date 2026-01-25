@@ -36,6 +36,7 @@ docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head and
 - [Build the Stack (Required)](#build-the-stack-required)
 - [Run Design2Code (SkyRL)](#run-design2code-skyrl)
 - [Run Design2Code (OpenEnv)](#run-design2code-openenv)
+- [Train Design2Code (Tinker RL)](#train-design2code-tinker-rl)
 - [Run SWE-bench-verified](#run-swe-bench-verified)
 - [Canary Tasks](#canary-tasks)
 - [Outputs & Reward Curves](#outputs--reward-curves)
@@ -150,6 +151,97 @@ Outputs:
 Note:
 - The repo currently ships **5 Design2Code tasks** (`tasks/design2code_*`). If you pass `--limit 12`,
   only the available tasks are used and repeated across episodes.
+
+---
+
+## Train Design2Code (Tinker RL)
+
+Tinker RL Training performs **actual gradient updates** using GRPO (Group Relative Policy Optimization).
+Unlike the rollout script above, this script:
+- Samples multiple responses per task (group_size)
+- Computes per-group advantages (reward - mean)
+- Calls `forward_backward` to compute gradients
+- Calls `optim_step` to update LoRA weights
+
+### Prerequisites
+
+```bash
+# Get Tinker API key from console
+export TINKER_API_KEY='your-tinker-api-key'
+```
+
+### Basic Training Run
+
+```bash
+./scripts/train_design2code_tinker.sh \
+    --task-dir tasks \
+    --limit 5 \
+    --group-size 4 \
+    --num-steps 10
+```
+
+### Full Training with DeepCoder Hyperparameters
+
+```bash
+./scripts/train_design2code_tinker.sh \
+    --task-dir tasks \
+    --model Qwen/Qwen3-4B-Instruct-2507 \
+    --learning-rate 4e-5 \
+    --lora-rank 32 \
+    --group-size 8 \
+    --groups-per-batch 4 \
+    --max-tokens 24576 \
+    --num-steps 100 \
+    --output-dir output/tinker_train
+```
+
+### Training Parameters
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `--model` | `Qwen/Qwen3-4B-Instruct-2507` | Base model for sampling/training |
+| `--learning-rate` | `4e-5` | Adam learning rate |
+| `--lora-rank` | `32` | LoRA rank for parameter-efficient training |
+| `--group-size` | `8` | Rollouts per task (GRPO K) |
+| `--groups-per-batch` | `1` | Tasks per training step |
+| `--max-tokens` | `24576` | Max generation tokens |
+| `--num-steps` | `100` | Number of training steps |
+
+### Outputs
+
+```
+output/tinker_train/
+├── metrics.jsonl          # Per-step metrics (reward, loss, etc.)
+├── training_summary.json  # Final summary with avg metrics
+└── trajectories/          # Raw trajectory data (optional)
+```
+
+### Example Training Summary
+
+```json
+{
+  "num_steps": 3,
+  "total_tokens": 8219,
+  "duration_s": 397.5,
+  "final_metrics": {
+    "reward_mean": 0.591,
+    "reward_correct": 1.0
+  },
+  "avg_metrics": {
+    "reward_mean": 0.548
+  }
+}
+```
+
+### Testing Without API Key
+
+```bash
+# Use stub policy for flow testing
+./scripts/train_design2code_tinker.sh \
+    --task-dir tasks \
+    --policy stub \
+    --num-steps 2
+```
 
 ---
 
@@ -275,6 +367,13 @@ OpenEnv compatibility:
 - `w8_rl/openenv/serve_app.py` — Ray Serve HTTP app
 - `w8_rl/openenv/session_manager.py` — session ↔ EnvActor mapping
 - `scripts/run_design2code_openenv.sh` — OpenEnv entrypoint
+
+Tinker RL:
+- `w8_rl/tinker/training.py` — GRPO training utilities (advantages, data assembly)
+- `w8_rl/tinker/env_adapter.py` — Tinker-compatible env interface
+- `w8_rl/tinker/renderer.py` — Observation tokenization
+- `scripts/train_design2code_tinker.py` — Main training script with GRPO loop
+- `scripts/train_design2code_tinker.sh` — Docker wrapper for training
 
 Tasks:
 - `w8_rl/tasks/executor.py` — build/start task containers

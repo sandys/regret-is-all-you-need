@@ -196,7 +196,8 @@ services:
   ray-worker-tinker:
     build:
       context: .
-      dockerfile: Dockerfile.ray-worker.tinker
+      dockerfile: Dockerfile.ray-worker
+      target: ray-worker-tinker
     image: rollout-ray-worker-tinker
     container_name: ray-worker-tinker
     hostname: ray-worker-tinker
