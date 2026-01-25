@@ -94,6 +94,7 @@ class W8RLEnvGroupBuilder:
         Returns:
             Ray actor handle for EnvActor
         """
+        import ray
         from w8_rl.rollout.env_actor import EnvActor
         from w8_rl.rollout.config import RolloutConfig
         import os
@@ -109,10 +110,14 @@ class W8RLEnvGroupBuilder:
         # Unique env_id to avoid collisions in screenshots/metrics
         env_id = uuid.uuid4().int & 0x7FFFFFFF
 
-        return EnvActor.options(name=actor_name).remote(
+        actor = EnvActor.options(name=actor_name).remote(
             env_id=env_id,
             config=config,
         )
+        # CRITICAL: Boot the actor before returning
+        # Without boot(), CDP connection is never established and all operations fail
+        ray.get(actor.boot.remote())
+        return actor
 
     def compute_group_rewards(self, trajectories: List[Trajectory]) -> List[float]:
         """

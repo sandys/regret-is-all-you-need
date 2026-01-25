@@ -18,9 +18,11 @@ PermissionError: [Errno 13] Permission denied: /var/run/docker.sock
 ```
 
 ✅ **Always use the provided scripts** (they auto-detect `DOCKER_GID`):
-- `./scripts/run_design2code_skyrl.sh`
-- `./scripts/run_design2code_openenv.sh`
-- `./scripts/run_all_tasks.sh`
+- `./scripts/run_design2code_skyrl.sh` — SkyRL evaluation
+- `./scripts/run_design2code_openenv.sh` — OpenEnv evaluation
+- `./scripts/run_design2code_tinker.sh` — Tinker rollout (inference only)
+- `./scripts/train_design2code_tinker.sh` — Tinker RL training (GRPO)
+- `./scripts/run_all_tasks.sh` — SWE-bench tasks
 
 If you *must* run compose directly:
 ```bash
@@ -36,6 +38,7 @@ docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head and
 - [Build the Stack (Required)](#build-the-stack-required)
 - [Run Design2Code (SkyRL)](#run-design2code-skyrl)
 - [Run Design2Code (OpenEnv)](#run-design2code-openenv)
+- [Run Design2Code (Tinker)](#run-design2code-tinker)
 - [Train Design2Code (Tinker RL)](#train-design2code-tinker-rl)
 - [Run SWE-bench-verified](#run-swe-bench-verified)
 - [Canary Tasks](#canary-tasks)
@@ -44,7 +47,9 @@ docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head and
 - [Lint & Tests (Docker)](#lint--tests-docker)
 - [Architecture (Execution Paths)](#architecture-execution-paths)
 - [File Glossary](#file-glossary)
+- [Key Fixes & Learnings](#key-fixes--learnings-january-2026)
 - [Troubleshooting](#troubleshooting)
+- [Development Guidelines](#development-guidelines)
 
 ---
 
@@ -320,11 +325,16 @@ Defaults are configured in `docker-compose.ray.yml` via:
 All lint/tests run inside Docker. Lints are enforced for every runtime fix.
 
 ```bash
-UV_HTTP_TIMEOUT=300 docker compose -f docker-compose.ray.yml --profile standalone build ray-worker
+# Build the full stack first (NEVER build individual containers)
+UV_HTTP_TIMEOUT=300 docker compose -f docker-compose.ray.yml --profile standalone build
 
 # Lint suite
- docker compose -f docker-compose.ray.yml --profile standalone run --rm \
+docker compose -f docker-compose.ray.yml --profile standalone run --rm \
   ray-worker python -m pytest tests/lint -v
+
+# Run all tests
+docker compose -f docker-compose.ray.yml --profile standalone run --rm \
+  ray-worker python -m pytest tests/ -v
 ```
 
 ---
@@ -378,34 +388,6 @@ Tinker RL:
 Tasks:
 - `w8_rl/tasks/executor.py` — build/start task containers
 - `tasks/` — task definitions (Design2Code, SWE-bench-verified)
-
----
-
-## Key Fixes & Learnings (January 2026)
-
-This branch underwent significant fixes to align its reward calculation and output generation with the original `skyrl` project's standards.
-
-### 1. **Fixed "Hardcoded" Rewards (ChromiumRL & Semantic)**
-
-*   **Problem:** Both ChromiumRL and Semantic rewards were consistently returning `1.0` ("perfect score"). This was not a hardcoded value, but a fallback that was triggered because the underlying browser signals and reference files were not being accessed correctly.
-*   **Fixes:**
-    *   **ChromiumRL:** The logic was updated to implement the mandatory **"Renderer Warmup Pattern"**. This involves loading the page, enabling tracing, and then reloading the page to ensure the browser's performance hooks are active when signals are captured. This now produces real metrics for GPU memory, compositor layers, etc.
-    *   **Semantic:** The file path resolution was made more robust. The system now correctly finds the `reference.html` file inside the Docker container, allowing for a true comparison between the agent's generated accessibility tree and the gold standard.
-*   **Result:** The system now generates real, meaningful reward signals for both ChromiumRL and Semantic evaluations, providing accurate feedback on agent performance.
-
-### 2. **Standardized Artifact Generation**
-
-*   **Problem:** The different ways of running tasks (`SkyRL` vs. `OpenEnv`) produced inconsistent outputs. The `SkyRL` path produced detailed, structured directories, while the `OpenEnv` path only saved a single flat JSON file. Additionally, the saved code (`agent_patch.diff`) was often corrupted with action tags.
-*   **Fixes:**
-    *   **Consistent Output Structure:** The `OpenEnv` script (`run_design2code_openenv.sh`) has been updated to produce the exact same structured output as the `SkyRL` script.
-    *   **Separate Directories:** To prevent conflicts, `SkyRL` outputs are saved in `output/instances/`, while `OpenEnv` outputs are now saved in `output/openenv_instances/`.
-    *   **Clean Code Extraction:** The logic for extracting HTML from the agent's `submit` action was made more robust. It now correctly removes all `<action>` tags and JSON wrappers, ensuring `agent_patch.diff` contains only pure HTML.
-*   **Result:** Both run paths now produce a consistent, easy-to-analyze set of artifacts, including `rewards.json`, `agent_patch.diff`, `tree_agent.json`, and screenshots.
-
-### 3. **New `openenv_response.json` Artifact**
-
-*   **Purpose:** To aid in debugging the API-driven `OpenEnv` path, a new artifact is now saved: `openenv_response.json`.
-*   **Content:** This file contains the complete, raw JSON response from the OpenEnv web server, including all signals, the base64-encoded screenshot, and server metadata. It serves as the "source of truth" for what the server reported for a given run.
 
 ---
 

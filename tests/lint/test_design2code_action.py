@@ -171,6 +171,26 @@ def test_design2code_uses_ground_truth_metrics():
     )
 
 
+def test_ground_truth_metrics_used_as_dataclass_not_dict():
+    """
+    Regression lint: compute_ground_truth_from_paths returns GroundTruthMetrics.
+
+    Using dict-style .get(...) on it causes runtime AttributeError and stalls runs.
+    """
+    source_path = get_env_actor_source_path()
+    source = source_path.read_text()
+
+    assert "gt_metrics.to_dict()" in source, (
+        "EnvActor must serialize GroundTruthMetrics via to_dict() for signals"
+    )
+    assert "gt_metrics.combined" in source, (
+        "EnvActor must read combined score via gt_metrics.combined"
+    )
+    assert "gt_metrics.get(" not in source, (
+        "Do not use dict-style .get(...) on GroundTruthMetrics dataclass"
+    )
+
+
 def test_no_invalid_design2code_import():
     """EnvActor must not import non-existent w8_rl.rewards.design2code module."""
     import re
@@ -206,3 +226,21 @@ def test_step_external_handles_submit_action():
             return
 
     pytest.fail("step_external method not found")
+
+
+def test_action_parser_has_html_submit_fallback():
+    """
+    Regression lint: models may emit raw HTML inside <action> tags.
+
+    The parser must detect <html ...> and convert it into a SUBMIT action
+    even when the JSON wrapper is invalid.
+    """
+    source_path = get_env_actor_source_path()
+    source = source_path.read_text()
+
+    assert "find(\"<html\"" in source, (
+        "Action parser must detect raw HTML inside action tags"
+    )
+    assert "ActionType.SUBMIT" in source, (
+        "HTML fallback must create a SUBMIT ActionSpec"
+    )

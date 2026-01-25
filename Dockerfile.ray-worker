@@ -59,6 +59,7 @@ WORKDIR /home/ray/app
 # 3. scripts/, configs/ - not needed for pip, copied last
 COPY pyproject.toml .
 COPY README.md .
+COPY .dockerignore .
 COPY w8_rl/ ./w8_rl/
 
 # Install Python dependencies using uv (as root, to system Python)

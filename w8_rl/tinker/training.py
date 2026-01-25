@@ -5,6 +5,7 @@ Provides GRPO-style advantage computation and training data assembly
 for Design2Code tasks.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -365,6 +366,18 @@ class TinkerTrainingClient:
     def _ensure_training_client(self) -> Any:
         """Ensure training client is created."""
         if self._training_client is None:
+            # Avoid calling sync Tinker APIs from an async context. The async
+            # caller must use ensure_training_client_async() instead.
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                # No running loop; safe to proceed synchronously.
+                loop = None
+            if loop is not None:
+                raise RuntimeError(
+                    "Training client not initialized in async context. "
+                    "Call ensure_training_client_async() first."
+                )
             if self._service is None:
                 if self._allow_mock:
                     self._training_client = MockTrainingClient()
@@ -387,6 +400,53 @@ class TinkerTrainingClient:
                     raise RuntimeError(
                         "Tinker training API not available (create_lora_training_client missing)."
                     ) from e
+        return self._training_client
+
+    async def ensure_training_client_async(self) -> Any:
+        """
+        Ensure the training client is created without blocking the event loop.
+
+        Prefer the async Tinker API when available. If only the synchronous
+        API exists, call it in a worker thread to avoid deadlocks.
+        """
+        if self._training_client is not None:
+            return self._training_client
+
+        if self._service is None:
+            if self._allow_mock:
+                self._training_client = MockTrainingClient()
+                return self._training_client
+            raise RuntimeError(
+                "Tinker training API not available (service_client is None)."
+            )
+
+        try:
+            import tinker  # noqa: F401
+
+            if hasattr(self._service, "create_lora_training_client_async"):
+                self._training_client = await self._service.create_lora_training_client_async(
+                    base_model=self._model_name,
+                    rank=self._lora_rank,
+                )
+            elif hasattr(self._service, "create_lora_training_client"):
+                # Run sync client creation off the event loop.
+                self._training_client = await asyncio.to_thread(
+                    self._service.create_lora_training_client,
+                    base_model=self._model_name,
+                    rank=self._lora_rank,
+                )
+            else:
+                raise AttributeError("No training client creation method found")
+        except (ImportError, AttributeError) as e:
+            if self._allow_mock:
+                logger.warning(f"Could not create training client: {e}")
+                self._training_client = MockTrainingClient()
+            else:
+                raise RuntimeError(
+                    "Tinker training API not available "
+                    "(create_lora_training_client[_async] missing)."
+                ) from e
+
         return self._training_client
 
     def forward_backward(

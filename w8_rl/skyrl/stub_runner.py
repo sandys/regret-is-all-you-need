@@ -26,7 +26,7 @@ import os
 import sys
 import time
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, is_dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
@@ -578,7 +578,13 @@ def run_evaluation(
 
             # Reconstruct legacy rewards.json structure
             # Use SSIM for visual reward (consistent with SkyRL)
-            gt_metrics = final_signals.get("ground_truth", {})
+            gt_metrics_raw = final_signals.get("ground_truth", {})
+            if is_dataclass(gt_metrics_raw):
+                gt_metrics = asdict(gt_metrics_raw)
+            elif isinstance(gt_metrics_raw, dict):
+                gt_metrics = gt_metrics_raw
+            else:
+                gt_metrics = {}
             visual_score = gt_metrics.get("ssim", 0.0)
             
             # ChromiumRL values

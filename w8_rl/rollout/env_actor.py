@@ -1752,6 +1752,14 @@ class EnvActorBase:
                     return ActionSpec.from_dict(data)
                 except json.JSONDecodeError as e:
                     logger.debug(f"Failed to parse JSON in action tag: {e}")
+            # Fallback: many models emit raw HTML inside the action tag that
+            # is not valid JSON (unescaped newlines/quotes). If we see HTML,
+            # treat it as a submit action and pass the HTML through.
+            inner_lower = inner.lower()
+            html_idx = inner_lower.find("<html")
+            if html_idx != -1:
+                html_content = inner[html_idx:]
+                return ActionSpec(type=ActionType.SUBMIT, content=html_content)
 
         # Try raw JSON format
         if action.startswith("{"):
@@ -1827,6 +1835,7 @@ class EnvActorBase:
             logger.warning("Empty HTML content submitted for Design2Code evaluation")
             return 0.0, {"error": "empty_html", "visual_similarity": 0.0}
 
+        signals: Dict[str, Any] = {}
         try:
             # Load HTML into the browser via CDP
             import base64
@@ -1901,9 +1910,10 @@ class EnvActorBase:
                 signals.update(chromiumrl_signals)
 
                 # Compute ChromiumRL scores
+                from dataclasses import asdict
                 from w8_rl.rewards.chromiumrl import compute_chromiumrl_absolute_quality
                 chromiumrl_reward = compute_chromiumrl_absolute_quality(chromiumrl_signals)
-                signals.update(chromiumrl_reward.to_dict())
+                signals.update(asdict(chromiumrl_reward))
                 signals["chromiumrl_reward_total"] = chromiumrl_reward.total
 
                 # 6. Collect accessibility tree
@@ -1927,14 +1937,17 @@ class EnvActorBase:
                         raise RuntimeError("Design2Code evaluation requires reference_image in task payload")
                     
                     from w8_rl.rewards.ground_truth import compute_ground_truth_from_paths
-                    gt_metrics = await compute_ground_truth_from_paths(
-                        gold_path=str(reference_image_path),
+                    gt_metrics = compute_ground_truth_from_paths(
+                        reference_path=str(reference_image_path),
                         generated_path=signals["screenshot_path"],
                         include_clip=True,
                         include_text=True,
                     )
-                    signals["ground_truth"] = gt_metrics
-                    reward = gt_metrics.get("combined", 0.0)
+                    # GroundTruthMetrics is a dataclass, not a dict. Store a dict
+                    # for downstream JSON consumers and read the combined score
+                    # via its attribute to avoid AttributeError at runtime.
+                    signals["ground_truth"] = gt_metrics.to_dict()
+                    reward = gt_metrics.combined
                 
                 return reward, signals
         except Exception as e:

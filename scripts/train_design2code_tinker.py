@@ -460,7 +460,7 @@ async def run_training(args: argparse.Namespace) -> None:
     # Validate training capability
     if args.policy == "tinker" and not allow_mock:
         try:
-            training_client._ensure_training_client()
+            await training_client.ensure_training_client_async()
         except Exception as e:
             logger.error(f"Tinker training API unavailable: {e}")
             raise RuntimeError(
