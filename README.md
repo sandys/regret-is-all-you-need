@@ -24,6 +24,13 @@ PermissionError: [Errno 13] Permission denied: /var/run/docker.sock
 - `./scripts/train_design2code_tinker.sh` — Tinker RL training (GRPO)
 - `./scripts/run_all_tasks.sh` — SWE-bench tasks
 
+Before any Tinker run, make sure your `.env` is exported so `TINKER_API_KEY`
+is visible to the scripts:
+
+```bash
+set -a; source .env; set +a
+```
+
 If you *must* run compose directly:
 ```bash
 export DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)
@@ -75,7 +82,9 @@ cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/
 Everything runs in Docker. Build once before any runs:
 
 ```bash
-UV_HTTP_TIMEOUT=300 docker compose -f docker-compose.ray.yml --profile standalone build
+set -a; source .env; set +a
+DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
+  UV_HTTP_TIMEOUT=300 docker compose -f docker-compose.ray.yml --profile standalone build
 ```
 
 This builds:
@@ -137,9 +146,10 @@ Notes:
 ## Run Design2Code (Tinker)
 
 Tinker runs **Ray-backed EnvActor** directly with the Tinker sampling API.
-This run uses a **global token budget** plus a **per-step cap**.
+This run uses a **global token budget** plus a **per-step cap** and is the
+recommended way to evaluate a trained Tinker model on the same emulator + reward stack.
 
-Example run (task-dir mode, 3 episodes, 3M token budget):
+Example evaluation run (task-dir mode, 3 episodes, 3M token budget):
 ```bash
 ./scripts/run_design2code_tinker.sh --task-dir tasks --limit 12 \
   --policy tinker \
@@ -148,6 +158,9 @@ Example run (task-dir mode, 3 episodes, 3M token budget):
   --max-tokens 4096 \
   --max-total-tokens 3000000
 ```
+
+To evaluate a trained model, replace `--model` with the trained model id
+emitted by the training run (see training section below).
 
 Outputs:
 - `/home/ray/app/output/tinker_results.jsonl`
@@ -161,31 +174,162 @@ Note:
 
 ## Train Design2Code (Tinker RL)
 
-Tinker RL Training performs **actual gradient updates** using GRPO (Group Relative Policy Optimization).
+Tinker RL training performs **actual gradient updates** using GRPO
+(Group Relative Policy Optimization) on the same EnvActor + emulator reward path.
+
 Unlike the rollout script above, this script:
-- Samples multiple responses per task (group_size)
-- Computes per-group advantages (reward - mean)
+- Samples multiple responses per task (`--group-size`)
+- Computes per-group advantages (`reward - mean(group)`)
 - Calls `forward_backward` to compute gradients
 - Calls `optim_step` to update LoRA weights
+- Produces per-step training metrics that can be plotted as reward curves
 
 ### Prerequisites
 
 ```bash
-# Get Tinker API key from console
-export TINKER_API_KEY='your-tinker-api-key'
+# Ensure API keys from .env are exported into your shell
+set -a; source .env; set +a
 ```
 
-### Basic Training Run
+### 0) (Recommended) Build the full stack first
+
+```bash
+DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
+  UV_HTTP_TIMEOUT=300 docker compose -f docker-compose.ray.yml --profile standalone build
+```
+
+Notes:
+- The training script also rebuilds and starts required services.
+- This explicit build step is still recommended after dependency changes.
+
+### 1) Quick sanity training run (cheap + fast)
+
+Use this first to confirm the full loop (rollout -> reward -> train) works:
 
 ```bash
 ./scripts/train_design2code_tinker.sh \
     --task-dir tasks \
-    --limit 5 \
-    --group-size 4 \
-    --num-steps 10
+    --limit 2 \
+    --group-size 2 \
+    --groups-per-batch 1 \
+    --num-steps 1 \
+    --max-tokens 1024 \
+    --max-total-tokens 3000000 \
+    --model Qwen/Qwen3-4B-Instruct-2507
 ```
 
-### Full Training with DeepCoder Hyperparameters
+### 2) Budgeted real training run (recommended template)
+
+This keeps cost bounded while still producing meaningful reward curves:
+
+```bash
+./scripts/train_design2code_tinker.sh \
+    --task-dir tasks \
+    --limit 12 \
+    --model Qwen/Qwen3-4B-Instruct-2507 \
+    --learning-rate 4e-5 \
+    --lora-rank 32 \
+    --group-size 4 \
+    --groups-per-batch 2 \
+    --max-tokens 4096 \
+    --num-steps 10 \
+    --max-total-tokens 3000000 \
+    --output-dir output/tinker_train
+```
+
+### 3) Capture the trained model id from logs
+
+The trained model id is printed by the Tinker SDK during training and looks like:
+`<uuid>:train:0`
+
+Capture logs and extract the model id:
+
+```bash
+# Capture logs from the training script
+./scripts/train_design2code_tinker.sh ... 2>&1 | tee output/tinker_train/train.log
+
+# Find the trained model id line
+rg -n "TrainingClient initialized for model" output/tinker_train/train.log
+```
+
+Example log line:
+
+```text
+TrainingClient initialized for model 413ca887-9e1e-5ac5-82e4-a15a7722800d:train:0
+```
+
+Use that exact model id in the evaluation run:
+
+```bash
+./scripts/run_design2code_tinker.sh \
+    --task-dir tasks \
+    --limit 12 \
+    --policy tinker \
+    --model 413ca887-9e1e-5ac5-82e4-a15a7722800d:train:0 \
+    --episodes 3 \
+    --max-tokens 4096 \
+    --max-total-tokens 3000000
+```
+
+### 4) Compare "before vs after" on Design2Code
+
+1) Run a baseline evaluation with the base model:
+
+```bash
+./scripts/run_design2code_tinker.sh --task-dir tasks --limit 12 \
+  --policy tinker \
+  --model Qwen/Qwen3-4B-Instruct-2507 \
+  --episodes 3 \
+  --max-tokens 4096 \
+  --max-total-tokens 3000000 \
+  --output-dir output/tinker_eval_base
+```
+
+2) Run the trained model evaluation:
+
+```bash
+./scripts/run_design2code_tinker.sh --task-dir tasks --limit 12 \
+  --policy tinker \
+  --model <trained_model_id>:train:0 \
+  --episodes 3 \
+  --max-tokens 4096 \
+  --max-total-tokens 3000000 \
+  --output-dir output/tinker_eval_trained
+```
+
+3) Compare summaries:
+
+```bash
+cat output/tinker_eval_base/tinker_summary.json
+cat output/tinker_eval_trained/tinker_summary.json
+```
+
+Key fields to compare:
+- `avg_reward`
+- `completed`
+- `total_tokens_used`
+
+Optional: compute the delta directly (inside Docker):
+
+```bash
+DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+  python - <<'PY'
+import json
+from pathlib import Path
+
+base = json.loads(Path("output/tinker_eval_base/tinker_summary.json").read_text())
+trained = json.loads(Path("output/tinker_eval_trained/tinker_summary.json").read_text())
+
+print("base avg_reward   :", round(base.get("avg_reward", 0.0), 4))
+print("trained avg_reward:", round(trained.get("avg_reward", 0.0), 4))
+print("delta             :", round(trained.get("avg_reward", 0.0) - base.get("avg_reward", 0.0), 4))
+print("base tokens       :", base.get("total_tokens_used"))
+print("trained tokens    :", trained.get("total_tokens_used"))
+PY
+```
+
+### Full Training with DeepCoder Hyperparameters (expensive)
 
 ```bash
 ./scripts/train_design2code_tinker.sh \
@@ -208,9 +352,18 @@ export TINKER_API_KEY='your-tinker-api-key'
 | `--learning-rate` | `4e-5` | Adam learning rate |
 | `--lora-rank` | `32` | LoRA rank for parameter-efficient training |
 | `--group-size` | `8` | Rollouts per task (GRPO K) |
-| `--groups-per-batch` | `1` | Tasks per training step |
+| `--groups-per-batch` | `4` | Tasks per training step |
 | `--max-tokens` | `24576` | Max generation tokens |
 | `--num-steps` | `100` | Number of training steps |
+| `--max-total-tokens` | unset | Global token budget across the run (hard stop) |
+| `--limit` | unset | Max number of Design2Code tasks to load |
+| `--output-dir` | `output/tinker_train` | Where training metrics + summary are written |
+
+Practical guidance:
+- Use `--max-total-tokens 3000000` to cap spend.
+- Increase `--group-size` for a stronger GRPO signal (more samples per task).
+- Increase `--groups-per-batch` to train on multiple tasks per step.
+- Keep `--max-tokens` moderate (e.g., 1024-4096) for speed/cost control.
 
 ### Outputs
 
@@ -277,7 +430,8 @@ Simple UI sanity tasks:
 
 ## Outputs & Reward Curves
 
-Both `SkyRL` and `OpenEnv` execution paths now produce a standardized set of rich artifacts for easier debugging and analysis.
+All execution paths produce structured outputs. For RL training/evaluation,
+the most important reward curves come from Tinker training metrics.
 
 ### SkyRL Output (`output/instances/`)
 
@@ -296,6 +450,47 @@ The OpenEnv path (`run_design2code_openenv.sh`) is now aligned with the SkyRL st
 This directory contains **all the same files as the SkyRL output**, plus one additional file for debugging:
 
 *   **`openenv_response.json`**: The complete, raw JSON response from the OpenEnv web server. This file contains all signals, the base64-encoded screenshot, and server metadata, serving as a "source of truth" for the API interaction.
+
+### Tinker Training Curves (`output/tinker_train/metrics.jsonl`)
+
+Tinker RL training writes one JSON object per training step to:
+
+- `output/tinker_train/metrics.jsonl`
+
+Each line contains step-level metrics including:
+- `step`
+- `reward/mean`, `reward/min`, `reward/max`
+- `loss`
+- `grad_norm`
+- `tokens/total`
+- `step_time_s`
+
+Quick summary (inside Docker, never on host Python):
+
+```bash
+DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
+docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
+  python - <<'PY'
+import json
+from pathlib import Path
+
+path = Path("output/tinker_train/metrics.jsonl")
+rows = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
+print("steps:", len(rows))
+for r in rows[-5:]:
+    print(r.get("step"), "reward_mean=", round(r.get("reward/mean", 0.0), 4))
+PY
+```
+
+This gives a simple reward curve you can cite when explaining whether RL helped.
+
+### Tinker Eval Summaries (`output/*/tinker_summary.json`)
+
+Tinker evaluation runs (baseline vs trained) produce:
+- `output/<dir>/tinker_summary.json`
+
+This is the cleanest "did RL help?" artifact:
+- Compare `avg_reward` between base and trained summaries.
 
 
 ---
@@ -326,13 +521,17 @@ All lint/tests run inside Docker. Lints are enforced for every runtime fix.
 
 ```bash
 # Build the full stack first (NEVER build individual containers)
-UV_HTTP_TIMEOUT=300 docker compose -f docker-compose.ray.yml --profile standalone build
+set -a; source .env; set +a
+DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
+  UV_HTTP_TIMEOUT=300 docker compose -f docker-compose.ray.yml --profile standalone build
 
 # Lint suite
+DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
   ray-worker python -m pytest tests/lint -v
 
 # Run all tests
+DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
   ray-worker python -m pytest tests/ -v
 ```
@@ -421,7 +620,7 @@ This branch underwent significant fixes to align its reward calculation and outp
 
 ## Troubleshooting
 
-- **Ray not reachable**: ensure `ray-head` is up (`docker compose ... up -d ray-head`).
+- **Ray not reachable**: use the scripts first; they start `ray-head` for you.
 - **OpenEnv not healthy**: check Ray Serve logs in `ray-head` (`/tmp/openenv_serve.log`).
 - **CDP not ready**: `android-world` must be healthy; use `curl http://localhost:9224/json/version`.
 - **Slow startup**: enable AVD snapshot caching (see above).
