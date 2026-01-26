@@ -6,6 +6,7 @@ for Design2Code tasks.
 """
 
 import asyncio
+import inspect
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -362,6 +363,92 @@ class TinkerTrainingClient:
         self._allow_mock = allow_mock
         self._training_client = None
         self._step_count = 0
+        self._training_model_id: str | None = None
+
+    def _extract_model_id(self, client: Any) -> str | None:
+        """Best-effort extraction of the training model id from the SDK client."""
+        # Tinker SDK variants may expose different attribute names.
+        candidates = (
+            "model_id",
+            "training_model_id",
+            "lora_model_id",
+            "id",
+            "model",
+        )
+        for name in candidates:
+            value = getattr(client, name, None)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return None
+
+    async def get_training_model_id_async(self) -> str | None:
+        """
+        Ensure the training client exists and return its model id if available.
+
+        This is used to persist the trained model id to disk so evaluation
+        can run against the actual trained checkpoint.
+        """
+        client = await self.ensure_training_client_async()
+        if self._training_model_id:
+            return self._training_model_id
+        model_id = self._extract_model_id(client)
+        if model_id:
+            logger.info(f"Training model id: {model_id}")
+        else:
+            logger.warning("Training model id not exposed by Tinker SDK client")
+        self._training_model_id = model_id
+        return model_id
+
+    async def save_weights_for_sampler_async(self, name: str) -> str | None:
+        """
+        Export training weights into a sampler-compatible model path.
+
+        Tinker's sampling API does not accept raw training model ids. The
+        training client must export weights for the sampler, which yields a
+        valid `tinker://.../sampler_weights/...` path.
+        """
+        client = await self.ensure_training_client_async()
+        if isinstance(client, MockTrainingClient):
+            logger.warning("Mock training client cannot export sampler weights")
+            return None
+
+        try:
+            if hasattr(client, "save_weights_for_sampler_async"):
+                result = client.save_weights_for_sampler_async(name=name)
+                if inspect.isawaitable(result):
+                    resp = await result
+                else:
+                    # Older SDKs may return a future-like object with .result().
+                    resp = await asyncio.to_thread(result.result)
+            elif hasattr(client, "save_weights_for_sampler"):
+                result = client.save_weights_for_sampler(name=name)
+                if inspect.isawaitable(result):
+                    resp = await result
+                else:
+                    resp = await asyncio.to_thread(result.result)
+            else:
+                logger.warning("Training client has no save_weights_for_sampler method")
+                return None
+        except Exception as e:
+            logger.error(f"Failed to export sampler weights: {e}")
+            return None
+
+        # Some SDK variants return nested future-like wrappers even after await.
+        for _ in range(3):
+            if inspect.isawaitable(resp):
+                resp = await resp
+                continue
+            if hasattr(resp, "result"):
+                resp = await asyncio.to_thread(resp.result)
+                continue
+            break
+
+        path = getattr(resp, "path", None)
+        if isinstance(path, str) and path:
+            logger.info(f"Sampler model path: {path}")
+            return path
+        logger.error(f"Sampler export succeeded but no path was returned: {resp}")
+        return None
 
     def _ensure_training_client(self) -> Any:
         """Ensure training client is created."""
@@ -611,6 +698,8 @@ class MockTrainingClient:
     def __init__(self):
         self._fwd_bwd_calls = 0
         self._optim_calls = 0
+        # Provide a stable model id for downstream summaries and lints.
+        self.model_id = "mock:train:0"
 
     def forward_backward(
         self,

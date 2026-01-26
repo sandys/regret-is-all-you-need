@@ -96,6 +96,15 @@ def parse_args() -> argparse.Namespace:
         help="Model name for Tinker",
     )
     parser.add_argument(
+        "--tokenizer-model",
+        type=str,
+        default=None,
+        help=(
+            "Optional tokenizer model name. Use this when --model is a "
+            "tinker:// sampler path that transformers cannot load."
+        ),
+    )
+    parser.add_argument(
         "--policy",
         type=str,
         choices=["tinker", "stub"],
@@ -273,8 +282,21 @@ async def run_training(args: argparse.Namespace) -> None:
     try:
         tokenizer = load_tokenizer(args.model)
     except Exception as e:
-        logger.warning(f"Failed to load tokenizer: {e}, using None")
-        tokenizer = None
+        if args.tokenizer_model:
+            logger.warning(
+                f"Failed to load tokenizer from model '{args.model}': {e}. "
+                f"Falling back to tokenizer model '{args.tokenizer_model}'."
+            )
+            try:
+                tokenizer = load_tokenizer(args.tokenizer_model)
+            except Exception as e2:
+                logger.warning(
+                    f"Fallback tokenizer load also failed: {e2}, using None"
+                )
+                tokenizer = None
+        else:
+            logger.warning(f"Failed to load tokenizer: {e}, using None")
+            tokenizer = None
 
     # Create renderer
     renderer = W8RLRenderer(tokenizer=tokenizer)

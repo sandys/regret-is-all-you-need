@@ -160,7 +160,9 @@ Example evaluation run (task-dir mode, 3 episodes, 3M token budget):
 ```
 
 To evaluate a trained model, replace `--model` with the trained model id
-emitted by the training run (see training section below).
+emitted by the training run (see training section below). **Important:** Tinker
+requires a *sampler path* (not the raw `:train:0` id), so use
+`trained_sampler_path.txt` and pass a tokenizer fallback for `tinker://` URLs.
 
 Outputs:
 - `/home/ray/app/output/tinker_results.jsonl`
@@ -169,6 +171,9 @@ Outputs:
 Note:
 - The repo currently ships **5 Design2Code tasks** (`tasks/design2code_*`). If you pass `--limit 12`,
   only the available tasks are used and repeated across episodes.
+- **Tokenizer cache prefix:** set `HF_HOME=/home/ray/.cache/huggingface` (or another persistent path)
+  so tokenizer/model downloads are cached across runs. If `HF_HUB_ENABLE_HF_TRANSFER=1` is set,
+  install `hf_transfer` or unset the flag, otherwise tokenizer download will fail.
 
 ---
 
@@ -237,10 +242,12 @@ This keeps cost bounded while still producing meaningful reward curves:
     --output-dir output/tinker_train
 ```
 
-### 3) Capture the trained model id from logs
+### 3) Capture the trained model id + sampler path
 
 The trained model id is printed by the Tinker SDK during training and looks like:
-`<uuid>:train:0`
+`<uuid>:train:0`.  
+However, **evaluation must use the sampler path** that training exports:
+`tinker://<uuid>:train:0/sampler_weights/<name>`.
 
 Capture logs and extract the model id:
 
@@ -258,14 +265,19 @@ Example log line:
 TrainingClient initialized for model 413ca887-9e1e-5ac5-82e4-a15a7722800d:train:0
 ```
 
-Use that exact model id in the evaluation run:
+The training script also writes:
+- `output/tinker_train/trained_model_id.txt`
+- `output/tinker_train/trained_sampler_path.txt`
+
+Use the sampler path **and** a tokenizer fallback for evaluation:
 
 ```bash
 ./scripts/run_design2code_tinker.sh \
     --task-dir tasks \
     --limit 12 \
     --policy tinker \
-    --model 413ca887-9e1e-5ac5-82e4-a15a7722800d:train:0 \
+    --model $(cat output/tinker_train/trained_sampler_path.txt) \
+    --tokenizer-model Qwen/Qwen3-4B-Instruct-2507 \
     --episodes 3 \
     --max-tokens 4096 \
     --max-total-tokens 3000000
@@ -290,7 +302,8 @@ Use that exact model id in the evaluation run:
 ```bash
 ./scripts/run_design2code_tinker.sh --task-dir tasks --limit 12 \
   --policy tinker \
-  --model <trained_model_id>:train:0 \
+  --model $(cat output/tinker_train/trained_sampler_path.txt) \
+  --tokenizer-model Qwen/Qwen3-4B-Instruct-2507 \
   --episodes 3 \
   --max-tokens 4096 \
   --max-total-tokens 3000000 \

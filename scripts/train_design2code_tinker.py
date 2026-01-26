@@ -38,6 +38,7 @@ import json
 import logging
 import os
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -457,16 +458,23 @@ async def run_training(args: argparse.Namespace) -> None:
             else:
                 raise
 
+    trained_model_id: str | None = None
+    trained_sampler_path: str | None = None
+
     # Validate training capability
     if args.policy == "tinker" and not allow_mock:
         try:
             await training_client.ensure_training_client_async()
+            trained_model_id = await training_client.get_training_model_id_async()
         except Exception as e:
             logger.error(f"Tinker training API unavailable: {e}")
             raise RuntimeError(
                 "Tinker SDK does not expose a training API. "
                 "Set W8RL_TINKER_ALLOW_MOCK_TRAINING=1 to run mock training."
             ) from e
+    elif allow_mock:
+        # Even for mock training, persist a model id for consistent outputs.
+        trained_model_id = await training_client.get_training_model_id_async()
 
     # Load tasks
     logger.info(f"Loading tasks from: {args.task_dir}")
@@ -571,11 +579,18 @@ async def run_training(args: argparse.Namespace) -> None:
     end_time = datetime.now()
     duration = (end_time - start_time).total_seconds()
 
+    # Export sampler weights so the trained model can be evaluated.
+    if not args.dry_run:
+        export_name = f"w8rl-d2c-{int(time.time())}"
+        trained_sampler_path = await training_client.save_weights_for_sampler_async(export_name)
+
     summary = {
         "num_steps": len(all_metrics),
         "total_tokens": total_tokens,
         "duration_s": duration,
         "budget_exhausted": budget_exhausted,
+        "trained_model_id": trained_model_id,
+        "trained_sampler_path": trained_sampler_path,
         "config": {
             "model": args.model,
             "learning_rate": args.learning_rate,
@@ -603,6 +618,27 @@ async def run_training(args: argparse.Namespace) -> None:
     summary_file = output_dir / "training_summary.json"
     with open(summary_file, "w") as f:
         json.dump(summary, f, indent=2)
+
+    # Persist the trained model id explicitly for evaluation scripts.
+    if trained_model_id:
+        model_id_file = output_dir / "trained_model_id.txt"
+        model_id_file.write_text(trained_model_id + "\n", encoding="utf-8")
+        logger.info(f"Trained model id saved to {model_id_file}")
+    else:
+        logger.error(
+            "Training completed but no trained_model_id was captured. "
+            "Evaluation against the trained model will not be possible."
+        )
+
+    if trained_sampler_path:
+        sampler_path_file = output_dir / "trained_sampler_path.txt"
+        sampler_path_file.write_text(trained_sampler_path + "\n", encoding="utf-8")
+        logger.info(f"Trained sampler path saved to {sampler_path_file}")
+    else:
+        logger.error(
+            "Training completed but no trained_sampler_path was captured. "
+            "Sampling from the trained weights will not be possible."
+        )
 
     logger.info(f"Results saved to {output_dir}")
 

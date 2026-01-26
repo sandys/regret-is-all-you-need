@@ -110,7 +110,19 @@ def get_tinker_client(
 
     # Prefer sampling client if available (Tinker cookbook pattern)
     try:
-        sampling_client = service.create_sampling_client(base_model=model_name)
+        # Trained LoRA model ids (e.g., "<uuid>:train:0") should be passed as
+        # model_path rather than base_model. Passing them as base_model can
+        # cause opaque runtime errors inside the SDK.
+        if ":train:" in model_name:
+            logger.info("Creating sampling client with model_path (trained model id)")
+            model_path = (
+                model_name
+                if model_name.startswith("tinker://")
+                else f"tinker://{model_name}"
+            )
+            sampling_client = service.create_sampling_client(model_path=model_path)
+        else:
+            sampling_client = service.create_sampling_client(base_model=model_name)
         return TinkerSamplingAdapter(sampling_client)
     except AttributeError:
         logger.warning(
@@ -145,6 +157,17 @@ def load_tokenizer(model_name: str) -> Any:
     except AttributeError:
         # tinker might not have load_tokenizer
         pass
+
+    # Guard: HF transfer flag requires hf_transfer package.
+    hf_transfer_enabled = os.environ.get("HF_HUB_ENABLE_HF_TRANSFER")
+    if hf_transfer_enabled and hf_transfer_enabled.strip().lower() in ("1", "true", "yes", "on"):
+        try:
+            import hf_transfer  # noqa: F401
+        except Exception as e:
+            raise RuntimeError(
+                "HF_HUB_ENABLE_HF_TRANSFER is set but 'hf_transfer' is not installed. "
+                "Install it or unset HF_HUB_ENABLE_HF_TRANSFER."
+            ) from e
 
     # Fall back to transformers
     try:
