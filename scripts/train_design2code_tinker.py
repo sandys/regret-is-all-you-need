@@ -143,6 +143,12 @@ def parse_args() -> argparse.Namespace:
         action="store_false",
         help="Disable advantage normalization",
     )
+    parser.add_argument(
+        "--rollout-timeout",
+        type=float,
+        default=300.0,
+        help="Timeout in seconds per rollout operation (default: 300s / 5 min)",
+    )
 
     # Output configuration
     parser.add_argument(
@@ -176,6 +182,7 @@ async def run_group_rollouts(
     builder: "W8RLEnvGroupBuilder",
     policy: Any,
     max_tokens: int,
+    rollout_timeout: float = 300.0,  # 5 minute timeout per rollout
 ) -> List["Trajectory"]:
     """
     Run rollouts for a single task group.
@@ -186,6 +193,7 @@ async def run_group_rollouts(
         builder: EnvGroupBuilder for the task.
         policy: Tinker sampling policy.
         max_tokens: Max tokens for generation.
+        rollout_timeout: Timeout in seconds for each rollout (default: 300s).
 
     Returns:
         List of trajectories (one per environment in group).
@@ -197,8 +205,11 @@ async def run_group_rollouts(
 
     for i, env in enumerate(envs):
         try:
-            # Initialize episode
-            obs, stop_condition = await env.initial_observation()
+            # Initialize episode with timeout
+            obs, stop_condition = await asyncio.wait_for(
+                env.initial_observation(),
+                timeout=rollout_timeout,
+            )
 
             # Collect transitions
             transitions = []
@@ -206,13 +217,16 @@ async def run_group_rollouts(
             step_count = 0
 
             while not done:
-                # Sample action from policy
+                # Sample action from policy with timeout
                 if hasattr(policy, "sample_async"):
-                    results = await policy.sample_async([obs], max_tokens=max_tokens)
+                    results = await asyncio.wait_for(
+                        policy.sample_async([obs], max_tokens=max_tokens),
+                        timeout=rollout_timeout,
+                    )
                 elif hasattr(policy, "sample"):
-                    import asyncio
-                    results = await asyncio.to_thread(
-                        policy.sample, [obs], max_tokens=max_tokens
+                    results = await asyncio.wait_for(
+                        asyncio.to_thread(policy.sample, [obs], max_tokens=max_tokens),
+                        timeout=rollout_timeout,
                     )
                 else:
                     results = policy.sample([obs])
@@ -220,8 +234,11 @@ async def run_group_rollouts(
                 tokens = results[0]["tokens"]
                 logprobs = results[0].get("logprobs", [0.0] * len(tokens))
 
-                # Execute action
-                step_result = await env.step(tokens)
+                # Execute action with timeout
+                step_result = await asyncio.wait_for(
+                    env.step(tokens),
+                    timeout=rollout_timeout,
+                )
 
                 # Record transition
                 transition = Transition(
@@ -256,6 +273,10 @@ async def run_group_rollouts(
                 f"reward={sum(t.reward for t in transitions):.4f}"
             )
 
+        except asyncio.TimeoutError:
+            logger.error(f"Task {builder.task_id} env {i} timed out after {rollout_timeout}s")
+            # Create empty trajectory to maintain group size
+            trajectories.append(Trajectory(transitions=[], final_ob=None))
         except Exception as e:
             logger.error(f"Task {builder.task_id} env {i} failed: {e}")
             # Create empty trajectory to maintain group size
@@ -274,6 +295,7 @@ async def train_step(
     max_tokens: int,
     learning_rate: float,
     normalize_advantages: bool = True,
+    rollout_timeout: float = 300.0,
 ) -> Dict[str, Any]:
     """
     Execute one training step (GRPO).
@@ -290,6 +312,7 @@ async def train_step(
         max_tokens: Max tokens for generation.
         learning_rate: Learning rate for optimizer.
         normalize_advantages: Whether to normalize advantages.
+        rollout_timeout: Timeout per rollout operation in seconds.
 
     Returns:
         Dict with training metrics.
@@ -310,7 +333,9 @@ async def train_step(
 
     for builder in batch_builders:
         logger.info(f"Running rollouts for task: {builder.task_id}")
-        trajectories = await run_group_rollouts(builder, policy, max_tokens)
+        trajectories = await run_group_rollouts(
+            builder, policy, max_tokens, rollout_timeout=rollout_timeout
+        )
         trajectory_groups.append(trajectories)
         all_trajectories.extend(trajectories)
         task_ids.extend([builder.task_id] * len(trajectories))
@@ -354,9 +379,11 @@ async def train_step(
 
     # Compute metrics
     step_metrics = compute_training_metrics(datums, all_trajectories)
+    # NOTE: Tinker SDK returns loss/grad_norm in optim_step() response, not forward_backward()
+    # Check optim_result first, fall back to fwd_bwd_result for mock client compatibility
     step_metrics.update({
-        "loss": fwd_bwd_result.get("loss", 0.0),
-        "grad_norm": fwd_bwd_result.get("grad_norm", 0.0),
+        "loss": optim_result.get("loss", fwd_bwd_result.get("loss", 0.0)),
+        "grad_norm": optim_result.get("grad_norm", fwd_bwd_result.get("grad_norm", 0.0)),
         "step": optim_result.get("step", 0),
         "lr": learning_rate,
         "step_time_s": (datetime.now() - step_start).total_seconds(),
@@ -543,6 +570,7 @@ async def run_training(args: argparse.Namespace) -> None:
                 max_tokens=args.max_tokens,
                 learning_rate=args.learning_rate,
                 normalize_advantages=args.normalize_advantages,
+                rollout_timeout=args.rollout_timeout,
             )
 
             if step_metrics.get("skipped"):

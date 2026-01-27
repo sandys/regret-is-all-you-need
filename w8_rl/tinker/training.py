@@ -332,6 +332,9 @@ class AdamParams:
     beta2: float = 0.999
     eps: float = 1e-8
     weight_decay: float = 0.0
+    # Set grad_clip_norm to enable grad_norm reporting in Tinker SDK
+    # Use a very large value (1e12) to effectively disable clipping while still getting metrics
+    grad_clip_norm: float = 1e12
 
 
 class TinkerTrainingClient:
@@ -601,22 +604,101 @@ class TinkerTrainingClient:
             )
             result = future.result()
 
-            # ForwardBackwardOutput has loss_fn_outputs, not loss/grad_norm directly
-            # Metrics come from optim_step, not forward_backward
+            # ForwardBackwardOutput should contain numerical outputs (losses, logits, etc.)
+            # per Tinker docs: ".result() yields the numerical outputs"
             num_tokens = sum(len(d.target_tokens) for d in datums)
 
-            # Try to extract logprobs from loss_fn_outputs if available
+            # Try to extract loss from various possible locations in SDK response
+            loss = 0.0
+            grad_norm = 0.0
+
+            # Log result structure for debugging
+            result_attrs = [a for a in dir(result) if not a.startswith('_')]
+            logger.info(f"forward_backward result attributes: {result_attrs}")
+
+            # Check various possible attribute names for loss
+            for loss_attr in ("loss", "losses", "total_loss", "mean_loss"):
+                if hasattr(result, loss_attr):
+                    loss_val = getattr(result, loss_attr)
+                    if loss_val is not None:
+                        try:
+                            if hasattr(loss_val, "item"):
+                                loss = float(loss_val.item())
+                            elif hasattr(loss_val, "mean"):
+                                loss = float(loss_val.mean())
+                            else:
+                                loss = float(loss_val)
+                            logger.info(f"forward_backward: extracted loss={loss} from result.{loss_attr}")
+                            break
+                        except Exception as e:
+                            logger.debug(f"forward_backward: failed to extract loss from {loss_attr}: {e}")
+
+            # Check for grad_norm
+            for grad_attr in ("grad_norm", "gradient_norm", "total_grad_norm"):
+                if hasattr(result, grad_attr):
+                    grad_val = getattr(result, grad_attr)
+                    if grad_val is not None:
+                        try:
+                            grad_norm = float(grad_val.item() if hasattr(grad_val, "item") else grad_val)
+                            logger.info(f"forward_backward: extracted grad_norm={grad_norm} from result.{grad_attr}")
+                            break
+                        except Exception as e:
+                            logger.debug(f"forward_backward: failed to extract grad_norm from {grad_attr}: {e}")
+
+            # Check metrics dict if present
+            if hasattr(result, "metrics") and result.metrics:
+                logger.info(f"forward_backward result.metrics: {result.metrics}")
+                # Tinker SDK returns loss as 'loss:sum' in metrics
+                for loss_key in ("loss", "loss:sum", "loss:mean", "total_loss"):
+                    if loss == 0.0 and loss_key in result.metrics:
+                        loss = float(result.metrics[loss_key])
+                        logger.info(f"forward_backward: extracted loss={loss} from metrics['{loss_key}']")
+                        break
+                for grad_key in ("grad_norm", "grad_norm:sum", "gradient_norm"):
+                    if grad_norm == 0.0 and grad_key in result.metrics:
+                        grad_norm = float(result.metrics[grad_key])
+                        logger.info(f"forward_backward: extracted grad_norm={grad_norm} from metrics['{grad_key}']")
+                        break
+
+            # Check loss_fn_outputs for per-datum losses
             training_logprobs = []
+            per_datum_losses = []
             if hasattr(result, "loss_fn_outputs") and result.loss_fn_outputs:
+                logger.info(f"forward_backward has {len(result.loss_fn_outputs)} loss_fn_outputs")
                 import torch
-                for output in result.loss_fn_outputs:
+                for i, output in enumerate(result.loss_fn_outputs):
+                    if isinstance(output, dict):
+                        logger.debug(f"loss_fn_outputs[{i}] keys: {list(output.keys())}")
                     if "logprobs" in output:
                         training_logprobs.append(output["logprobs"].to_torch())
+                    # Try to extract per-datum loss
+                    if "loss" in output:
+                        try:
+                            loss_val = output["loss"]
+                            if hasattr(loss_val, "to_torch"):
+                                per_datum_losses.append(float(loss_val.to_torch().mean()))
+                            elif hasattr(loss_val, "item"):
+                                per_datum_losses.append(float(loss_val.item()))
+                            else:
+                                per_datum_losses.append(float(loss_val))
+                        except Exception as e:
+                            logger.debug(f"forward_backward: failed to extract loss from output[{i}]: {e}")
+
+                # Compute mean loss from per-datum losses if we didn't find a total loss
+                if loss == 0.0 and per_datum_losses:
+                    loss = sum(per_datum_losses) / len(per_datum_losses)
+                    logger.info(f"forward_backward: computed mean loss={loss} from {len(per_datum_losses)} per-datum losses")
+
+            # Final debug log if still no loss
+            if loss == 0.0:
+                logger.warning(f"forward_backward: could not extract loss from SDK response")
 
             return {
                 "num_tokens": num_tokens,
                 "num_datums": len(datums),
                 "has_logprobs": len(training_logprobs) > 0,
+                "loss": loss,
+                "grad_norm": grad_norm,
             }
         except (ImportError, AttributeError, Exception) as e:
             if self._allow_mock and isinstance(client, MockTrainingClient):
@@ -655,11 +737,13 @@ class TinkerTrainingClient:
             import tinker
 
             # Use tinker.types.AdamParams per cookbook pattern
+            # Pass grad_clip_norm to enable grad_norm reporting (even with large value)
             tinker_params = tinker.types.AdamParams(
                 learning_rate=params.lr,
                 beta1=params.beta1,
                 beta2=params.beta2,
                 eps=params.eps,
+                grad_clip_norm=params.grad_clip_norm,
             )
 
             future = client.optim_step(tinker_params)
@@ -671,9 +755,30 @@ class TinkerTrainingClient:
                 "lr": params.lr,
             }
 
+            # Try to extract loss/grad_norm from direct attributes
+            if hasattr(result, "loss") and result.loss is not None:
+                step_result["loss"] = float(result.loss)
+            if hasattr(result, "grad_norm") and result.grad_norm is not None:
+                step_result["grad_norm"] = float(result.grad_norm)
+
             # Extract metrics from optim result if available (per cookbook pattern)
+            # Per tinker-cookbook PR #286, OptimStepResponse.metrics contains grad_norm
             if hasattr(result, "metrics") and result.metrics:
+                logger.info(f"optim_step result.metrics: {result.metrics}")
+                # Merge all metrics, but also check for Tinker-style keys like 'grad_norm:sum'
                 step_result.update(result.metrics)
+                # Extract grad_norm from various possible key names
+                # Tinker SDK returns 'unclipped_grad_l2:mean' when grad_clip_norm is set
+                for grad_key in ("grad_norm", "grad_norm:sum", "grad_norm:mean", "gradient_norm",
+                                 "unclipped_grad_l2:mean", "unclipped_grad_l2:sum"):
+                    if grad_key in result.metrics and step_result.get("grad_norm", 0.0) == 0.0:
+                        step_result["grad_norm"] = float(result.metrics[grad_key])
+                        logger.info(f"optim_step: extracted grad_norm={step_result['grad_norm']} from metrics['{grad_key}']")
+                        break
+
+            # Log for debugging if grad_norm still not found
+            if step_result.get("grad_norm", 0.0) == 0.0:
+                logger.debug(f"optim_step: grad_norm not found. result attrs: {dir(result)}")
 
             return step_result
         except (ImportError, AttributeError, Exception) as e:
