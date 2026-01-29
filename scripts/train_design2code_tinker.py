@@ -174,6 +174,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Enable verbose logging",
     )
+    parser.add_argument(
+        "--profile",
+        action="store_true",
+        help="Enable detailed timing profiling for each operation",
+    )
 
     return parser.parse_args()
 
@@ -183,6 +188,7 @@ async def run_group_rollouts(
     policy: Any,
     max_tokens: int,
     rollout_timeout: float = 300.0,  # 5 minute timeout per rollout
+    profile: bool = False,
 ) -> List["Trajectory"]:
     """
     Run rollouts for a single task group.
@@ -194,22 +200,29 @@ async def run_group_rollouts(
         policy: Tinker sampling policy.
         max_tokens: Max tokens for generation.
         rollout_timeout: Timeout in seconds for each rollout (default: 300s).
+        profile: If True, log detailed timing for each operation.
 
     Returns:
         List of trajectories (one per environment in group).
     """
     from w8_rl.tinker.types import Trajectory, Transition, TokensWithLogprobs
+    import time
 
     envs = builder.make_envs()
     trajectories = []
 
     for i, env in enumerate(envs):
+        rollout_start = time.perf_counter()
+        profile_times = {"env_init": 0.0, "policy_sample": 0.0, "env_step": 0.0}
+
         try:
             # Initialize episode with timeout
+            t0 = time.perf_counter()
             obs, stop_condition = await asyncio.wait_for(
                 env.initial_observation(),
                 timeout=rollout_timeout,
             )
+            profile_times["env_init"] = time.perf_counter() - t0
 
             # Collect transitions
             transitions = []
@@ -218,6 +231,7 @@ async def run_group_rollouts(
 
             while not done:
                 # Sample action from policy with timeout
+                t0 = time.perf_counter()
                 if hasattr(policy, "sample_async"):
                     results = await asyncio.wait_for(
                         policy.sample_async([obs], max_tokens=max_tokens),
@@ -230,15 +244,18 @@ async def run_group_rollouts(
                     )
                 else:
                     results = policy.sample([obs])
+                profile_times["policy_sample"] += time.perf_counter() - t0
 
                 tokens = results[0]["tokens"]
                 logprobs = results[0].get("logprobs", [0.0] * len(tokens))
 
                 # Execute action with timeout
+                t0 = time.perf_counter()
                 step_result = await asyncio.wait_for(
                     env.step(tokens),
                     timeout=rollout_timeout,
                 )
+                profile_times["env_step"] += time.perf_counter() - t0
 
                 # Record transition
                 transition = Transition(
@@ -268,10 +285,22 @@ async def run_group_rollouts(
             )
             trajectories.append(trajectory)
 
-            logger.debug(
-                f"Task {builder.task_id} env {i}: {len(transitions)} steps, "
-                f"reward={sum(t.reward for t in transitions):.4f}"
-            )
+            rollout_time = time.perf_counter() - rollout_start
+            if profile:
+                logger.info(
+                    f"[PROFILE] Task {builder.task_id} env {i}: "
+                    f"total={rollout_time:.1f}s, "
+                    f"env_init={profile_times['env_init']:.1f}s, "
+                    f"policy_sample={profile_times['policy_sample']:.1f}s, "
+                    f"env_step={profile_times['env_step']:.1f}s, "
+                    f"steps={len(transitions)}, "
+                    f"tokens={len(tokens)}"
+                )
+            else:
+                logger.debug(
+                    f"Task {builder.task_id} env {i}: {len(transitions)} steps, "
+                    f"reward={sum(t.reward for t in transitions):.4f}"
+                )
 
         except asyncio.TimeoutError:
             logger.error(f"Task {builder.task_id} env {i} timed out after {rollout_timeout}s")
@@ -296,6 +325,7 @@ async def train_step(
     learning_rate: float,
     normalize_advantages: bool = True,
     rollout_timeout: float = 300.0,
+    profile: bool = False,
 ) -> Dict[str, Any]:
     """
     Execute one training step (GRPO).
@@ -313,6 +343,7 @@ async def train_step(
         learning_rate: Learning rate for optimizer.
         normalize_advantages: Whether to normalize advantages.
         rollout_timeout: Timeout per rollout operation in seconds.
+        profile: If True, log detailed timing for each operation.
 
     Returns:
         Dict with training metrics.
@@ -323,10 +354,13 @@ async def train_step(
         assemble_training_data,
         compute_training_metrics,
     )
+    import time
 
     step_start = datetime.now()
+    profile_times = {"rollouts": 0.0, "advantages": 0.0, "assemble": 0.0, "fwd_bwd": 0.0, "optim": 0.0}
 
     # 1. Run rollouts for all groups
+    t0 = time.perf_counter()
     all_trajectories = []
     trajectory_groups = []
     task_ids = []
@@ -334,15 +368,17 @@ async def train_step(
     for builder in batch_builders:
         logger.info(f"Running rollouts for task: {builder.task_id}")
         trajectories = await run_group_rollouts(
-            builder, policy, max_tokens, rollout_timeout=rollout_timeout
+            builder, policy, max_tokens, rollout_timeout=rollout_timeout, profile=profile
         )
         trajectory_groups.append(trajectories)
         all_trajectories.extend(trajectories)
         task_ids.extend([builder.task_id] * len(trajectories))
 
+    profile_times["rollouts"] = time.perf_counter() - t0
     logger.info(f"Collected {len(all_trajectories)} trajectories from {len(batch_builders)} tasks")
 
     # 2. Compute per-group advantages (GRPO centering)
+    t0 = time.perf_counter()
     group_advantages = compute_group_advantages(
         trajectory_groups,
         normalize=normalize_advantages,
@@ -352,30 +388,37 @@ async def train_step(
     all_advantages = []
     for group_advs in group_advantages:
         all_advantages.extend(group_advs)
+    profile_times["advantages"] = time.perf_counter() - t0
 
     # 3. Assemble training data
+    t0 = time.perf_counter()
     datums = assemble_training_data(
         all_trajectories,
         all_advantages,
         task_ids=task_ids,
     )
+    profile_times["assemble"] = time.perf_counter() - t0
 
     if not datums:
         logger.warning("No valid training data, skipping step")
         return {"skipped": True}
 
     # 4. Forward-backward
+    t0 = time.perf_counter()
     logger.info(f"Running forward_backward with {len(datums)} datums")
     fwd_bwd_result = await training_client.forward_backward_async(
         datums,
         loss_fn="importance_sampling",
     )
+    profile_times["fwd_bwd"] = time.perf_counter() - t0
 
     # 5. Optimizer step
+    t0 = time.perf_counter()
     logger.info("Running optim_step")
     optim_result = await training_client.optim_step_async(
         AdamParams(lr=learning_rate)
     )
+    profile_times["optim"] = time.perf_counter() - t0
 
     # Compute metrics
     step_metrics = compute_training_metrics(datums, all_trajectories)
@@ -390,6 +433,18 @@ async def train_step(
         "num_groups": len(batch_builders),
         "num_trajectories": len(all_trajectories),
     })
+
+    # Log profile summary
+    if profile:
+        total_time = sum(profile_times.values())
+        logger.info(
+            f"[PROFILE] Step breakdown: "
+            f"rollouts={profile_times['rollouts']:.1f}s ({100*profile_times['rollouts']/total_time:.0f}%), "
+            f"advantages={profile_times['advantages']:.2f}s, "
+            f"assemble={profile_times['assemble']:.2f}s, "
+            f"fwd_bwd={profile_times['fwd_bwd']:.1f}s ({100*profile_times['fwd_bwd']/total_time:.0f}%), "
+            f"optim={profile_times['optim']:.1f}s ({100*profile_times['optim']/total_time:.0f}%)"
+        )
 
     logger.info(
         f"Step {step_metrics['step']}: loss={step_metrics['loss']:.4f}, "
@@ -571,6 +626,7 @@ async def run_training(args: argparse.Namespace) -> None:
                 learning_rate=args.learning_rate,
                 normalize_advantages=args.normalize_advantages,
                 rollout_timeout=args.rollout_timeout,
+                profile=args.profile,
             )
 
             if step_metrics.get("skipped"):

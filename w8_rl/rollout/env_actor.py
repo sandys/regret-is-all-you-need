@@ -795,6 +795,7 @@ class EnvActorBase:
     async def _connect_cdp(self) -> None:
         """Connect to browser via CDP."""
         cdp_url = self._cdp_url
+        connect_start = time.monotonic()
         logger.info(f"Env {self.env_id} connecting to CDP at {cdp_url}")
 
         # Use browser-level WebSocket for per_worker_tabs mode
@@ -809,18 +810,24 @@ class EnvActorBase:
         )
 
         # Wait for CDP to be ready
+        t0 = time.monotonic()
         if not await self._cdp.wait_for_ready(timeout=60.0):
             raise CDPConnectionError(f"CDP not ready at {cdp_url}")
+        wait_ready_time = time.monotonic() - t0
 
         # Clean up stale tabs before connecting (only in single_worker mode)
+        t1 = time.monotonic()
         if self.config.cdp_isolation == "single_worker":
             await self._cdp.cleanup_stale_tabs()
+        cleanup_time = time.monotonic() - t1
 
         # Wait for new tab to register (Chrome needs time to update target list)
         await asyncio.sleep(1.0)
 
         # Connect to a page target
+        t2 = time.monotonic()
         await self._cdp.connect()
+        connect_time = time.monotonic() - t2
 
         # Per-worker tabs mode: create a dedicated tab for this env
         if self.config.cdp_isolation == "per_worker_tabs":
@@ -855,14 +862,22 @@ class EnvActorBase:
 
         # Set desktop viewport for SWE-bench tasks
         # Pass session_id for per_worker_tabs mode
+        t3 = time.monotonic()
         session_id = self._session_id if self.config.cdp_isolation == "per_worker_tabs" else None
         await self._cdp.set_desktop_mode(
             width=self.config.screenshot_max_width,
             height=self.config.screenshot_max_height,
             session_id=session_id,
         )
+        desktop_mode_time = time.monotonic() - t3
 
-        logger.info(f"Env {self.env_id} CDP connected")
+        total_connect_time = time.monotonic() - connect_start
+        logger.info(
+            f"Env {self.env_id} _connect_cdp complete: "
+            f"total={total_connect_time:.1f}s, wait_ready={wait_ready_time:.1f}s, "
+            f"cleanup={cleanup_time:.1f}s, connect={connect_time:.1f}s, "
+            f"desktop_mode={desktop_mode_time:.1f}s"
+        )
 
         # Update Ray metric
         if self._cdp_connected_gauge:
@@ -892,15 +907,18 @@ class EnvActorBase:
             return
 
         # SINGLE_WORKER MODE: Full userspace reboot
+        reset_start = time.monotonic()
         logger.info(f"Env {self.env_id} resetting for new episode via userspace reboot")
 
         # Close existing CDP connection before reboot
+        t0 = time.monotonic()
         if self._cdp is not None:
             try:
                 await self._cdp.close()
             except Exception:
                 pass
             self._cdp = None
+        cdp_close_time = time.monotonic() - t0
 
         # Parse CDP URL to get host and port
         # URL format: ws://host:port/devtools/... or ws://host:port
@@ -918,6 +936,7 @@ class EnvActorBase:
         adb_host = self._adb_host or self.config.adb_host or "localhost:5555"
 
         # Perform userspace reboot with fallback to app reset
+        t1 = time.monotonic()
         success, metrics = await userspace_reset_environment(
             adb_host=adb_host,
             cdp_host=cdp_host,
@@ -929,6 +948,7 @@ class EnvActorBase:
             browser_activity="com.aspect.chromium.ChromiumMain",
             initial_url="about:blank",
         )
+        userspace_reboot_time = time.monotonic() - t1
 
         if not success:
             logger.error(
@@ -938,14 +958,23 @@ class EnvActorBase:
             raise CDPDisconnectError("Environment reset failed")
 
         logger.info(
-            f"Env {self.env_id} reset completed in {metrics.reset_time_ms}ms "
-            f"(userspace_reboot={metrics.userspace_reboot_success}, "
-            f"app_reset_fallback={metrics.app_reset_fallback}, "
+            f"Env {self.env_id} userspace_reset completed in {userspace_reboot_time:.1f}s "
+            f"(reboot={metrics.userspace_reboot_success}, "
+            f"app_fallback={metrics.app_reset_fallback}, "
             f"CDP attempts={metrics.cdp_reconnect_attempts})"
         )
 
         # Re-establish CDP connection after successful reboot
+        t2 = time.monotonic()
         await self._connect_cdp()
+        cdp_reconnect_time = time.monotonic() - t2
+
+        total_reset_time = time.monotonic() - reset_start
+        logger.info(
+            f"Env {self.env_id} _reset_environment complete: "
+            f"total={total_reset_time:.1f}s, cdp_close={cdp_close_time:.1f}s, "
+            f"userspace_reboot={userspace_reboot_time:.1f}s, cdp_reconnect={cdp_reconnect_time:.1f}s"
+        )
 
     async def _enable_cdp_domains(self) -> None:
         """Enable all required CDP domains on current session.
@@ -1484,12 +1513,27 @@ class EnvActorBase:
         self.state = EnvState.RESETTING
 
         try:
+            # Profile each operation for performance debugging
+            t0 = time.monotonic()
             await self._reset_environment()
+            reset_time = time.monotonic() - t0
+
+            t1 = time.monotonic()
             await self._load_task(task_payload)
+            load_time = time.monotonic() - t1
 
             # Capture initial observation (but don't submit to router)
             self.state = EnvState.OBSERVING
+            t2 = time.monotonic()
             obs_ref = await self._capture_obs()
+            capture_time = time.monotonic() - t2
+
+            total_time = time.monotonic() - t0
+            logger.info(
+                f"Env {self.env_id} reset_external complete: "
+                f"total={total_time:.1f}s, reset={reset_time:.1f}s, "
+                f"load={load_time:.1f}s, capture={capture_time:.1f}s"
+            )
 
             # Save for transition recording
             self._current_obs_ref = obs_ref
