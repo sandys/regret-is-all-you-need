@@ -7,7 +7,7 @@
 # - Access to Android emulator sidecar for ChromiumRL
 # - GPU access for model inference (optional)
 
-FROM rayproject/ray:2.40.0-py312 AS ray-worker
+FROM rayproject/ray:2.53.0-py312 AS ray-worker
 
 # Labels
 LABEL maintainer="W8-RL Team"
