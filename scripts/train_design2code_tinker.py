@@ -179,8 +179,136 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Enable detailed timing profiling for each operation",
     )
+    parser.add_argument(
+        "--max-concurrent",
+        type=int,
+        default=2,
+        help="Max concurrent rollouts (default: 2, limited by single emulator capacity)",
+    )
 
     return parser.parse_args()
+
+
+async def _run_single_rollout(
+    env,
+    env_idx: int,
+    task_id: str,
+    policy: Any,
+    max_tokens: int,
+    rollout_timeout: float,
+    profile: bool,
+) -> "Trajectory":
+    """
+    Run a single environment rollout.
+
+    Helper function for parallel execution in run_group_rollouts.
+    """
+    from w8_rl.tinker.types import Trajectory, Transition, TokensWithLogprobs
+    import time
+
+    rollout_start = time.perf_counter()
+    profile_times = {"env_init": 0.0, "policy_sample": 0.0, "env_step": 0.0}
+
+    try:
+        # Initialize episode with timeout
+        t0 = time.perf_counter()
+        obs, stop_condition = await asyncio.wait_for(
+            env.initial_observation(),
+            timeout=rollout_timeout,
+        )
+        profile_times["env_init"] = time.perf_counter() - t0
+
+        # Collect transitions
+        transitions = []
+        done = False
+        step_count = 0
+        tokens = []  # Initialize for logging
+
+        while not done:
+            # Sample action from policy with timeout
+            t0 = time.perf_counter()
+            if hasattr(policy, "sample_async"):
+                results = await asyncio.wait_for(
+                    policy.sample_async([obs], max_tokens=max_tokens),
+                    timeout=rollout_timeout,
+                )
+            elif hasattr(policy, "sample"):
+                results = await asyncio.wait_for(
+                    asyncio.to_thread(policy.sample, [obs], max_tokens=max_tokens),
+                    timeout=rollout_timeout,
+                )
+            else:
+                results = policy.sample([obs])
+            profile_times["policy_sample"] += time.perf_counter() - t0
+
+            tokens = results[0]["tokens"]
+            logprobs = results[0].get("logprobs", [0.0] * len(tokens))
+
+            # Execute action with timeout
+            t0 = time.perf_counter()
+            step_result = await asyncio.wait_for(
+                env.step(tokens),
+                timeout=rollout_timeout,
+            )
+            profile_times["env_step"] += time.perf_counter() - t0
+
+            # Record transition
+            transition = Transition(
+                ob=obs,
+                ac=TokensWithLogprobs(tokens=tokens, logprobs=logprobs),
+                reward=step_result.reward,
+                episode_done=step_result.episode_done,
+                metrics=step_result.metrics,
+                logs=step_result.logs,
+            )
+            transitions.append(transition)
+
+            # Update state
+            obs = step_result.next_observation
+            done = step_result.episode_done
+            step_count += 1
+
+            # Safety: prevent infinite loops
+            if step_count >= 10:
+                logger.warning(f"Task {task_id}: force-stopping after {step_count} steps")
+                break
+
+        # Complete trajectory
+        trajectory = Trajectory(
+            transitions=transitions,
+            final_ob=obs,
+        )
+
+        rollout_time = time.perf_counter() - rollout_start
+        if profile:
+            logger.info(
+                f"[PROFILE] Task {task_id} env {env_idx}: "
+                f"total={rollout_time:.1f}s, "
+                f"env_init={profile_times['env_init']:.1f}s, "
+                f"policy_sample={profile_times['policy_sample']:.1f}s, "
+                f"env_step={profile_times['env_step']:.1f}s, "
+                f"steps={len(transitions)}, "
+                f"tokens={len(tokens)}"
+            )
+        else:
+            logger.debug(
+                f"Task {task_id} env {env_idx}: {len(transitions)} steps, "
+                f"reward={sum(t.reward for t in transitions):.4f}"
+            )
+
+        return trajectory
+
+    except asyncio.TimeoutError:
+        logger.error(f"Task {task_id} env {env_idx} timed out after {rollout_timeout}s")
+        # Create empty trajectory to maintain group size
+        return Trajectory(transitions=[], final_ob=None)
+    except Exception as e:
+        logger.error(f"Task {task_id} env {env_idx} failed: {e}")
+        # Create empty trajectory to maintain group size
+        return Trajectory(transitions=[], final_ob=None)
+
+    finally:
+        await env.close()
 
 
 async def run_group_rollouts(
@@ -189,11 +317,14 @@ async def run_group_rollouts(
     max_tokens: int,
     rollout_timeout: float = 300.0,  # 5 minute timeout per rollout
     profile: bool = False,
+    semaphore: Optional[asyncio.Semaphore] = None,
 ) -> List["Trajectory"]:
     """
-    Run rollouts for a single task group.
+    Run rollouts for a single task group with controlled concurrency.
 
-    Creates group_size environments and runs each to completion.
+    Uses semaphore to limit concurrent rollouts to prevent:
+    - CDP connection conflicts (single emulator can't handle many connections)
+    - OOM from parallel CLIP model loading
 
     Args:
         builder: EnvGroupBuilder for the task.
@@ -201,118 +332,40 @@ async def run_group_rollouts(
         max_tokens: Max tokens for generation.
         rollout_timeout: Timeout in seconds for each rollout (default: 300s).
         profile: If True, log detailed timing for each operation.
+        semaphore: Optional semaphore to limit concurrency across all groups.
 
     Returns:
         List of trajectories (one per environment in group).
     """
-    from w8_rl.tinker.types import Trajectory, Transition, TokensWithLogprobs
-    import time
-
     envs = builder.make_envs()
-    trajectories = []
 
-    for i, env in enumerate(envs):
-        rollout_start = time.perf_counter()
-        profile_times = {"env_init": 0.0, "policy_sample": 0.0, "env_step": 0.0}
-
-        try:
-            # Initialize episode with timeout
-            t0 = time.perf_counter()
-            obs, stop_condition = await asyncio.wait_for(
-                env.initial_observation(),
-                timeout=rollout_timeout,
+    async def _run_with_semaphore(env, env_idx):
+        """Wrapper to run rollout with semaphore."""
+        if semaphore:
+            async with semaphore:
+                return await _run_single_rollout(
+                    env=env,
+                    env_idx=env_idx,
+                    task_id=builder.task_id,
+                    policy=policy,
+                    max_tokens=max_tokens,
+                    rollout_timeout=rollout_timeout,
+                    profile=profile,
+                )
+        else:
+            return await _run_single_rollout(
+                env=env,
+                env_idx=env_idx,
+                task_id=builder.task_id,
+                policy=policy,
+                max_tokens=max_tokens,
+                rollout_timeout=rollout_timeout,
+                profile=profile,
             )
-            profile_times["env_init"] = time.perf_counter() - t0
 
-            # Collect transitions
-            transitions = []
-            done = False
-            step_count = 0
-
-            while not done:
-                # Sample action from policy with timeout
-                t0 = time.perf_counter()
-                if hasattr(policy, "sample_async"):
-                    results = await asyncio.wait_for(
-                        policy.sample_async([obs], max_tokens=max_tokens),
-                        timeout=rollout_timeout,
-                    )
-                elif hasattr(policy, "sample"):
-                    results = await asyncio.wait_for(
-                        asyncio.to_thread(policy.sample, [obs], max_tokens=max_tokens),
-                        timeout=rollout_timeout,
-                    )
-                else:
-                    results = policy.sample([obs])
-                profile_times["policy_sample"] += time.perf_counter() - t0
-
-                tokens = results[0]["tokens"]
-                logprobs = results[0].get("logprobs", [0.0] * len(tokens))
-
-                # Execute action with timeout
-                t0 = time.perf_counter()
-                step_result = await asyncio.wait_for(
-                    env.step(tokens),
-                    timeout=rollout_timeout,
-                )
-                profile_times["env_step"] += time.perf_counter() - t0
-
-                # Record transition
-                transition = Transition(
-                    ob=obs,
-                    ac=TokensWithLogprobs(tokens=tokens, logprobs=logprobs),
-                    reward=step_result.reward,
-                    episode_done=step_result.episode_done,
-                    metrics=step_result.metrics,
-                    logs=step_result.logs,
-                )
-                transitions.append(transition)
-
-                # Update state
-                obs = step_result.next_observation
-                done = step_result.episode_done
-                step_count += 1
-
-                # Safety: prevent infinite loops
-                if step_count >= 10:
-                    logger.warning(f"Task {builder.task_id}: force-stopping after {step_count} steps")
-                    break
-
-            # Complete trajectory
-            trajectory = Trajectory(
-                transitions=transitions,
-                final_ob=obs,
-            )
-            trajectories.append(trajectory)
-
-            rollout_time = time.perf_counter() - rollout_start
-            if profile:
-                logger.info(
-                    f"[PROFILE] Task {builder.task_id} env {i}: "
-                    f"total={rollout_time:.1f}s, "
-                    f"env_init={profile_times['env_init']:.1f}s, "
-                    f"policy_sample={profile_times['policy_sample']:.1f}s, "
-                    f"env_step={profile_times['env_step']:.1f}s, "
-                    f"steps={len(transitions)}, "
-                    f"tokens={len(tokens)}"
-                )
-            else:
-                logger.debug(
-                    f"Task {builder.task_id} env {i}: {len(transitions)} steps, "
-                    f"reward={sum(t.reward for t in transitions):.4f}"
-                )
-
-        except asyncio.TimeoutError:
-            logger.error(f"Task {builder.task_id} env {i} timed out after {rollout_timeout}s")
-            # Create empty trajectory to maintain group size
-            trajectories.append(Trajectory(transitions=[], final_ob=None))
-        except Exception as e:
-            logger.error(f"Task {builder.task_id} env {i} failed: {e}")
-            # Create empty trajectory to maintain group size
-            trajectories.append(Trajectory(transitions=[], final_ob=None))
-
-        finally:
-            await env.close()
+    # Run rollouts with controlled concurrency
+    tasks = [_run_with_semaphore(env, i) for i, env in enumerate(envs)]
+    trajectories = await asyncio.gather(*tasks, return_exceptions=False)
 
     return trajectories
 
@@ -326,6 +379,7 @@ async def train_step(
     normalize_advantages: bool = True,
     rollout_timeout: float = 300.0,
     profile: bool = False,
+    max_concurrent: int = 2,
 ) -> Dict[str, Any]:
     """
     Execute one training step (GRPO).
@@ -344,6 +398,7 @@ async def train_step(
         normalize_advantages: Whether to normalize advantages.
         rollout_timeout: Timeout per rollout operation in seconds.
         profile: If True, log detailed timing for each operation.
+        max_concurrent: Max concurrent rollouts (default: 2, single emulator limit).
 
     Returns:
         Dict with training metrics.
@@ -359,17 +414,27 @@ async def train_step(
     step_start = datetime.now()
     profile_times = {"rollouts": 0.0, "advantages": 0.0, "assemble": 0.0, "fwd_bwd": 0.0, "optim": 0.0}
 
-    # 1. Run rollouts for all groups
+    # 1. Run rollouts for all groups with controlled concurrency
+    # Single emulator can only handle max_concurrent CDP connections at once
     t0 = time.perf_counter()
     all_trajectories = []
     trajectory_groups = []
     task_ids = []
 
-    for builder in batch_builders:
-        logger.info(f"Running rollouts for task: {builder.task_id}")
-        trajectories = await run_group_rollouts(
-            builder, policy, max_tokens, rollout_timeout=rollout_timeout, profile=profile
+    # Create semaphore to limit concurrent rollouts (prevents CDP conflicts + OOM)
+    semaphore = asyncio.Semaphore(max_concurrent)
+    logger.info(f"Running rollouts for {len(batch_builders)} tasks (max {max_concurrent} concurrent)...")
+    rollout_tasks = [
+        run_group_rollouts(
+            builder, policy, max_tokens, rollout_timeout=rollout_timeout, profile=profile,
+            semaphore=semaphore
         )
+        for builder in batch_builders
+    ]
+    results = await asyncio.gather(*rollout_tasks, return_exceptions=False)
+
+    # Collect results
+    for builder, trajectories in zip(batch_builders, results):
         trajectory_groups.append(trajectories)
         all_trajectories.extend(trajectories)
         task_ids.extend([builder.task_id] * len(trajectories))
@@ -627,6 +692,7 @@ async def run_training(args: argparse.Namespace) -> None:
                 normalize_advantages=args.normalize_advantages,
                 rollout_timeout=args.rollout_timeout,
                 profile=args.profile,
+                max_concurrent=args.max_concurrent,
             )
 
             if step_metrics.get("skipped"):

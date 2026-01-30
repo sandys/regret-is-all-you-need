@@ -25,6 +25,10 @@ from skimage.metrics import structural_similarity as ssim
 
 logger = logging.getLogger(__name__)
 
+# Module-level cache for CLIP model to avoid reloading on every call
+# Key: (model_name, pretrained), Value: (model, preprocess)
+_CLIP_MODEL_CACHE: Dict[Tuple[str, str], Tuple] = {}
+
 
 class GroundTruthError(Exception):
     """Raised when ground truth computation fails."""
@@ -232,13 +236,20 @@ def compute_clip_similarity(
         else:
             gen_img = load_image(generated)
 
-        # Load model and preprocessing (cached by open_clip)
-        logger.debug(f"Loading CLIP model: {model_name} ({pretrained})")
-        model, _, preprocess = open_clip.create_model_and_transforms(
-            model_name,
-            pretrained=pretrained,
-        )
-        model.eval()
+        # Load model from cache or create new (PERFORMANCE FIX: avoid reloading)
+        cache_key = (model_name, pretrained)
+        if cache_key in _CLIP_MODEL_CACHE:
+            model, preprocess = _CLIP_MODEL_CACHE[cache_key]
+            logger.debug(f"Using cached CLIP model: {model_name} ({pretrained})")
+        else:
+            logger.info(f"Loading CLIP model: {model_name} ({pretrained}) - will be cached")
+            model, _, preprocess = open_clip.create_model_and_transforms(
+                model_name,
+                pretrained=pretrained,
+            )
+            model.eval()
+            _CLIP_MODEL_CACHE[cache_key] = (model, preprocess)
+            logger.info(f"CLIP model cached: {model_name} ({pretrained})")
 
         # Preprocess images
         ref_tensor = preprocess(ref_img).unsqueeze(0)

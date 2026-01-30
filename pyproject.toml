@@ -62,7 +62,7 @@ dependencies = [
     # "skyrl-gym @ git+https://github.com/NovaSky-AI/SkyRL.git#subdirectory=skyrl-gym",
 
     # Ray for distributed training
-    "ray[default]>=2.35.0",
+    "ray[default]>=2.53.0",
 
     # Data format for SkyRL
     "pyarrow>=15.0.0",
