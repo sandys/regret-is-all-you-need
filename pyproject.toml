@@ -80,6 +80,9 @@ dependencies = [
 
     # WebSocket client for OpenEnv step()
     "websockets>=12.0",
+
+    # Griddly / OpenSpiel integration
+    "open-spiel>=1.4.0",
 ]
 
 [project.optional-dependencies]

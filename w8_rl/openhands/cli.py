@@ -113,14 +113,16 @@ def load_swebench_dataset(
     # If specific task requested
     if task:
         logger.info(f"Loading single task: {task}")
-        return [{
-            "instance_id": task,
-            "problem_statement": f"Fix the issue in {task}",
-            "patch": "",
-            "FAIL_TO_PASS": "[]",
-            "PASS_TO_PASS": "[]",
-            "repo": task.split("__")[0].replace("-", "/"),
-        }]
+        return [
+            {
+                "instance_id": task,
+                "problem_statement": f"Fix the issue in {task}",
+                "patch": "",
+                "FAIL_TO_PASS": "[]",
+                "PASS_TO_PASS": "[]",
+                "repo": task.split("__")[0].replace("-", "/"),
+            }
+        ]
 
     try:
         # Try to load from HuggingFace
@@ -161,35 +163,41 @@ def cli():
 
 @cli.command()
 @click.option(
-    "--dataset", "-d",
+    "--dataset",
+    "-d",
     default="princeton-nlp/SWE-bench_Verified",
     help="HuggingFace dataset name",
 )
 @click.option(
-    "--split", "-s",
+    "--split",
+    "-s",
     default="test",
     help="Dataset split",
 )
 @click.option(
-    "--limit", "-n",
+    "--limit",
+    "-n",
     type=int,
     default=10,
     help="Maximum number of instances to evaluate",
 )
 @click.option(
-    "--task", "-t",
+    "--task",
+    "-t",
     type=str,
     default=None,
     help="Specific task ID to evaluate",
 )
 @click.option(
-    "--best-of-k", "-k",
+    "--best-of-k",
+    "-k",
     type=int,
     default=5,
     help="Number of attempts per instance (default: 5)",
 )
 @click.option(
-    "--model", "-m",
+    "--model",
+    "-m",
     default="gemini-2.0-flash",
     help="Gemini model (gemini-2.0-flash or gemini-2.5-pro)",
 )
@@ -206,7 +214,8 @@ def cli():
     help="Timeout per attempt in seconds (default: 30 min)",
 )
 @click.option(
-    "--output", "-o",
+    "--output",
+    "-o",
     default="output",
     help="Output directory",
 )
@@ -226,7 +235,8 @@ def cli():
     help="Docker network for containers (default: from DOCKER_NETWORK env)",
 )
 @click.option(
-    "--local-only", "-l",
+    "--local-only",
+    "-l",
     is_flag=True,
     default=True,
     help="Only evaluate tasks with local Dockerfiles (default: True)",
@@ -293,6 +303,7 @@ def evaluate(
     # Helper to load metadata from local task directory
     def load_local_metadata(task_id: str) -> Optional[Dict[str, Any]]:
         from w8_rl.tasks.docker_builder import get_tasks_dir
+
         task_dir = get_tasks_dir() / task_id
         metadata_path = task_dir / "metadata.json"
         if metadata_path.exists():
@@ -329,14 +340,16 @@ def evaluate(
                 instances.append(metadata)
             else:
                 # Minimal instance for tasks without metadata
-                instances.append({
-                    "instance_id": task_id,
-                    "problem_statement": f"Fix the issue in {task_id}",
-                    "patch": "",
-                    "FAIL_TO_PASS": "[]",
-                    "PASS_TO_PASS": "[]",
-                    "repo": task_id.split("__")[0].replace("-", "/"),
-                })
+                instances.append(
+                    {
+                        "instance_id": task_id,
+                        "problem_statement": f"Fix the issue in {task_id}",
+                        "patch": "",
+                        "FAIL_TO_PASS": "[]",
+                        "PASS_TO_PASS": "[]",
+                        "repo": task_id.split("__")[0].replace("-", "/"),
+                    }
+                )
     else:
         # Load from HuggingFace dataset
         instances = load_swebench_dataset(
@@ -426,7 +439,12 @@ def evaluate(
 @cli.command()
 @click.argument("instance_id")
 @click.option("--best-of-k", "-k", type=int, default=1, help="Number of attempts")
-@click.option("--model", "-m", default="gemini-2.0-flash", help="Gemini model (gemini-2.0-flash or gemini-2.5-pro)")
+@click.option(
+    "--model",
+    "-m",
+    default="gemini-2.0-flash",
+    help="Gemini model (gemini-2.0-flash or gemini-2.5-pro)",
+)
 @click.option("--output", "-o", default="output", help="Output directory")
 def run_single(
     instance_id: str,
@@ -442,14 +460,19 @@ def run_single(
     """
     # Delegate to evaluate with task option
     from click.testing import CliRunner
+
     runner = CliRunner()
     result = runner.invoke(
         evaluate,
         [
-            "--task", instance_id,
-            "--best-of-k", str(best_of_k),
-            "--model", model,
-            "--output", output,
+            "--task",
+            instance_id,
+            "--best-of-k",
+            str(best_of_k),
+            "--model",
+            model,
+            "--output",
+            output,
         ],
     )
     print(result.output)
@@ -501,11 +524,9 @@ def validate_setup():
     cdp_url = os.environ.get("CDP_URL", "http://localhost:9224")
     try:
         import urllib.request
+
         # Chrome rejects non-localhost Host headers for security
-        req = urllib.request.Request(
-            f"{cdp_url}/json/version",
-            headers={"Host": "localhost"}
-        )
+        req = urllib.request.Request(f"{cdp_url}/json/version", headers={"Host": "localhost"})
         with urllib.request.urlopen(req, timeout=5) as resp:
             data = json.loads(resp.read())
             print(f"  OK: CDP available (browser: {data.get('Browser', 'N/A')})")
@@ -525,6 +546,7 @@ def validate_setup():
     print("\n[5/5] Checking OpenHands...")
     try:
         import openhands
+
         print(f"  OK: OpenHands installed (version: {getattr(openhands, '__version__', 'N/A')})")
     except ImportError:
         print("  WARN: OpenHands not installed (will use fallback)")
@@ -544,6 +566,7 @@ def validate_setup():
 # =============================================================================
 # BUILD COMMANDS
 # =============================================================================
+
 
 @cli.group()
 def build():
@@ -640,7 +663,9 @@ def build_github(instance_id, repo, ref, problem, test_cmd, fail_to_pass, langua
 
 @build.command("custom")
 @click.option("--instance-id", "-i", required=True, help="Unique task identifier")
-@click.option("--dockerfile", "-d", required=True, type=click.Path(exists=True), help="Path to Dockerfile")
+@click.option(
+    "--dockerfile", "-d", required=True, type=click.Path(exists=True), help="Path to Dockerfile"
+)
 @click.option("--problem", "-p", required=True, help="Problem statement")
 @click.option("--test-cmd", default="pytest", help="Test command")
 @click.option("--fail-to-pass", help="JSON array of tests")
@@ -749,6 +774,7 @@ def build_design2code(limit, split, force):
     except Exception as e:
         print(f"Failed to build Design2Code tasks: {e}")
         import traceback
+
         traceback.print_exc()
         sys.exit(1)
 
@@ -756,6 +782,7 @@ def build_design2code(limit, split, force):
 # =============================================================================
 # EXECUTE COMMANDS
 # =============================================================================
+
 
 def _check_docker_environment():
     """
@@ -783,6 +810,7 @@ def _check_docker_environment():
     # 3. Check Docker client works
     try:
         import docker
+
         client = docker.from_env()
         client.ping()
     except Exception as e:
@@ -801,10 +829,7 @@ def _check_cdp_endpoint(cdp_url: str, timeout: float = 5.0):
 
     try:
         # Chrome rejects non-localhost Host headers
-        req = urllib.request.Request(
-            f"{http_url}/json/version",
-            headers={"Host": "localhost"}
-        )
+        req = urllib.request.Request(f"{http_url}/json/version", headers={"Host": "localhost"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read())
             return True, data.get("Browser", "Unknown")
@@ -818,6 +843,7 @@ def _check_android_container(container_name: str):
     """Check if Android container is running and healthy."""
     try:
         import docker
+
         client = docker.from_env()
         container = client.containers.get(container_name)
         status = container.status
@@ -858,11 +884,33 @@ def _build_task_image_if_needed(executor, task_id: str, force: bool = False):
 @click.option("--check", "check_env", is_flag=True, help="Check environment without executing")
 @click.option("--build-images", is_flag=True, help="Build task images before executing")
 @click.option("--skip-visual", is_flag=True, help="Skip visual rewards (no Android needed)")
-@click.option("--design2code-official", is_flag=True, help="Also run official Design2Code evaluation (requires image)")
+@click.option(
+    "--design2code-official",
+    is_flag=True,
+    help="Also run official Design2Code evaluation (requires image)",
+)
 @click.option("--best-of-k", "-k", type=int, default=1, help="Attempts per task")
-@click.option("--model", "-m", default="gemini-2.0-flash", help="Gemini model (gemini-2.0-flash or gemini-2.5-pro)")
+@click.option(
+    "--model",
+    "-m",
+    default="gemini-2.0-flash",
+    help="Gemini model (gemini-2.0-flash or gemini-2.5-pro)",
+)
 @click.option("--output", "-o", default="output", help="Output directory")
-def execute(task, run_all, limit, list_tasks, validate_tasks, check_env, build_images, skip_visual, design2code_official, best_of_k, model, output):
+def execute(
+    task,
+    run_all,
+    limit,
+    list_tasks,
+    validate_tasks,
+    check_env,
+    build_images,
+    skip_visual,
+    design2code_official,
+    best_of_k,
+    model,
+    output,
+):
     """
     Execute tasks from task directories (source-agnostic).
 
@@ -1015,7 +1063,9 @@ def execute(task, run_all, limit, list_tasks, validate_tasks, check_env, build_i
         if not android_ok:
             print(f"FATAL: {android_msg}")
             print("\nTo start the Android emulator:")
-            print("  docker compose -f docker-compose.ray.yml --profile standalone up -d android-world")
+            print(
+                "  docker compose -f docker-compose.ray.yml --profile standalone up -d android-world"
+            )
             print("\nOr use --skip-visual to skip visual rewards")
             sys.exit(1)
         print(f"  OK: {android_msg}")
@@ -1081,8 +1131,37 @@ def execute(task, run_all, limit, list_tasks, validate_tasks, check_env, build_i
         print("\nFATAL: No valid tasks to execute")
         sys.exit(1)
 
+    # =================================================================
+    # SPECIAL HANDLING FOR GRIDDLY TASKS (bypass evaluator)
+    # =================================================================
+    if len(valid_tasks) == 1 and valid_tasks[0].task_type == "griddly":
+        print(f"\n{'=' * 60}")
+        print(f"EXECUTING GRIDDLY TASK: {valid_tasks[0].instance_id}")
+        print("=" * 60)
+
+        async def run_griddly_task():
+            from w8_rl.env.griddly_env import GriddlyEnv
+
+            env = GriddlyEnv(valid_tasks[0].instance_id, cdp_url=cdp_url)
+            success = await env.run()
+            return success
+
+        success = asyncio.run(run_griddly_task())
+
+        if success:
+            print(f"\n{'=' * 60}")
+            print("TASK COMPLETE!")
+            print("=" * 60)
+            sys.exit(0)
+        else:
+            print(f"\n{'=' * 60}")
+            print("TASK FAILED!")
+            print("=" * 60)
+            sys.exit(1)
+
     print(f"\n{'=' * 60}")
     print(f"EXECUTING {len(valid_tasks)} TASKS (best-of-{best_of_k})")
+
     print("=" * 60)
 
     # Setup logging
@@ -1122,6 +1201,7 @@ def execute(task, run_all, limit, list_tasks, validate_tasks, check_env, build_i
     except Exception as e:
         logger.error(f"Execution failed: {e}")
         import traceback
+
         traceback.print_exc()
         sys.exit(1)
     finally:
@@ -1142,9 +1222,9 @@ def show_tasks(verbose):
     print(f"Valid Tasks: {summary['valid_tasks']}")
     print(f"With Images: {summary['with_images']}")
 
-    if verbose and summary['task_ids']:
+    if verbose and summary["task_ids"]:
         print("\nTasks:")
-        for tid in summary['task_ids']:
+        for tid in summary["task_ids"]:
             info = executor.get_task_info(tid)
             status = "VALID" if info.get("is_valid") else "INVALID"
             img = "Y" if info.get("image_exists") else "N"

@@ -96,6 +96,7 @@ class W8RLEnvGroupBuilder:
         """
         import ray
         from w8_rl.rollout.env_actor import EnvActor
+        from w8_rl.rollout.griddly_actor import GriddlyEnvActor
         from w8_rl.rollout.config import RolloutConfig
         import os
 
@@ -110,10 +111,18 @@ class W8RLEnvGroupBuilder:
         # Unique env_id to avoid collisions in screenshots/metrics
         env_id = uuid.uuid4().int & 0x7FFFFFFF
 
-        actor = EnvActor.options(name=actor_name).remote(
-            env_id=env_id,
-            config=config,
-        )
+        task_type = self.task_payload.get("task_type", "design2code")
+        if task_type == "griddly":
+            logger.info(f"Creating GriddlyEnvActor for task {self.task_id}")
+            actor = GriddlyEnvActor.options(name=actor_name).remote(
+                env_id=env_id,
+                config=config,
+            )
+        else:
+            actor = EnvActor.options(name=actor_name).remote(
+                env_id=env_id,
+                config=config,
+            )
         # CRITICAL: Boot the actor before returning
         # Without boot(), CDP connection is never established and all operations fail
         ray.get(actor.boot.remote())
@@ -326,4 +335,67 @@ def load_design2code_tasks(
             break
 
     logger.info(f"Loaded {len(tasks)} Design2Code tasks from {task_dir}")
+    return tasks
+
+
+def load_griddly_tasks(
+    task_dir: str,
+    limit: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Load Griddly tasks from a directory.
+    
+    Expected structure:
+    task_dir/
+    ├── griddly_game_0001/
+    │   ├── griddly.yaml
+    │   └── metadata.json
+    
+    Args:
+        task_dir: Path to tasks directory
+        limit: Max number of tasks to load
+        
+    Returns:
+        List of task payloads
+    """
+    import json
+    from pathlib import Path
+    
+    task_path = Path(task_dir)
+    if not task_path.exists():
+        raise FileNotFoundError(f"Task directory not found: {task_dir}")
+        
+    tasks = []
+    for subdir in sorted(task_path.iterdir()):
+        if not subdir.is_dir():
+            continue
+            
+        instance_id = subdir.name
+        
+        # Check if it's a griddly task
+        if not instance_id.startswith("griddly_"):
+            continue
+            
+        # Load metadata
+        metadata_path = subdir / "metadata.json"
+        metadata = {}
+        if metadata_path.exists():
+            with open(metadata_path) as f:
+                metadata = json.load(f)
+                
+        task = {
+            "task_type": "griddly",
+            "instance_id": instance_id,
+            "task_id": instance_id,
+            "problem_statement": "Navigate the maze to reach the goal.",
+            "task_dir": str(subdir),
+            "max_steps": metadata.get("max_steps", 100),
+            "game_url": metadata.get("game_url", "wootzapp://wootz-griddly"),
+        }
+        tasks.append(task)
+        
+        if limit is not None and len(tasks) >= limit:
+            break
+            
+    logger.info(f"Loaded {len(tasks)} Griddly tasks from {task_dir}")
     return tasks

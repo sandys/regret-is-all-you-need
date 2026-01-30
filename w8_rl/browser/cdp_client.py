@@ -9,7 +9,7 @@ import asyncio
 import json
 import logging
 import aiohttp
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ class CDPClient:
         auto_reconnect: bool = True,
         reconnect_attempts: int = 3,
         use_browser_websocket: bool = False,
+        target_filter: Optional[Callable[[Dict], bool]] = None,
     ):
         self.ws_url = ws_url
         self.ws: Optional[aiohttp.ClientWebSocketResponse] = None
@@ -58,6 +59,9 @@ class CDPClient:
         # Auto-reconnection configuration
         self.auto_reconnect = auto_reconnect
         self.reconnect_attempts = reconnect_attempts
+
+        # Target filtering
+        self.target_filter = target_filter
 
         # Browser WebSocket mode for per_worker_tabs
         # When True, connects to browser-level WebSocket (/devtools/browser/...)
@@ -103,7 +107,9 @@ class CDPClient:
         while (asyncio.get_event_loop().time() - start_time) < timeout:
             try:
                 async with aiohttp.ClientSession(headers=headers) as session:
-                    async with session.get(http_url, timeout=aiohttp.ClientTimeout(total=5)) as resp:
+                    async with session.get(
+                        http_url, timeout=aiohttp.ClientTimeout(total=5)
+                    ) as resp:
                         if resp.status == 200:
                             data = await resp.json()
                             logger.info(f"CDP ready: {data.get('Browser', 'Unknown browser')}")
@@ -151,18 +157,12 @@ class CDPClient:
 
                 # Connect to browser-level WebSocket
                 async with session.ws_connect(
-                    browser_ws_url,
-                    timeout=timeout,
-                    headers={"Host": "localhost"}
+                    browser_ws_url, timeout=float(timeout), headers={"Host": "localhost"}
                 ) as ws:
                     msg_id = 1
 
                     # Get all targets
-                    await ws.send_json({
-                        "id": msg_id,
-                        "method": "Target.getTargets",
-                        "params": {}
-                    })
+                    await ws.send_json({"id": msg_id, "method": "Target.getTargets", "params": {}})
 
                     response = await asyncio.wait_for(ws.receive_json(), timeout=5.0)
                     targets = response.get("result", {}).get("targetInfos", [])
@@ -172,11 +172,13 @@ class CDPClient:
                     for target in targets:
                         if target.get("type") == "page":
                             msg_id += 1
-                            await ws.send_json({
-                                "id": msg_id,
-                                "method": "Target.closeTarget",
-                                "params": {"targetId": target.get("targetId")}
-                            })
+                            await ws.send_json(
+                                {
+                                    "id": msg_id,
+                                    "method": "Target.closeTarget",
+                                    "params": {"targetId": target.get("targetId")},
+                                }
+                            )
                             try:
                                 await asyncio.wait_for(ws.receive_json(), timeout=2.0)
                                 closed_count += 1
@@ -185,11 +187,13 @@ class CDPClient:
 
                     # Create a fresh about:blank tab
                     msg_id += 1
-                    await ws.send_json({
-                        "id": msg_id,
-                        "method": "Target.createTarget",
-                        "params": {"url": "about:blank"}
-                    })
+                    await ws.send_json(
+                        {
+                            "id": msg_id,
+                            "method": "Target.createTarget",
+                            "params": {"url": "about:blank"},
+                        }
+                    )
                     await asyncio.wait_for(ws.receive_json(), timeout=5.0)
 
                     logger.info(f"Cleaned up {closed_count} stale tabs, created fresh tab")
@@ -246,12 +250,31 @@ class CDPClient:
                                 raise RuntimeError(f"CDP discovery returned invalid JSON: {e}")
 
                             if not isinstance(targets, list):
-                                raise RuntimeError(f"CDP discovery returned non-list: {type(targets)}")
+                                raise RuntimeError(
+                                    f"CDP discovery returned non-list: {type(targets)}"
+                                )
 
                             # Find a page target
-                            page_target = next(
-                                (t for t in targets if t.get("type") == "page"), None
-                            )
+                            page_target = None
+                            if self.target_filter:
+                                page_target = next(
+                                    (
+                                        t
+                                        for t in targets
+                                        if t.get("type") == "page" and self.target_filter(t)
+                                    ),
+                                    None,
+                                )
+                                if page_target:
+                                    logger.info(
+                                        f"Found target matching filter: {page_target.get('title', 'untitled')}"
+                                    )
+
+                            if not page_target:
+                                page_target = next(
+                                    (t for t in targets if t.get("type") == "page"), None
+                                )
+
                             if not page_target and targets:
                                 page_target = targets[0]
 
@@ -259,10 +282,14 @@ class CDPClient:
                                 raise RuntimeError("No debuggable pages found")
 
                             if "webSocketDebuggerUrl" not in page_target:
-                                raise RuntimeError(f"Target missing webSocketDebuggerUrl: {page_target}")
+                                raise RuntimeError(
+                                    f"Target missing webSocketDebuggerUrl: {page_target}"
+                                )
 
                             ws_debug_url = page_target["webSocketDebuggerUrl"]
-                            logger.info(f"Found target: {page_target.get('title', 'untitled')} -> {ws_debug_url}")
+                            logger.info(
+                                f"Found target: {page_target.get('title', 'untitled')} -> {ws_debug_url}"
+                            )
 
                 # Rewrite URL to use our host instead of localhost
                 final_ws_url = self._rewrite_ws_url(ws_debug_url)
@@ -270,11 +297,13 @@ class CDPClient:
 
                 # Connect WebSocket
                 self.session = aiohttp.ClientSession(headers=headers)
+                # Cast timeout to float to satisfy linter if needed, or just pass it
+                # aiohttp.ClientSession.ws_connect takes float or ClientWSTimeout
                 self.ws = await self.session.ws_connect(
                     final_ws_url,
-                    timeout=10,  # Reduced from 30s to fail fast
-                    heartbeat=10,
-                    max_msg_size=50 * 1024 * 1024,  # 50MB for large accessibility trees
+                    timeout=10.0,
+                    heartbeat=10.0,
+                    max_msg_size=50 * 1024 * 1024,
                 )
                 self._listening = True
 
@@ -374,7 +403,9 @@ class CDPClient:
         except Exception as e:
             self._pending.pop(msg_id, None)
             # If send failed due to connection issue, try reconnect and retry once
-            if self.auto_reconnect and ("closed" in str(e).lower() or "connection" in str(e).lower()):
+            if self.auto_reconnect and (
+                "closed" in str(e).lower() or "connection" in str(e).lower()
+            ):
                 logger.warning(f"CDP send failed ({e}), attempting reconnect and retry...")
                 if await self.ensure_connected():
                     # Retry the send once after reconnection
@@ -437,7 +468,9 @@ class CDPClient:
                     if "id" in data and data["id"] in self._pending:
                         future = self._pending.pop(data["id"])
                         if "error" in data:
-                            future.set_exception(Exception(data["error"].get("message", str(data["error"]))))
+                            future.set_exception(
+                                Exception(data["error"].get("message", str(data["error"])))
+                            )
                         else:
                             future.set_result(data.get("result", {}))
                     elif "method" in data:
@@ -743,11 +776,14 @@ class CDPClient:
         if computed_styles is None:
             computed_styles = ["display", "visibility", "opacity", "position"]
 
-        return await self.send("DOMSnapshot.captureSnapshot", {
-            "computedStyles": computed_styles,
-            "includePaintOrder": include_paint_order,
-            "includeDOMRects": include_dom_rects,
-        })
+        return await self.send(
+            "DOMSnapshot.captureSnapshot",
+            {
+                "computedStyles": computed_styles,
+                "includePaintOrder": include_paint_order,
+                "includeDOMRects": include_dom_rects,
+            },
+        )
 
     # ============================================
     # LayerTree Domain
@@ -877,16 +913,19 @@ class CDPClient:
     ) -> str:
         """
         Enable ChromiumRL custom domain features.
-        
+
         Returns:
             Session ID string
         """
-        result = await self.send("ChromiumRL.enable", {
-            "captureTouchTraces": capture_touch_traces,
-            "captureLayoutTimings": capture_layout_timings,
-            "captureCLSAttribution": capture_cls_attribution,
-            "captureCompositorLayers": capture_compositor_layers,
-        })
+        result = await self.send(
+            "ChromiumRL.enable",
+            {
+                "captureTouchTraces": capture_touch_traces,
+                "captureLayoutTimings": capture_layout_timings,
+                "captureCLSAttribution": capture_cls_attribution,
+                "captureCompositorLayers": capture_compositor_layers,
+            },
+        )
         return result.get("sessionId", "")
 
     async def chromium_rl_get_cls_attribution(self) -> Dict:
@@ -904,6 +943,19 @@ class CDPClient:
     async def chromium_rl_get_compositor_layers(self) -> Dict:
         """Get compositor layer tree information."""
         return await self.send("ChromiumRL.getCompositorLayers")
+
+    async def chromium_rl_reset_reward(self, target_x: float, target_y: float):
+        """Resets the ChromiumRL reward state."""
+        return await self.send("ChromiumRL.resetReward", {"targetX": target_x, "targetY": target_y})
+
+    async def chromium_rl_compute_reward(
+        self, current_x: float, current_y: float, is_goal: bool
+    ) -> Dict:
+        """Computes the reward for the current step."""
+        return await self.send(
+            "ChromiumRL.computeReward",
+            {"currentX": current_x, "currentY": current_y, "isGoal": is_goal},
+        )
 
     async def __aenter__(self):
         await self.connect()

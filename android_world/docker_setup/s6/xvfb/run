@@ -1,0 +1,12 @@
+#!/bin/bash
+# Ensure X11 directories exist
+mkdir -p /tmp/.X11-unix
+chmod 1777 /tmp/.X11-unix
+
+# Remove old locks
+rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
+
+# Use a larger screen size for better VNC experience
+# +extension RANDR is important for Qt apps
+echo "[xvfb] Starting Xvfb on :0"
+exec Xvfb :0 -screen 0 1280x720x24 +extension RANDR +extension GLX +extension Composite

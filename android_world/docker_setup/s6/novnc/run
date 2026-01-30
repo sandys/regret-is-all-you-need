@@ -1,0 +1,4 @@
+#!/bin/bash
+exec 2>&1
+echo "[novnc] Starting noVNC on port 6080..."
+exec /opt/noVNC/utils/novnc_proxy --vnc localhost:5900 --listen 6080

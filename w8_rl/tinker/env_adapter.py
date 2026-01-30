@@ -75,6 +75,14 @@ class TinkerEnvAdapter:
         self._total_reward = 0.0
         self._step_count = 0
 
+        # Last observation reference (for visual reasoning fallback)
+        self._last_obs_ref: Optional[Any] = None
+
+    @property
+    def last_obs_ref(self) -> Optional[Any]:
+        """Get the last ObsRef received from the environment."""
+        return self._last_obs_ref
+
     @property
     def task_id(self) -> str:
         """Get task ID."""
@@ -123,6 +131,7 @@ class TinkerEnvAdapter:
         self._epoch = epoch
         self._step_id = step_id
         self._initialized = True
+        self._last_obs_ref = obs_ref
 
         logger.debug(
             f"TinkerEnvAdapter {self._task_id}: reset complete, "
@@ -186,6 +195,7 @@ class TinkerEnvAdapter:
         self._step_id += 1
         self._step_count += 1
         self._total_reward += reward
+        self._last_obs_ref = obs_ref
 
         logger.debug(
             f"TinkerEnvAdapter {self._task_id}: step result, "

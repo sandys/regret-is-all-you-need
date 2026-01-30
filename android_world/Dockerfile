@@ -19,7 +19,7 @@ ARG S6_OVERLAY_VERSION=3.1.6.2
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
-    xz-utils curl socat bc
+    xz-utils curl socat bc x11-utils x11vnc
 
 # Download and install s6-overlay with cache
 RUN --mount=type=cache,target=/tmp/s6-cache \
@@ -35,6 +35,11 @@ RUN --mount=type=cache,target=/tmp/s6-cache \
     fi && \
     tar -C / -Jxpf "$S6_NOARCH" && \
     tar -C / -Jxpf "$S6_X86"
+
+# Install noVNC
+RUN mkdir -p /opt/noVNC/utils/websockify && \
+    curl -L https://github.com/novnc/noVNC/archive/v1.4.0.tar.gz | tar xz --strip-components=1 -C /opt/noVNC && \
+    curl -L https://github.com/novnc/websockify/archive/v0.11.0.tar.gz | tar xz --strip-components=1 -C /opt/noVNC/utils/websockify
 
 #=============================
 # 2. Install uv & Python 3.11
@@ -118,10 +123,22 @@ COPY docker_setup/s6/cdp-bridge/run /etc/services.d/cdp-bridge/run
 COPY docker_setup/s6/install-apks/run /etc/services.d/install-apks/run
 COPY docker_setup/s6/install-apks/type /etc/services.d/install-apks/type
 
+# Copy VNC services
+COPY docker_setup/s6/novnc/run /etc/services.d/novnc/run
+COPY docker_setup/s6/x11vnc/run /etc/services.d/x11vnc/run
+COPY docker_setup/s6/xvfb/run /etc/services.d/xvfb/run
+
+# Copy initialization scripts
+COPY docker_setup/s6/cont-init.d/01-vnc-check /etc/cont-init.d/01-vnc-check
+
 RUN chmod +x /etc/services.d/emulator/run \
              /etc/services.d/android_world/run \
              /etc/services.d/cdp-bridge/run \
-             /etc/services.d/install-apks/run
+             /etc/services.d/install-apks/run \
+             /etc/services.d/novnc/run \
+             /etc/services.d/x11vnc/run \
+             /etc/services.d/xvfb/run \
+             /etc/cont-init.d/01-vnc-check
 
 #=============================
 # 7. APKs (LAST layer - baked into image)

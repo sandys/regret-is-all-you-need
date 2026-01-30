@@ -58,6 +58,7 @@ WORKDIR /home/ray/app
 # 2. pip install
 # 3. scripts/, configs/ - not needed for pip, copied last
 COPY pyproject.toml .
+COPY requirements.txt .
 COPY README.md .
 COPY .dockerignore .
 COPY w8_rl/ ./w8_rl/
@@ -65,6 +66,7 @@ COPY w8_rl/ ./w8_rl/
 # Install Python dependencies using uv (as root, to system Python)
 # Install with [openhands,dev,tinker] extras for SWE-bench task execution, testing, and Tinker RL
 RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system -r requirements.txt && \
     uv pip install --system -e ".[openhands,dev,tinker]"
 
 # Design2Code ground-truth metrics (CPU torch to avoid CUDA wheel downloads)

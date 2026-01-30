@@ -33,6 +33,18 @@ Requirements:
 - Use semantic HTML elements where appropriate
 - Ensure the page is responsive and renders correctly"""
 
+DEFAULT_GRIDDLY_PROMPT = """You are an AI agent playing a maze game.
+Navigate to the goal 'x'.
+
+Output your move wrapped in action tags:
+<action>up</action>
+Valid moves: up, down, left, right.
+
+STRATEGY:
+1. SCAN THE MAP: Look at the 'GRID MAP'.
+2. PLAN AHEAD: If a direct path is blocked, move AWAY from the goal to go around it.
+3. AVOID LOOPS: Don't visit the same state repeatedly.
+"""
 
 class W8RLRenderer:
     """
@@ -172,39 +184,72 @@ class W8RLRenderer:
         Returns:
             List of chat messages for the model
         """
+        task_type = task_payload.get("task_type", "design2code")
         messages = []
 
-        # System message
-        system_content = self._system_prompt
-        problem_statement = task_payload.get("problem_statement", "")
-        if problem_statement:
-            system_content = f"{system_content}\n\nTask:\n{problem_statement}"
+        if task_type == "griddly":
+            # --- Griddly Prompt Construction ---
+            system_content = DEFAULT_GRIDDLY_PROMPT
+            messages.append({"role": "system", "content": system_content})
 
-        messages.append({"role": "system", "content": system_content})
+            signals = obs_ref.signals
+            visual_grid = signals.get("visual_grid", "No grid available")
+            agent_pos = signals.get("agent_pos", (0, 0))
+            goal_pos = signals.get("goal_pos", (0, 0))
+            step = signals.get("step", 0)
+            max_steps = signals.get("max_steps", 100)
+            valid_moves = signals.get("valid_moves", [])
+            visited_count = signals.get("visited_states_count", 0)
+            
+            user_content_parts = []
+            user_content_parts.append(f"Step {step}/{max_steps}")
+            user_content_parts.append(f"GRID MAP:\n{visual_grid}")
+            user_content_parts.append(f"Your position: {agent_pos}")
+            user_content_parts.append(f"Goal position: {goal_pos}")
+            user_content_parts.append(f"Visited states: {visited_count}")
+            user_content_parts.append(f"Valid moves: {', '.join(valid_moves)}")
+            
+            # Add screenshot if available
+            if obs_ref.screenshot_path:
+                 image_content = self._load_image_content(obs_ref.screenshot_path)
+                 if image_content:
+                     user_content_parts.append(image_content)
 
-        # User message with observation
-        user_content_parts = []
+            user_content_parts.append("Respond with <action>move</action> (e.g., <action>up</action>)")
+            messages.append({"role": "user", "content": "\n\n".join(user_content_parts)})
+            
+        else:
+            # --- Design2Code Prompt Construction (Default) ---
+            system_content = self._system_prompt
+            problem_statement = task_payload.get("problem_statement", "")
+            if problem_statement:
+                system_content = f"{system_content}\n\nTask:\n{problem_statement}"
 
-        # Add current state info
-        if obs_ref.url:
-            user_content_parts.append(f"Current URL: {obs_ref.url}")
+            messages.append({"role": "system", "content": system_content})
 
-        # Add reference image for Design2Code
-        reference_image = task_payload.get("reference_image")
-        if reference_image:
-            image_content = self._load_image_content(reference_image)
-            if image_content:
-                user_content_parts.append(image_content)
-            else:
-                user_content_parts.append(f"[Reference image: {reference_image}]")
+            # User message with observation
+            user_content_parts = []
 
-        # Add task prompt
-        user_content_parts.append(
-            "Generate HTML/CSS that matches the reference image. "
-            "Wrap your output in action tags."
-        )
+            # Add current state info
+            if obs_ref.url:
+                user_content_parts.append(f"Current URL: {obs_ref.url}")
 
-        messages.append({"role": "user", "content": "\n\n".join(user_content_parts)})
+            # Add reference image for Design2Code
+            reference_image = task_payload.get("reference_image")
+            if reference_image:
+                image_content = self._load_image_content(reference_image)
+                if image_content:
+                    user_content_parts.append(image_content)
+                else:
+                    user_content_parts.append(f"[Reference image: {reference_image}]")
+
+            # Add task prompt
+            user_content_parts.append(
+                "Generate HTML/CSS that matches the reference image. "
+                "Wrap your output in action tags."
+            )
+
+            messages.append({"role": "user", "content": "\n\n".join(user_content_parts)})
 
         return messages
 

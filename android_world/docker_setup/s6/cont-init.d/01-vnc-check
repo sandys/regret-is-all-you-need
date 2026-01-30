@@ -1,0 +1,18 @@
+#!/command/with-contenv bash
+# Check if VNC should be enabled
+if [ "${WEB_VNC}" = "true" ]; then
+    echo "Enabling VNC services..."
+    # Touch files to enable services (s6-overlay mechanism)
+    touch /etc/services.d/novnc/down
+    rm /etc/services.d/novnc/down
+    touch /etc/services.d/x11vnc/down
+    rm /etc/services.d/x11vnc/down
+    touch /etc/services.d/xvfb/down
+    rm /etc/services.d/xvfb/down
+else
+    echo "VNC disabled (default). Set WEB_VNC=true to enable."
+    # Ensure services are down
+    touch /etc/services.d/novnc/down
+    touch /etc/services.d/x11vnc/down
+    touch /etc/services.d/xvfb/down
+fi

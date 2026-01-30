@@ -45,6 +45,29 @@ else
     export DOCKER_GID=998  # fallback
 fi
 
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+log_info() {
+    echo -e "${BLUE}[INFO]${NC} $1"
+}
+
+log_success() {
+    echo -e "${GREEN}[OK]${NC} $1"
+}
+
+log_warn() {
+    echo -e "${YELLOW}[WARN]${NC} $1"
+}
+
+log_error() {
+    echo -e "${RED}[ERROR]${NC} $1"
+}
+
 # Parse arguments
 LIMIT=""
 SKIP_VISUAL=""
@@ -52,6 +75,9 @@ TASKS=""
 FORCE_REBUILD=""
 DESIGN2CODE_OFFICIAL=""
 MODEL=""
+OPENSPIEL=""
+TINKER=""
+ALGO="random"
 AVD_MODE="rehydrate"
 
 # Scheduler options (for coordinator_main)
@@ -65,6 +91,10 @@ while [[ $# -gt 0 ]]; do
         --limit)
             LIMIT="$2"
             shift 2
+            ;;
+        --visible)
+            VISIBLE="1"
+            shift
             ;;
         --skip-visual)
             SKIP_VISUAL="--skip-visual"
@@ -84,6 +114,18 @@ while [[ $# -gt 0 ]]; do
             ;;
         --model)
             MODEL="--model $2"
+            shift 2
+            ;;
+        --openspiel)
+            OPENSPIEL="1"
+            shift
+            ;;
+        --tinker)
+            TINKER="1"
+            shift
+            ;;
+        --algo)
+            ALGO="$2"
             shift 2
             ;;
         --avd-rehydrate)
@@ -115,11 +157,16 @@ while [[ $# -gt 0 ]]; do
             echo "Usage: $0 [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild]"
             echo "       [--design2code-official] [--model MODEL] [--avd-rehydrate|--avd-cold-boot]"
             echo "       [--scheduler-type fifo|shds] [--horizon-policy fixed|bucketed]"
-            echo "       [--max-episodes N] [--max-steps N]"
+            echo "       [--max-episodes N] [--max-steps N] [--openspiel] [--tinker] [--algo ALGO]"
             exit 1
             ;;
     esac
 done
+
+if [ -n "$VISIBLE" ]; then
+    export WEB_VNC=true
+    log_info "Visible mode enabled (VNC on port 6080)"
+fi
 
 # Build scheduler args string (for future coordinator_main integration)
 SCHEDULER_ARGS=""
@@ -135,29 +182,6 @@ fi
 if [ -n "$MAX_STEPS" ]; then
     SCHEDULER_ARGS="$SCHEDULER_ARGS --max-steps $MAX_STEPS"
 fi
-
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
-
-log_info() {
-    echo -e "${BLUE}[INFO]${NC} $1"
-}
-
-log_success() {
-    echo -e "${GREEN}[OK]${NC} $1"
-}
-
-log_warn() {
-    echo -e "${YELLOW}[WARN]${NC} $1"
-}
-
-log_error() {
-    echo -e "${RED}[ERROR]${NC} $1"
-}
 
 configure_avd_mode() {
     if [ "$AVD_MODE" = "cold" ]; then
@@ -250,7 +274,8 @@ check_ports() {
         log_error ""
         log_error "FATAL: Required ports are in use. Common causes:"
         log_error "  1. Previous containers still running: docker compose -f $COMPOSE_FILE --profile $PROFILE down"
-        log_error "  2. Orphaned containers: docker rm -f \$(docker ps -aq --filter 'name=android\\|ray')"
+        log_error "  2. Orphaned containers: docker rm -f \\
+$(docker ps -aq --filter 'name=android\|ray')"
         log_error "  3. Other processes using these ports (check with: ss -tuln | grep <port>)"
         log_error ""
         exit 1
@@ -310,8 +335,13 @@ build_containers() {
 start_ray_head() {
     log_info "Starting Ray head node..."
 
+    # Configure for standalone mode (using android-world)
+    export ANDROID_CONTAINER="android-world"
+    export CDP_URL="ws://android-world:9224"
+
     # Remove any existing container first
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f ray-head 2>/dev/null || true
+    docker rm -f ray-head 2>/dev/null || true
 
     # Start Ray head
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" up -d ray-head
@@ -465,6 +495,14 @@ start_emulator() {
     if [ "$healthy" = true ]; then
         log_success "Android emulator is healthy (took ${elapsed}s)"
 
+        # Check for WootzApp package
+        log_info "Checking if WootzApp package is installed..."
+        if docker exec android-world adb shell pm list packages | grep -q "com.wootzapp.web"; then
+             log_success "WootzApp package (com.wootzapp.web) is installed."
+        else
+             log_warn "WootzApp package (com.wootzapp.web) is NOT installed."
+        fi
+
         # Additional warmup for CDP
         log_info "Waiting for CDP endpoint..."
         sleep 10
@@ -489,6 +527,18 @@ start_emulator() {
         done
 
         if [ "$cdp_ok" = true ]; then
+            log_info "Waiting for ADB device..."
+            docker exec android-world adb wait-for-device shell echo "Device ready"
+            
+            if [ -f "$SCRIPT_DIR/griddly.yaml" ]; then
+                 log_info "Setting up Griddly..."
+                 docker cp "$SCRIPT_DIR/griddly.yaml" android-world:/tmp/griddly.yaml
+                 docker exec android-world adb -s emulator-5554 shell mkdir -p "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly"
+                 docker exec android-world adb -s emulator-5554 push /tmp/griddly.yaml "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly/."
+                 docker exec android-world adb -s emulator-5554 shell ls -la "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly/"
+            else
+                 log_warn "griddly.yaml not found in scripts/, skipping Griddly setup on emulator"
+            fi
             return 0
         else
             log_error "CDP endpoint not responding or wrong browser"
@@ -608,6 +658,76 @@ run_task() {
     return $exit_code
 }
 
+# Run OpenSpiel task
+run_openspiel() {
+    log_info "============================================================"
+    log_info "RUNNING OPENSPIEL GRIDDLY"
+    log_info "============================================================"
+
+    # Ensure OpenSpiel source is available (for algorithms)
+    local open_spiel_src="$PROJECT_DIR/open_spiel"
+    if [ ! -d "$open_spiel_src/open_spiel" ]; then
+        log_warn "OpenSpiel source not found in $open_spiel_src. Cloning..."
+        git clone --depth 1 https://github.com/deepmind/open_spiel.git "$open_spiel_src" || {
+            log_error "Failed to clone OpenSpiel"
+            return 1
+        }
+        log_success "OpenSpiel source cloned"
+    fi
+
+    # Run inside ray-worker container
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
+        --user root \
+        -e PYTHONPATH="/home/ray/app:/home/ray/app/open_spiel" \
+        ray-worker \
+        bash -c "pip install open-spiel tensorflow && python3 /home/ray/app/scripts/play_griddly_openspiel.py"
+
+    local exit_code=$?
+
+    if [ $exit_code -eq 0 ]; then
+        log_success "OpenSpiel Griddly run completed successfully"
+    else
+        log_error "OpenSpiel Griddly run failed with exit code $exit_code"
+    fi
+
+    return $exit_code
+}
+
+# Run Tinker task
+run_tinker() {
+    log_info "============================================================"
+    log_info "RUNNING TINKER GRIDDLY"
+    log_info "============================================================"
+
+    # Load .env variables if present
+    if [ -f .env ]; then
+        log_info "Loading .env variables..."
+        export $(grep -v '^#' .env | xargs)
+    fi
+
+    # Default Tinker model if not set
+    TINKER_MODEL="${TINKER_MODEL:-Qwen/Qwen2.5-7B-Instruct}"
+
+    # Run inside ray-worker container
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
+        --user root \
+        -e RAY_ADDRESS=ray://ray-head:10001 \
+        -e TINKER_API_KEY="${TINKER_API_KEY}" \
+        -e TINKER_MODEL="${TINKER_MODEL}" \
+        ray-worker \
+        python3 /home/ray/app/scripts/train_griddly_tinker.py
+
+    local exit_code=$?
+
+    if [ $exit_code -eq 0 ]; then
+        log_success "Tinker Griddly run completed successfully"
+    else
+        log_error "Tinker Griddly run failed with exit code $exit_code"
+    fi
+
+    return $exit_code
+}
+
 # Main execution
 main() {
     echo ""
@@ -637,6 +757,43 @@ main() {
     # Step 2b: Verify Gemini is properly configured in container
     verify_gemini_in_container
     echo ""
+
+    # Check for Tinker mode
+    if [ -n "$TINKER" ]; then
+        # Start emulator
+        if ! start_emulator; then
+            log_error "Failed to start emulator for Tinker"
+            exit 1
+        fi
+        
+        # Run Tinker
+        if run_tinker; then
+            stop_emulator
+            exit 0
+        else
+            stop_emulator
+            exit 1
+        fi
+    fi
+
+    # Check for OpenSpiel mode
+    if [ -n "$OPENSPIEL" ]; then
+        # Start emulator
+        if ! start_emulator; then
+            log_error "Failed to start emulator for OpenSpiel"
+            exit 1
+        fi
+        
+        # Run OpenSpiel
+        if run_openspiel; then
+            stop_emulator
+            exit 0
+        else
+            stop_emulator
+            exit 1
+        fi
+    fi
+
 
     # Step 3: Get list of tasks
     log_info "Step 3: Getting list of tasks..."

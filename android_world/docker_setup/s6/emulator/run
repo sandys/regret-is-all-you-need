@@ -1,5 +1,17 @@
 #!/bin/bash
 exec 2>&1
 echo "[emulator] Starting emulator service via start_emu_headless.sh..."
-# We run the headless script directly. It now runs in foreground.
+
+if [ "$WEB_VNC" == "true" ]; then
+    export DISPLAY=:0
+    echo "[emulator] Waiting for Xvfb on :0..."
+    # Wait for X server to be ready
+    until xdpyinfo -display :0 >/dev/null 2>&1; do
+        echo "[emulator] Waiting for Xvfb..."
+        sleep 1
+    done
+    echo "[emulator] Xvfb is ready."
+fi
+
+# We run the script directly. It now runs in foreground (via wait).
 exec /app/docker_setup/start_emu_headless.sh

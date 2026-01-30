@@ -77,9 +77,18 @@ if [ "$wipe_data" -eq 1 ]; then
     wipe_flags="-wipe-data"
 fi
 
-options="@${emulator_name} -no-window -no-boot-anim -memory 2048 ${hw_accel_flag} -grpc 8554 ${snapshot_flags} ${wipe_flags} ${fast_flags} ${extra_flags}"
+options="@${emulator_name} -no-boot-anim -memory 2048 ${hw_accel_flag} -grpc 8554 ${snapshot_flags} ${wipe_flags} ${fast_flags} ${extra_flags}"
 
-emulator $options -gpu off &
+if [ "$WEB_VNC" == "true" ]; then
+    echo "WEB_VNC enabled: Running with window and GPU"
+    # -gpu swiftshader_indirect is reliable for headless/container environments
+    options="$options -gpu swiftshader_indirect"
+else
+    echo "WEB_VNC disabled: Running headless"
+    options="$options -no-window -gpu off"
+fi
+
+emulator $options &
 EMULATOR_PID=$!
 
 echo "Emulator PID: $EMULATOR_PID"

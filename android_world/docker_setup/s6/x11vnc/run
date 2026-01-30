@@ -1,0 +1,9 @@
+#!/bin/bash
+exec 2>&1
+echo "[vnc] Starting x11vnc on :0..."
+export DISPLAY=:0
+until xdpyinfo -display :0 >/dev/null 2>&1; do
+  echo "Waiting for Xvfb..."
+  sleep 1
+done
+exec x11vnc -display :0 -forever -nopw -rfbport 5900
