@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Dict, Any, Optional
 
 from w8_rl.browser.cdp_client import CDPClient
+
 from w8_rl.env.griddly_action_parser import GriddlyActionParser
 from w8_rl.rewards.chromiumrl import (
     capture_grid_state,
@@ -21,9 +22,11 @@ from w8_rl.rewards.chromiumrl import (
 class GriddlyEnv:
     """Environment for Griddly maze game using CDP."""
 
+
     def __init__(self, task_id: str, cdp_url: Optional[str] = None, task_dir: Optional[str] = None, level: int = 0):
         self.task_id = task_id
         self.task_dir = task_dir
+
         self.android_container = os.environ.get("ANDROID_CONTAINER", "android-world")
 
         # CDP URL - use android-world hostname for Docker network
@@ -32,11 +35,13 @@ class GriddlyEnv:
         # Convert http to ws for WebSocket
         self.cdp_url = cdp_url.replace("http://", "ws://").replace("https://", "wss://")
 
+
         # Resolve metadata path
         if self.task_dir:
             metadata_path = Path(self.task_dir) / "metadata.json"
         else:
             metadata_path = Path(f"tasks/{self.task_id}/metadata.json")
+
 
         with open(metadata_path) as f:
             self.metadata = json.load(f)
@@ -65,8 +70,7 @@ class GriddlyEnv:
         # Dynamic programming state tracking
         self.visited_states = set()  # Track (col, row) positions visited
         self.position_visit_count = {}  # Count visits to each position
-        self.recent_moves = []  # Last N moves for loop detection
-        
+        self.recent_moves = []  # Last N moves for loop detection        
         # Action parser for intelligent key mapping
         self.action_parser: Optional[GriddlyActionParser] = None
         
@@ -152,6 +156,7 @@ class GriddlyEnv:
         else:
             # Inside container, tasks are at /home/ray/app/tasks
             yaml_file = Path("/home/ray/app/tasks") / self.task_id / "griddly.yaml"
+
 
         if not yaml_file.exists():
             print(f"[GriddlyEnv] Warning: {yaml_file} not found, skipping push")
@@ -543,7 +548,6 @@ class GriddlyEnv:
     async def calculate_reward(self, pos: tuple, is_goal: bool) -> float:
         """Calculate reward using CDP (ChromiumRL) and intrinsic bonuses."""
         import math
-
         # 1. Dense Reward (CDP-based)
         dense_reward = 0.0
         try:
@@ -565,13 +569,13 @@ class GriddlyEnv:
                     # Adjusting based on standard CDP patterns if needed, but assuming direct dict for now based on other methods
                     pass
 
+
         except Exception:
             pass
 
         # 2. Exploration Bonus (Intrinsic)
         visits = self.position_visit_count.get(pos, 0)
         exploration_bonus = 1.0 / math.sqrt(visits + 1)
-
         # Update stats
         self.visited_states.add(pos)
         self.position_visit_count[pos] = visits + 1
@@ -1018,7 +1022,6 @@ class GriddlyEnv:
 try:
     import pyspiel
     import numpy as np
-
     OPENSPIEL_AVAILABLE = True
 except ImportError:
     OPENSPIEL_AVAILABLE = False
@@ -1054,13 +1057,11 @@ if OPENSPIEL_AVAILABLE:
 
     class SyncBridge:
         """Synchronous bridge for async GriddlyEnv."""
-
         def __init__(self, task_id="griddly_game_0001"):
             self.env = GriddlyEnv(task_id=task_id)
             # Create a dedicated loop for this game instance
             self.loop = asyncio.new_event_loop()
             asyncio.set_event_loop(self.loop)
-
             # Run setup synchronously
             self.loop.run_until_complete(self.env.setup())
             self.reset()
@@ -1089,14 +1090,12 @@ if OPENSPIEL_AVAILABLE:
 
     class GriddlyState(pyspiel.State):
         """OpenSpiel State for Griddly."""
-
         def __init__(self, game, wrapper):
             super().__init__(game)
             self.wrapper = wrapper
             self._game_over = False
             self._current_reward = 0
             self._returns = 0
-
             # Fetch initial state immediately
             self._refresh_internal_state()
 
@@ -1132,12 +1131,12 @@ if OPENSPIEL_AVAILABLE:
 
             # 3. Update State
             self._refresh_internal_state()
-
             # 4. Calculate Reward using shared logic
             if self.agent_pos:
                 reward = self.wrapper.calculate_reward(self.agent_pos, self._game_over)
             else:
                 reward = -0.01  # Fallback penalty if state lost
+
 
             self._current_reward = reward
             self._returns += reward
@@ -1153,7 +1152,6 @@ if OPENSPIEL_AVAILABLE:
             # Shape: [5, 14, 16] (Channels, Rows, Cols)
             # 0: Empty, 1: Wall, 2: Agent, 3: Trap, 4: Goal
             tensor = np.zeros((5, 14, 16), dtype=np.float32)
-
             if not self.grid_rows:
                 return tensor.flatten().tolist()
 
@@ -1197,6 +1195,7 @@ if OPENSPIEL_AVAILABLE:
 
         def __init__(self, params=None):
             super().__init__(_GAME_TYPE, _GAME_INFO, params or dict())
+
 
             # Initialize the Bridge ONCE per Game object
             # Note: In a real multi-threaded/process env, this might need care.

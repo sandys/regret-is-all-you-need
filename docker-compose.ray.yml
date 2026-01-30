@@ -74,6 +74,7 @@ services:
       - CDP_URL=${CDP_URL:-ws://android-world:9224}
       - ADB_HOST=${ADB_HOST:-android-world:5555}
       - ANDROID_CONTAINER=${ANDROID_CONTAINER:-android-world}
+
       # Host project directory for sibling container volume mounts
       - HOST_PROJECT_DIR=${PWD}
     # NOTE: Ray head does NOT depend on android-sidecar-0
@@ -343,7 +344,8 @@ services:
     devices:
       - /dev/kvm:/dev/kvm
     ports:
-      - "9224:9224"      # CDP port
+      - "9224:9224"      # CDP port  
+      - "4723:4723"      # Appium server port
       - "5554:5554"      # ADB port (Console)
       - "5555:5555"      # ADB port (Remote)
       - "6080:6080"      # VNC port (novnc)

@@ -17,6 +17,8 @@ from typing import Any, Dict, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from typing import AsyncIterator
+from typing import Any, Dict, Optional, Callable
+
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +47,6 @@ class CDPClient:
         backoff_factor: float = 1.5,
         auto_reconnect: bool = True,
         reconnect_attempts: int = 3,
-        use_browser_websocket: bool = False,
         target_filter: Optional[Callable[[Dict], bool]] = None,
         use_browser_websocket: bool = True,
     ):
@@ -1155,6 +1156,19 @@ class CDPClient:
             yield ctx
         finally:
             await ctx.close()
+
+    async def chromium_rl_reset_reward(self, target_x: float, target_y: float):
+        """Resets the ChromiumRL reward state."""
+        return await self.send("ChromiumRL.resetReward", {"targetX": target_x, "targetY": target_y})
+
+    async def chromium_rl_compute_reward(
+        self, current_x: float, current_y: float, is_goal: bool
+    ) -> Dict:
+        """Computes the reward for the current step."""
+        return await self.send(
+            "ChromiumRL.computeReward",
+            {"currentX": current_x, "currentY": current_y, "isGoal": is_goal},
+        )
 
     async def __aenter__(self):
         await self.connect()

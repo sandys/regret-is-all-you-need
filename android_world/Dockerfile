@@ -153,6 +153,14 @@ COPY docker_setup/s6/xvfb/run /etc/services.d/xvfb/run
 # Copy initialization scripts
 COPY docker_setup/s6/cont-init.d/01-vnc-check /etc/cont-init.d/01-vnc-check
 
+# Copy VNC services
+COPY docker_setup/s6/novnc/run /etc/services.d/novnc/run
+COPY docker_setup/s6/x11vnc/run /etc/services.d/x11vnc/run
+COPY docker_setup/s6/xvfb/run /etc/services.d/xvfb/run
+
+# Copy initialization scripts
+COPY docker_setup/s6/cont-init.d/01-vnc-check /etc/cont-init.d/01-vnc-check
+
 RUN chmod +x /etc/services.d/emulator/run \
              /etc/services.d/android_world/run \
              /etc/services.d/cdp-bridge/run \

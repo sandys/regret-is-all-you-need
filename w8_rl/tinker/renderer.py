@@ -61,6 +61,18 @@ Example:
 <action>up</action>
 """
 
+DEFAULT_GRIDDLY_PROMPT = """You are an AI agent playing a maze game.
+Navigate to the goal 'x'.
+
+Output your move wrapped in action tags:
+<action>up</action>
+Valid moves: up, down, left, right.
+
+STRATEGY:
+1. SCAN THE MAP: Look at the 'GRID MAP'.
+2. PLAN AHEAD: If a direct path is blocked, move AWAY from the goal to go around it.
+3. AVOID LOOPS: Don't visit the same state repeatedly.
+"""
 
 class W8RLRenderer:
     """
@@ -203,39 +215,11 @@ class W8RLRenderer:
         task_type = task_payload.get("task_type", "design2code")
         messages = []
 
-<<<<<<< HEAD
         if task_type == "griddly":
             # --- Dynamic Griddly Prompt Construction ---
             game_name = task_payload.get("game_name", "Griddly Game")
             game_description = task_payload.get("game_description", "Play the game.")
             win_condition = task_payload.get("win_condition", "Reach the goal.")
-=======
-        # Detect task type
-        task_type = task_payload.get("task_type", "")
-        is_swebench = (
-            task_type == "swe-bench"
-            or task_payload.get("test_patch")
-            or task_payload.get("repo")
-        )
-        is_design2code = (
-            task_type == "design2code"
-            or task_payload.get("reference_image")
-        )
-
-        # Select appropriate system prompt
-        if is_swebench:
-            system_content = DEFAULT_SWEBENCH_PROMPT
-        elif is_design2code:
-            system_content = self._system_prompt
-        else:
-            # Default to design2code prompt for backward compatibility
-            system_content = self._system_prompt
-
-        # Add problem statement
-        problem_statement = task_payload.get("problem_statement", "")
-        if problem_statement:
-            system_content = f"{system_content}\n\nProblem:\n{problem_statement}"
->>>>>>> 6eeacbf (intermediate)
 
             # Format Legend
             legend = task_payload.get("legend", {})
@@ -268,8 +252,6 @@ Your avatar has an orientation. Rotating changes which direction is 'forward'.""
 - A or 1: Move left
 - S or 4: Move down
 - D or 3: Move right
-
-<<<<<<< HEAD
 Simple 4-direction grid movement. No rotation."""
                         
                         else:
@@ -279,6 +261,7 @@ Simple 4-direction grid movement. No rotation."""
                     except Exception as e:
                         logger.warning(f"Failed to parse YAML for controls: {e}")
 
+            # Build system message
             system_content = DEFAULT_GRIDDLY_PROMPT.format(
                 game_name=game_name,
                 game_description=game_description,
@@ -287,75 +270,34 @@ Simple 4-direction grid movement. No rotation."""
                 controls_str=controls_str,
             )
             messages.append({"role": "system", "content": system_content})
-=======
-        if is_swebench:
-            # SWE-bench specific fields
-            repo = task_payload.get("repo", "")
-            if repo:
-                user_content_parts.append(f"Repository: {repo}")
 
-            fail_to_pass = task_payload.get("fail_to_pass", [])
-            if fail_to_pass:
-                if isinstance(fail_to_pass, str):
-                    user_content_parts.append(f"Tests to fix: {fail_to_pass}")
-                else:
-                    user_content_parts.append(f"Tests to fix: {', '.join(fail_to_pass[:5])}")
-
-            # Add task prompt
-            user_content_parts.append(
-                "Analyze the bug and generate a git diff patch that fixes it. "
-                "Wrap your output in action tags."
-            )
-
-        elif is_design2code:
-            # Add reference image for Design2Code
-            reference_image = task_payload.get("reference_image")
-            if reference_image:
-                image_content = self._load_image_content(reference_image)
-                if image_content:
-                    user_content_parts.append(image_content)
-                else:
-                    user_content_parts.append(f"[Reference image: {reference_image}]")
-
-            # Add task prompt
-            user_content_parts.append(
-                "Generate HTML/CSS that matches the reference image. "
-                "Wrap your output in action tags."
-            )
-
-        else:
-            # Generic prompt
-            user_content_parts.append(
-                "Complete the task as described. "
-                "Wrap your output in action tags."
-            )
->>>>>>> 6eeacbf (intermediate)
-
+            # Build user message with current state
             signals = obs_ref.signals
             visual_grid = signals.get("visual_grid", "No grid available")
-            agent_pos = signals.get("agent_pos", "unknown")
-            goal_pos = signals.get("goal_pos", "unknown")
+            agent_pos = signals.get("agent_pos", (0, 0))
+            goal_pos = signals.get("goal_pos", (0, 0))
             step = signals.get("step", 0)
             max_steps = signals.get("max_steps", 100)
-
+            valid_moves = signals.get("valid_moves", [])
+            visited_count = signals.get("visited_states_count", 0)
+            
             user_content_parts = []
             user_content_parts.append(f"Step {step}/{max_steps}")
-            user_content_parts.append(f"CURRENT GRID MAP:\n{visual_grid}")
+            user_content_parts.append(f"GRID MAP:\n{visual_grid}")
             user_content_parts.append(f"Your position: {agent_pos}")
             user_content_parts.append(f"Goal position: {goal_pos}")
-
+            user_content_parts.append(f"Visited states: {visited_count}")
+            user_content_parts.append(f"Valid moves: {', '.join(valid_moves)}")
+            
             # Add screenshot if available
-            # OPTIMIZATION: Disabled for Griddly to rely on text-based grid
-            # if obs_ref.screenshot_path:
-            #      image_content = self._load_image_content(obs_ref.screenshot_path)
-            #      if image_content:
-            #          user_content_parts.append(image_content)
+            if obs_ref.screenshot_path:
+                 image_content = self._load_image_content(obs_ref.screenshot_path)
+                 if image_content:
+                     user_content_parts.append(image_content)
 
-            user_content_parts.append(
-                "Think about the map and your rules, then output your next action."
-            )
+            user_content_parts.append("Respond with <action>move</action> (e.g., <action>up</action>)")
             messages.append({"role": "user", "content": "\n\n".join(user_content_parts)})
-
+            
         else:
             # --- Design2Code Prompt Construction (Default) ---
             system_content = self._system_prompt

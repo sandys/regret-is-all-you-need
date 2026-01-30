@@ -60,6 +60,7 @@ def play_random(game):
     
     total_reward = 0
     while not state.is_terminal():
+        obs = state.observation_tensor(0)
         legal_actions = state.legal_actions()
         action = random.choice(legal_actions)
         action_char = ['w', 'a', 's', 'd'][action]
@@ -74,32 +75,49 @@ def play_random(game):
     print(f"\nGame Over! Total Return: {total_reward}")
 
 def train_dqn(game):
-    # Using Simple Q-Learning instead of full TF DQN for stability
-    print("\n--- Training with Simple Q-Learning Agent ---")
+    print("\n--- Training with DQN Agent ---")
     
+    # 1. Wrap the game in an RL Environment
+    # CRITICAL: Pass the EXISTING game instance to avoid re-initializing connection
     env = rl_environment.Environment(game)
+    info_state_size = env.observation_spec()["info_state"][0]
     num_actions = env.action_spec()["num_actions"]
-    
-    agent = SimpleQLearningAgent(num_actions)
 
-    num_episodes = 2 # Short run for verification
+    # 2. Create DQN Agent
+    agent = dqn.DQN(
+        player_id=0,
+        state_representation_size=info_state_size,
+        num_actions=num_actions,
+        hidden_layers_sizes=[64, 64],
+        replay_buffer_capacity=10000,
+        batch_size=32,
+        epsilon_start=1.0,
+        epsilon_end=0.1,
+        epsilon_decay_duration=1000  # Decay over 1000 steps
+    )
+
+    # 3. Training Loop
+    num_episodes = 5  # Keep it small for testing
     
     for episode in range(num_episodes):
-        print(f"\n--- Episode {episode + 1} ---")
         time_step = env.reset()
         episode_reward = 0
         
         while not time_step.last():
+            # Agent picks action
             action = agent.step(time_step)
-            next_time_step = env.step([action])
             
-            # Learn
-            agent.learn(time_step, action, next_time_step)
+            # Environment steps
+            time_step = env.step([action])
             
-            episode_reward += next_time_step.rewards[0]
-            print(f"Reward: {next_time_step.rewards[0]:.4f}")
-            
-            time_step = next_time_step
+            # Agent learns
+            if not time_step.last():
+                pass 
+            else:
+                agent.step(time_step)
+
+            episode_reward += time_step.rewards[0]
+            print(f"Ep {episode} | Reward: {time_step.rewards[0]:.4f}")
 
         print(f"Episode {episode} finished. Total Reward: {episode_reward}")
 
@@ -107,7 +125,7 @@ def train_dqn(game):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--algo", type=str, default="dqn", choices=["random", "dqn"], help="Algorithm to use")
+    parser.add_argument("--algo", type=str, default="random", choices=["random", "dqn"], help="Algorithm to use")
     args = parser.parse_args()
 
     print(f"Loading Griddly OpenSpiel Game with {args.algo}...")

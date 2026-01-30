@@ -675,3 +675,66 @@ def load_swebench_tasks(
             
     logger.info(f"Loaded {len(tasks)} enriched Griddly tasks from {task_dir}")
     return tasks
+
+
+def load_griddly_tasks(
+    task_dir: str,
+    limit: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Load Griddly tasks from a directory.
+    
+    Expected structure:
+    task_dir/
+    ├── griddly_game_0001/
+    │   ├── griddly.yaml
+    │   └── metadata.json
+    
+    Args:
+        task_dir: Path to tasks directory
+        limit: Max number of tasks to load
+        
+    Returns:
+        List of task payloads
+    """
+    import json
+    from pathlib import Path
+    
+    task_path = Path(task_dir)
+    if not task_path.exists():
+        raise FileNotFoundError(f"Task directory not found: {task_dir}")
+        
+    tasks = []
+    for subdir in sorted(task_path.iterdir()):
+        if not subdir.is_dir():
+            continue
+            
+        instance_id = subdir.name
+        
+        # Check if it's a griddly task
+        if not instance_id.startswith("griddly_"):
+            continue
+            
+        # Load metadata
+        metadata_path = subdir / "metadata.json"
+        metadata = {}
+        if metadata_path.exists():
+            with open(metadata_path) as f:
+                metadata = json.load(f)
+                
+        task = {
+            "task_type": "griddly",
+            "instance_id": instance_id,
+            "task_id": instance_id,
+            "problem_statement": "Navigate the maze to reach the goal.",
+            "task_dir": str(subdir),
+            "max_steps": metadata.get("max_steps", 100),
+            "game_url": metadata.get("game_url", "wootzapp://wootz-griddly"),
+        }
+        tasks.append(task)
+        
+        if limit is not None and len(tasks) >= limit:
+            break
+            
+    logger.info(f"Loaded {len(tasks)} Griddly tasks from {task_dir}")
+    return tasks

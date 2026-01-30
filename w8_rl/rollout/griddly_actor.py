@@ -1,3 +1,4 @@
+
 import asyncio
 import base64
 import logging
@@ -13,12 +14,10 @@ from w8_rl.rollout.config import RolloutConfig
 
 logger = logging.getLogger(__name__)
 
-
 @ray.remote
 class GriddlyEnvActor:
     """
     Adapter for GriddlyEnv to match EnvActor's interface for Tinker.
-
     This allows GriddlyEnv to be used with TinkerEnvAdapter and W8RLEnvGroupBuilder.
     """
 
@@ -26,7 +25,6 @@ class GriddlyEnvActor:
         self.env_id = env_id
         self.config = config
         self.env: Optional[GriddlyEnv] = None
-
         self.epoch = 0
         self.step_id = 0
         self.task_payload: Dict[str, Any] = {}
@@ -88,7 +86,6 @@ class GriddlyEnvActor:
             action: Action string (e.g., "w", "a", "s", "d")
             epoch: Expected epoch
             step_id: Expected step_id
-
         Returns:
             Tuple (obs_ref, reward, done, info)
         """
@@ -96,7 +93,6 @@ class GriddlyEnvActor:
             raise ValueError(f"Epoch mismatch: {epoch} != {self.epoch}")
         if step_id != self.step_id:
             raise ValueError(f"Step ID mismatch: {step_id} != {self.step_id}")
-
         if not self.env:
             raise RuntimeError("Environment not initialized")
 
@@ -104,19 +100,16 @@ class GriddlyEnvActor:
         # Tinker renderer sends "w", "a", "s", "d" wrapped in XML or JSON usually,
         # but W8RLRenderer.tokens_to_action might strip it down.
         # We need to handle what Tinker sends.
-
         # Strip action tags if present (Tinker might send <action>...</action>)
         clean_action = action
         if "<action>" in action:
             import re
-
             match = re.search(r"<action.*?>(.*?)</action>", action, re.DOTALL)
             if match:
                 content = match.group(1).strip()
                 # Try JSON
                 if content.startswith("{"):
                     import json
-
                     try:
                         data = json.loads(content)
                         clean_action = data.get("content", data.get("type", ""))
@@ -178,7 +171,6 @@ class GriddlyEnvActor:
         obs_ref, _, _ = await self._capture_state(
             provided_screenshot_b64=step_result["observation"]
         )
-
         # Inject parsed grid info into signals for the Renderer
         obs_ref.signals["visual_grid"] = visual_grid
         obs_ref.signals["agent_pos"] = agent_pos
@@ -216,7 +208,6 @@ class GriddlyEnvActor:
             screenshot_b64 = None
             # screenshot_b64 = await self.env.take_screenshot()
 
-        # Save screenshot to disk (ObsRef expects a path)
         screenshot_dir = Path(f"/tmp/rollout/screenshots/{self.env_id}")
         screenshot_dir.mkdir(parents=True, exist_ok=True)
         screenshot_path = screenshot_dir / f"epoch{self.epoch}_step{self.step_id}.png"
@@ -249,7 +240,6 @@ class GriddlyEnvActor:
         """Helper to compute valid moves for prompt."""
         if not rows or not agent_pos:
             return []
-
         col, row = agent_pos
         moves = []
         # Up

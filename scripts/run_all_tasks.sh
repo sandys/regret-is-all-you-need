@@ -129,6 +129,7 @@ while [[ $# -gt 0 ]]; do
             POLICY="$2"
             shift 2
             ;;
+
         --algo)
             ALGO="$2"
             shift 2
@@ -217,8 +218,8 @@ while [[ $# -gt 0 ]]; do
             echo "Unknown option: $1"
             echo "Usage: $0 [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild]"
             echo "       [--design2code-official] [--model MODEL] [--avd-rehydrate|--avd-cold-boot]"
-            echo "       [--snapshot PATH] [--scheduler-type fifo|shds] [--horizon-policy fixed|bucketed]"
-            echo "       [--max-episodes N] [--max-steps N]"
+            echo "       [--scheduler-type fifo|shds] [--horizon-policy fixed|bucketed]"
+            echo "       [--max-episodes N] [--max-steps N] [--openspiel] [--tinker] [--algo ALGO]"
             exit 1
             ;;
     esac
@@ -642,7 +643,6 @@ start_emulator() {
         if [ "$cdp_ok" = true ]; then
             log_info "Waiting for ADB device..."
             docker exec android-world adb wait-for-device shell echo "Device ready"
-            
             return 0
         else
             log_error "CDP endpoint not responding or wrong browser"

@@ -524,3 +524,4 @@ async def run_training(args: argparse.Namespace) -> None:
 if __name__ == "__main__":
     args = parse_args()
     asyncio.run(run_training(args))
+
