@@ -52,6 +52,7 @@ docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head and
 - [Outputs & Reward Curves](#outputs--reward-curves)
 - [AVD Snapshot Caching](#avd-snapshot-caching)
 - [Lint & Tests (Docker)](#lint--tests-docker)
+- [Docusaurus Documentation](#docusaurus-documentation)
 - [Architecture (Execution Paths)](#architecture-execution-paths)
 - [File Glossary](#file-glossary)
 - [Key Fixes & Learnings](#key-fixes--learnings-january-2026)
@@ -548,6 +549,42 @@ DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
   ray-worker python -m pytest tests/ -v
 ```
+
+---
+
+## Docusaurus Documentation
+
+We maintain a **Docusaurus-ready doc set** under `docusaurus/`. This is regenerated periodically by AI and **must stay MDX-safe**.
+
+### What it is
+- `docusaurus/docs/` — Docusaurus markdown files
+- `docusaurus/sidebars.js` — sidebar structure (W8‑RL → sections)
+- `docusaurus/README.md` — integration notes
+
+### How to generate (human + AI workflow)
+
+1) **Read the current repo** (README + specs + key code).  
+2) **Regenerate `docusaurus/` docs** with the same structure and headings.  
+3) **Fix MDX hazards** (`<...>` must be fenced or escaped).  
+4) **Run Docusaurus lints** (Docker-only).  
+
+We intentionally **do not** provide a script to generate docs because the generator must *understand the code and specs*.
+The lint suite enforces required formatting and MDX safety.
+
+### Run Docusaurus lints (Docker-only)
+
+```bash
+./scripts/run_docusaurus_lint.sh
+```
+
+This runs only the Docusaurus lint suite (separate from W8‑RL runtime lints) and enforces:
+- No raw `<...>` outside code blocks
+- Front‑matter `id`, `title`, `sidebar_position`
+- Code fences have language tags
+- Consistent naming (`W8‑RL`)
+- “Next steps” sections
+- Admonitions for critical requirements
+- Sidebar capitalization and structure
 
 ---
 
