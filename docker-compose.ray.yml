@@ -406,7 +406,7 @@ services:
       - eval  # Build with: docker compose --profile eval build design2code-eval
 
   # ============================================
-  # Android Emulator for standalone testing
+  # Android Emulators for standalone testing
   # ============================================
   # Inherits from android-base, only overrides name and profile
   android-world:
@@ -415,6 +415,21 @@ services:
     hostname: android-world
     profiles:
       - standalone
+
+  # Second Android emulator for parallel rollouts with full isolation
+  android-world-1:
+    <<: *android-base
+    container_name: android-world-1
+    hostname: android-world-1
+    ports:
+      - "9225:9224"      # CDP port (different host port)
+      - "5556:5554"      # ADB port (different host port)
+    volumes:
+      - android-dot-android-1:/root/.android
+      - android-emulator-1:/root/android_emulator
+    profiles:
+      - standalone
+      - multi-emulator
 
 volumes:
   # Shared screenshot storage for InferenceRouter locality
@@ -425,6 +440,11 @@ volumes:
   android-dot-android:
     driver: local
   android-emulator:
+    driver: local
+  # Second emulator volumes (for parallel isolation)
+  android-dot-android-1:
+    driver: local
+  android-emulator-1:
     driver: local
 
 networks:

@@ -545,22 +545,25 @@ class TaskImageBuilder:
         logger.info(f"Using Dockerfile: {task_dockerfile}")
 
         try:
-            image, build_logs = self.docker_client.images.build(
-                path=str(task_dockerfile.parent),
-                tag=image_name,
-                rm=True,
-                forcerm=True,
+            # Use subprocess with BuildKit enabled (required for --mount in Dockerfiles)
+            import subprocess
+            env = {**os.environ, "DOCKER_BUILDKIT": "1"}
+            result = subprocess.run(
+                ["docker", "build", "-t", image_name, "."],
+                cwd=str(task_dockerfile.parent),
+                env=env,
+                capture_output=True,
+                text=True,
             )
-            for log in build_logs:
-                if "stream" in log:
-                    logger.debug(log["stream"].strip())
-                elif "error" in log:
-                    logger.error(log["error"])
+            if result.returncode != 0:
+                raise BuildError(result.stderr or result.stdout)
             logger.info(f"Successfully built image {image_name}")
             return image_name
-        except BuildError as e:
-            logger.error(f"Failed to build image for {task.instance_id}: {e}")
+        except BuildError:
             raise
+        except Exception as e:
+            logger.error(f"Failed to build image for {task.instance_id}: {e}")
+            raise BuildError(str(e))
 
     def build_gold_image(
         self,
@@ -621,21 +624,25 @@ class TaskImageBuilder:
                 shutil.copytree(task_dir, build_context)
 
                 try:
-                    image, build_logs = self.docker_client.images.build(
-                        path=str(build_context),
-                        dockerfile="Dockerfile.gold",
-                        tag=image_name,
-                        rm=True,
-                        forcerm=True,
+                    # Use subprocess with BuildKit enabled
+                    import subprocess
+                    env = {**os.environ, "DOCKER_BUILDKIT": "1"}
+                    result = subprocess.run(
+                        ["docker", "build", "-f", "Dockerfile.gold", "-t", image_name, "."],
+                        cwd=str(build_context),
+                        env=env,
+                        capture_output=True,
+                        text=True,
                     )
-                    for log in build_logs:
-                        if "stream" in log:
-                            logger.debug(log["stream"].strip())
+                    if result.returncode != 0:
+                        raise BuildError(result.stderr or result.stdout)
                     logger.info(f"Successfully built gold image {image_name}")
                     return image_name
-                except BuildError as e:
-                    logger.error(f"Failed to build gold image for {task.instance_id}: {e}")
+                except BuildError:
                     raise
+                except Exception as e:
+                    logger.error(f"Failed to build gold image for {task.instance_id}: {e}")
+                    raise BuildError(str(e))
 
             # Generate gold Dockerfile from template
             if task.is_python_task:
@@ -738,24 +745,26 @@ CMD ["/bin/sh", "-c", "{task.serve_cmd} || npm start -- --port {task.serve_port}
             dockerfile_path.write_text(gold_dockerfile)
 
             try:
-                image, build_logs = self.docker_client.images.build(
-                    path=str(build_context),
-                    dockerfile="Dockerfile.gold.generated",
-                    tag=image_name,
-                    rm=True,
-                    forcerm=True,
+                # Use subprocess with BuildKit enabled
+                import subprocess
+                env = {**os.environ, "DOCKER_BUILDKIT": "1"}
+                result = subprocess.run(
+                    ["docker", "build", "-f", "Dockerfile.gold.generated", "-t", image_name, "."],
+                    cwd=str(build_context),
+                    env=env,
+                    capture_output=True,
+                    text=True,
                 )
-
-                for log in build_logs:
-                    if "stream" in log:
-                        logger.debug(log["stream"].strip())
-
+                if result.returncode != 0:
+                    raise BuildError(result.stderr or result.stdout)
                 logger.info(f"Successfully built gold image {image_name}")
                 return image_name
 
-            except BuildError as e:
-                logger.error(f"Failed to build gold image for {task.instance_id}: {e}")
+            except BuildError:
                 raise
+            except Exception as e:
+                logger.error(f"Failed to build gold image for {task.instance_id}: {e}")
+                raise BuildError(str(e))
 
 def main():
     """CLI for building task images."""
