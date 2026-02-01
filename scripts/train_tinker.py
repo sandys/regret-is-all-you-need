@@ -462,35 +462,38 @@ async def run_training(args: argparse.Namespace) -> None:
         logger.warning(f"CDPPool check failed: {e}, disabling pool")
         cdp_pool = None
 
-    # CLIP server is only needed for real training with visual rewards
-    # Skip for stub policy to avoid slow model loading
+    # CLIP server is REQUIRED for real Tinker training
+    # Skip only for MockTinker (stub policy)
     clip_server = None
     if args.policy != "stub":
-        from w8_rl.rewards.clip_server import get_clip_server, get_or_create_clip_server
+        from w8_rl.rewards.clip_server import get_clip_server
 
-        # First try to get existing CLIPServer from clip-server container
+        # Remote CLIPServer MUST exist - fail catastrophically if not found
+        # This ensures the distributed architecture is working correctly
+        logger.info("Connecting to remote CLIPServer in w8rl namespace...")
+        logger.info("(If this fails, ensure clip-server container is running and healthy)")
+
         try:
-            logger.info("Looking for remote CLIPServer in w8rl namespace...")
             clip_server = get_clip_server(
                 server_name="clip_server",
                 namespace="w8rl",
-                timeout_s=10.0,
+                timeout_s=30.0,  # Give it more time to connect
             )
             logger.info("Connected to remote CLIPServer!")
-        except ValueError:
-            # Fallback: create local CLIPServer (slow - downloads model)
-            logger.warning(
-                "Remote CLIPServer not found. Creating local instance "
-                "(this will be slow on first run - consider starting clip-server container)"
+        except ValueError as e:
+            logger.error(
+                "FATAL: Remote CLIPServer not found!\n"
+                "The clip-server container must be running for real Tinker training.\n"
+                "Start it with: docker compose -f docker-compose.ray.yml --profile standalone up -d clip-server\n"
+                "Then wait for it to be healthy before running training.\n"
+                f"Original error: {e}"
             )
-            clip_server = get_or_create_clip_server(
-                model_name="ViT-B-32",
-                pretrained="openai",
-                server_name="clip_server_local",
-            )
-            logger.info("Local CLIPServer ready")
+            raise RuntimeError(
+                "Remote CLIPServer not found. Cannot proceed with real Tinker training. "
+                "Use --policy stub for MockTinker testing, or start the clip-server container."
+            ) from e
     else:
-        logger.info("Skipping CLIPServer (stub policy)")
+        logger.info("Skipping CLIPServer (MockTinker stub policy)")
 
     # Load tokenizer
     model_name = args.model
@@ -500,7 +503,7 @@ async def run_training(args: argparse.Namespace) -> None:
 
     # Create policy
     if args.policy == "stub":
-        logger.info("Using stub policy (mock responses)")
+        logger.info("Using MockTinker StubPolicy (NOT real Tinker - mock responses only)")
         from w8_rl.tinker.compat import StubPolicy
         policy = StubPolicy(tokenizer)
     else:
@@ -510,14 +513,23 @@ async def run_training(args: argparse.Namespace) -> None:
 
     # Create training client
     if args.policy == "stub":
-        logger.info("Using mock training client (stub policy)")
+        logger.info("Using MockTinkerClient (NOT real Tinker - no actual training)")
         from w8_rl.tinker.compat import MockTinkerClient
         training_client: "TinkerTrainingClient" = MockTinkerClient(model_name)  # type: ignore[assignment]
     else:
+        import tinker
         from w8_rl.tinker.training import TinkerTrainingClient
+
+        # Create Tinker ServiceClient first
+        api_key = os.environ.get("TINKER_API_KEY")
+        if not api_key:
+            raise ValueError("TINKER_API_KEY environment variable is required for real Tinker training")
+        service_client = tinker.ServiceClient(api_key=api_key)
+        logger.info("Created Tinker ServiceClient for real training")
+
         training_client = TinkerTrainingClient(
+            service_client=service_client,
             model_name=model_name,
-            learning_rate=args.learning_rate,
             lora_rank=args.lora_rank,
         )
 
@@ -555,6 +567,12 @@ async def run_training(args: argparse.Namespace) -> None:
 
     # Metrics file
     metrics_file = output_dir / "metrics.jsonl"
+
+    # Initialize training client for async operations (real Tinker only)
+    if args.policy != "stub":
+        logger.info("Initializing Tinker training client...")
+        await training_client.ensure_training_client_async()
+        logger.info("Tinker training client initialized!")
 
     # Training loop
     start_time = time.time()
@@ -640,11 +658,15 @@ async def run_training(args: argparse.Namespace) -> None:
         )
 
         logger.info(f"Running forward_backward with {len(datums)} datums")
-        fb_result = training_client.forward_backward(datums)
+        fb_result = await training_client.forward_backward_async(datums)
         loss = fb_result.get("loss", 0.0) if isinstance(fb_result, dict) else fb_result
 
+        # Create optimizer params
+        from w8_rl.tinker.training import AdamParams
+        adam_params = AdamParams(lr=args.learning_rate)
+
         logger.info("Running optim_step")
-        optim_result = training_client.optim_step()
+        optim_result = await training_client.optim_step_async(adam_params)
         grad_norm = optim_result.get("grad_norm", 0.0) if isinstance(optim_result, dict) else optim_result
 
         # Compute metrics

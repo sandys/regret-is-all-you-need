@@ -97,7 +97,8 @@ services:
     hostname: clip-server
     shm_size: '2gb'
     environment:
-      - RAY_ADDRESS=ray-head:6379
+      # MUST use Ray client protocol for cross-container connections
+      - RAY_ADDRESS=ray://ray-head:10001
       - RAY_NAMESPACE=w8rl
     depends_on:
       ray-head:
@@ -105,7 +106,7 @@ services:
     networks:
       - ray-w8-rl
     healthcheck:
-      test: ["CMD", "python", "-c", "import ray; ray.init(address='ray-head:6379', namespace='w8rl'); ray.get_actor('clip_server', namespace='w8rl')"]
+      test: ["CMD", "python", "-c", "import ray; ray.init(address='ray://ray-head:10001', namespace='w8rl'); ray.get_actor('clip_server', namespace='w8rl')"]
       interval: 30s
       timeout: 15s
       retries: 5
