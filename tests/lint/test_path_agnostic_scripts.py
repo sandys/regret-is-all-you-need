@@ -77,10 +77,7 @@ def check_accepts_arbitrary_paths(filepath: Path) -> list[str]:
     source = filepath.read_text()
     violations = []
 
-    # Skip legacy scripts that will be deprecated
-    legacy_scripts = ["train_swebench.sh", "train_swebench_tinker.sh", "train_design2code.sh"]
-    if filepath.name in legacy_scripts:
-        return []
+    # No legacy scripts to skip - all deprecated scripts have been removed
 
     # Should have --task-dir argument
     if "task-dir" not in source and "TASK_DIR" not in source:
@@ -185,12 +182,7 @@ class TestPathAgnosticScripts:
         if not scripts:
             pytest.skip("No shell scripts found")
 
-        # Skip legacy scripts
-        legacy_scripts = ["train_swebench.sh", "train_swebench_tinker.sh", "train_design2code.sh"]
-        training_scripts = [
-            s for s in scripts
-            if "train" in s.name and s.name not in legacy_scripts
-        ]
+        training_scripts = [s for s in scripts if "train" in s.name]
 
         for script in training_scripts:
             source = script.read_text()

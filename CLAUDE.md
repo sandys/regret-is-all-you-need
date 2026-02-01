@@ -40,7 +40,7 @@ docker compose -f docker-compose.ray.yml --profile standalone run ray-worker bas
 # WRONG - Running on host (ABSOLUTELY FORBIDDEN)
 python -m w8_rl.openhands.cli execute --task django__django-10914
 w8-rl execute --task django__django-10914
-python scripts/eval_skyrl.py --num-instances 1
+python scripts/train_tinker.py --task-dir tasks --num-steps 1
 pytest tests/
 
 # WRONG - Even "quick tests" on host are forbidden

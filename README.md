@@ -9,27 +9,272 @@ Both interfaces run the **same task execution path**: tasks are built/started by
 
 ---
 
-## ⚠️ IMPORTANT: Use the Scripts (Do NOT run `docker compose` directly)
+## Reward Engineering
 
-**Do not run `docker compose` manually** unless you explicitly export `DOCKER_GID` first.  
-If you skip this, Docker socket permissions default to **118** and you will hit:
-```
-PermissionError: [Errno 13] Permission denied: /var/run/docker.sock
-```
+W8-RL implements state-of-the-art reward engineering based on recent research:
 
-✅ **Always use the provided scripts** (they auto-detect `DOCKER_GID`):
-- `./scripts/run_design2code_skyrl.sh` — SkyRL evaluation
-- `./scripts/run_design2code_openenv.sh` — OpenEnv evaluation
-- `./scripts/run_design2code_tinker.sh` — Tinker rollout (inference only)
-- `./scripts/train_design2code_tinker.sh` — Tinker RL training (GRPO)
-- `./scripts/run_all_tasks.sh` — SWE-bench tasks
+### Rubric-Based Partial Credit (SWE-RM inspired)
 
-Before any Tinker run, make sure your `.env` is exported so `TINKER_API_KEY`
-is visible to the scripts:
+Based on [SWE-RM (Dec 2025)](https://arxiv.org/abs/2512.21919), which showed execution-free reward models improve accuracy by +10%.
+
+- **LLM-based fact evaluation**: Each task has a rubric with verifiable facts
+- **Partial credit scoring**: Rewards scale with facts satisfied (0.0-1.0)
+- **Execution-free mode**: When tests unavailable, rubric becomes primary signal (40% weight)
+- **Adaptive weighting**: With tests: 30% test + 15% rubric; without: 40% rubric
+
+### Hard Task Biasing (WebGym inspired)
+
+Based on [WebGym (HuggingFace, 2025)](https://huggingface.co/papers/2601.02439), which showed biased sampling outperforms uniform.
+
+- **70/30 hard/easy split**: 70% of batches come from hard tasks (difficulty >= 5)
+- **Difficulty from rubrics**: Fact count determines task difficulty
+- **Configurable threshold**: Adjust `--hard-threshold` for your task distribution
+- **CLI flags**: `--hard-task-bias 0.7`, `--hard-threshold 5`, `--no-weighted-sampling`
+
+### Reward Signal Weights
+
+**SWE-bench tasks (with tests):**
+| Signal | Weight | Source |
+|--------|--------|--------|
+| Test pass rate | 30% | FAIL_TO_PASS execution |
+| Rubric partial credit | 15% | LLM fact evaluation |
+| Patch similarity | 15% | Meta SWERL comparison |
+| Semantic | 15% | Accessibility tree |
+| ChromiumRL | 15% | WootzApp browser signals |
+| Visual | 10% | SSIM screenshot |
+
+**SWE-bench tasks (execution-free):**
+| Signal | Weight | Source |
+|--------|--------|--------|
+| Rubric partial credit | 40% | LLM fact evaluation |
+| Patch similarity | 20% | Meta SWERL comparison |
+| Semantic | 15% | Accessibility tree |
+| ChromiumRL | 15% | WootzApp browser signals |
+| Visual | 10% | SSIM screenshot |
+
+**Design2Code tasks:**
+| Signal | Weight | Source |
+|--------|--------|--------|
+| Ground truth | 40% | CLIP/SSIM/text match |
+| Visual | 20% | SSIM screenshot |
+| Semantic | 20% | Accessibility tree |
+| ChromiumRL | 20% | WootzApp browser signals |
+
+---
+
+## Quick Start
 
 ```bash
+# 1. Setup prerequisites
+mkdir -p secrets
+cp /path/to/gcp-service-account.json secrets/
+cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/
+
+# 2. Export environment
 set -a; source .env; set +a
+
+# 3. Build the stack
+DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
+  UV_HTTP_TIMEOUT=300 docker compose -f docker-compose.ray.yml --profile standalone build
+
+# 4. Run a task
+./scripts/train.sh @design2code --policy stub --num-steps 1 --dry-run
 ```
+
+---
+
+## Contents
+
+- [Training Any Benchmark](#training-any-benchmark)
+- [Benchmark Families](#benchmark-families)
+- [Adding New Benchmarks](#adding-new-benchmarks)
+- [Prerequisites](#prerequisites)
+- [Build the Stack](#build-the-stack-required)
+- [Architecture](#architecture)
+- [Troubleshooting](#troubleshooting)
+
+---
+
+## Training Any Benchmark
+
+Train on any benchmark family with a single command:
+
+```bash
+# Train Design2Code
+./scripts/train.sh design2code --num-steps 100
+
+# Train SWE-bench
+./scripts/train.sh swebench --num-steps 100
+
+# Train your custom benchmark
+./scripts/train.sh my_new_benchmark --num-steps 50
+```
+
+**All paths are derived automatically** from the benchmark name. The script generates:
+
+```bash
+python scripts/train_tinker.py \
+  --benchmark-dir benchmarks/design2code \
+  --policy-config benchmarks/design2code/policy.json \
+  --task-dir benchmarks/design2code/tasks \
+  --num-steps 100
+```
+
+### Override Any Parameter
+
+```bash
+# Override defaults from command line
+./scripts/train.sh design2code \
+  --model Qwen/Qwen3-8B-Instruct \
+  --hard-task-bias 0.8 \
+  --group-size 8 \
+  --num-steps 200
+```
+
+---
+
+## Benchmark Families
+
+Each benchmark is a self-contained directory:
+
+```
+benchmarks/
+├── design2code/
+│   ├── policy.json      # Prompt templates, action format, reward weights
+│   ├── config.json      # Training defaults (model, hyperparameters)
+│   └── tasks/           # Task directories
+│       ├── design2code_0000/
+│       │   ├── metadata.json
+│       │   ├── reference.png
+│       │   └── reference.html
+│       └── ...
+│
+├── swebench/
+│   ├── policy.json
+│   ├── config.json
+│   └── tasks/
+│       ├── django__django-10914/
+│       │   ├── metadata.json
+│       │   └── rubric.json
+│       └── ...
+│
+└── my_new_benchmark/    # Easy to add!
+    ├── policy.json
+    ├── config.json
+    └── tasks/
+```
+
+### File Descriptions
+
+| File | Purpose |
+|------|---------|
+| `policy.json` | LLM prompts, action format, reward configuration |
+| `config.json` | Training defaults (model, hyperparameters, sampling) |
+| `tasks/` | Task directories with metadata.json each |
+
+---
+
+## Adding New Benchmarks
+
+### 1. Create Directory Structure
+
+```bash
+mkdir -p benchmarks/my_benchmark/tasks
+```
+
+### 2. Create policy.json
+
+```json
+{
+  "name": "my_benchmark",
+  "description": "My custom benchmark",
+  "task_type": "custom",
+
+  "model": {
+    "name": "Qwen/Qwen3-4B-Instruct-2507",
+    "max_tokens": 8192,
+    "stop_sequences": ["</action>"]
+  },
+
+  "prompts": {
+    "system": "You are an AI assistant. Output actions in <action>{...}</action> tags.",
+    "user_template": "{problem_statement}"
+  },
+
+  "action": {
+    "format": "json_tagged",
+    "tag": "action"
+  },
+
+  "rewards": {
+    "weights": {
+      "primary_signal": 0.6,
+      "secondary_signal": 0.4
+    }
+  }
+}
+```
+
+### 3. Create config.json
+
+```json
+{
+  "name": "my_benchmark",
+  "description": "My custom benchmark for XYZ tasks",
+
+  "training": {
+    "model": "Qwen/Qwen3-4B-Instruct-2507",
+    "max_tokens": 8192,
+    "group_size": 4,
+    "groups_per_batch": 4,
+    "learning_rate": 4e-5,
+    "num_steps": 100
+  },
+
+  "sampling": {
+    "hard_task_bias": 0.7,
+    "hard_threshold": 5
+  },
+
+  "output": {
+    "dir": "output/my_benchmark"
+  }
+}
+```
+
+### 4. Add Tasks
+
+Each task needs `metadata.json`:
+
+```json
+{
+  "instance_id": "my_task_001",
+  "problem_statement": "Description of what to do...",
+  "difficulty": 5,
+  "max_steps": 30
+}
+```
+
+### 5. Train!
+
+```bash
+./scripts/train.sh my_benchmark --num-steps 10 --dry-run  # Validate
+./scripts/train.sh my_benchmark --num-steps 100           # Train
+```
+
+---
+
+## Important: Use the Scripts
+
+**Do not run `docker compose` manually** unless you explicitly export `DOCKER_GID` first.
+
+Use the unified training script:
+```bash
+./scripts/train.sh <benchmark> [options]
+```
+
+Or for evaluation:
+- `./scripts/run_all_tasks.sh` — SWE-bench evaluation
 
 If you *must* run compose directly:
 ```bash
@@ -39,42 +284,20 @@ docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head and
 
 ---
 
-## Contents
-
-- [Prerequisites](#prerequisites)
-- [Build the Stack (Required)](#build-the-stack-required)
-- [Run Design2Code (SkyRL)](#run-design2code-skyrl)
-- [Run Design2Code (OpenEnv)](#run-design2code-openenv)
-- [Run Design2Code (Tinker)](#run-design2code-tinker)
-- [Train Design2Code (Tinker RL)](#train-design2code-tinker-rl)
-- [Run SWE-bench-verified](#run-swe-bench-verified)
-- [Canary Tasks](#canary-tasks)
-- [Outputs & Reward Curves](#outputs--reward-curves)
-- [AVD Snapshot Caching](#avd-snapshot-caching)
-- [Lint & Tests (Docker)](#lint--tests-docker)
-- [Docusaurus Documentation](#docusaurus-documentation)
-- [Architecture (Execution Paths)](#architecture-execution-paths)
-- [File Glossary](#file-glossary)
-- [Key Fixes & Learnings](#key-fixes--learnings-january-2026)
-- [Troubleshooting](#troubleshooting)
-- [Development Guidelines](#development-guidelines)
-
----
-
 ## Prerequisites
 
-1) **GCP Service Account** (for Gemini / OpenHands)
+1. **GCP Service Account** (for Gemini)
 ```bash
 mkdir -p secrets
 cp /path/to/your-service-account.json secrets/gcp-service-account.json
 ```
 
-2) **WootzApp APK** (ChromiumRL-enabled browser)
+2. **WootzApp APK** (ChromiumRL-enabled browser)
 ```bash
 cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/
 ```
 
-3) **Docker** (BuildKit enabled), x86_64 host, 16GB+ RAM.
+3. **Docker** (BuildKit enabled), x86_64 host, 16GB+ RAM.
 
 ---
 
@@ -95,142 +318,83 @@ This builds:
 
 ---
 
-## Run Design2Code (SkyRL)
+## SWE-bench Training
 
-SkyRL runs **Ray-backed BaseTextEnv** (external-policy mode). EnvActor owns the task container + browser; OpenHands supplies actions.
+### Quick Start
 
 ```bash
-./scripts/run_design2code_skyrl.sh design2code_0000 \
-  --episodes 1 \
-  --policy openhands
+# Run single task
+./scripts/run_all_tasks.sh --task django__django-10914
+
+# Run multiple tasks
+./scripts/run_all_tasks.sh --limit 5
 ```
 
-**Design2Code requires a SUBMIT action**. If the agent never submits HTML, the run **fails explicitly**.
+### Training with Hard Task Biasing
 
-Optional controls:
-- `--max-steps 16` (episode horizon)
-- `--output /home/ray/app/output/skyrl_results.jsonl`
+```bash
+./scripts/train.sh @swebench \
+    --limit 20 \
+    --hard-task-bias 0.7 \
+    --hard-threshold 5 \
+    --group-size 4 \
+    --num-steps 100
+```
+
+### Training Parameters
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `--hard-task-bias` | 0.7 | Fraction of hard tasks per batch |
+| `--hard-threshold` | 5 | Difficulty >= threshold = "hard" |
+| `--no-weighted-sampling` | false | Disable difficulty biasing |
+| `--min-difficulty` | None | Filter tasks by min difficulty |
+| `--max-difficulty` | None | Filter tasks by max difficulty |
+| `--group-size` | 4 | GRPO K (rollouts per task) |
+| `--learning-rate` | 4e-5 | Adam learning rate |
+
+### Rubric Generation
+
+Tasks need rubrics for partial credit. Generate them:
+
+```bash
+# Inside ray-worker container
+python -c "
+import asyncio
+from pathlib import Path
+from w8_rl.rewards.rubric_generator import RubricGenerator, generate_rubric_for_task
+
+async def main():
+    generator = RubricGenerator()
+    for task_dir in Path('tasks').iterdir():
+        if task_dir.is_dir() and not task_dir.name.startswith('.'):
+            await generate_rubric_for_task(task_dir, generator)
+
+asyncio.run(main())
+"
+```
 
 ---
 
-## Run Design2Code (OpenEnv)
+## Design2Code Training
 
-OpenEnv runs **Ray Serve + FastAPI** on `ray-head`, while the **OpenHands client runs in `ray-worker`**.
-
-```bash
-./scripts/run_design2code_openenv.sh design2code_0000 --use-openhands
-```
-
-Reference HTML path (no OpenHands):
-```bash
-./scripts/run_design2code_openenv.sh design2code_0000 --use-reference-html
-```
-
-Episodes/curves:
-```bash
-./scripts/run_design2code_openenv.sh design2code_0000 --use-openhands --episodes 3
-```
-
-Notes:
-- OpenEnv server is started in `ray-head` (Ray Serve deployment).
-- Client always talks to `http://ray-head:8000` by default.
-- Both paths go through EnvActor + emulator browser for reward.
-- **Design2Code requires a SUBMIT action**. If submit never happens, the server returns an error.
-- **OpenEnv saves output JSONL + reward curves + generated HTML**:
-  - `/home/ray/app/output/openenv_results.jsonl`
-  - `/home/ray/app/output/openenv_results.steps.jsonl`
-  - `/home/ray/app/output/openenv_results.steps.csv`
-- `/home/ray/app/output/openenv_results.episode0.generated.html`
-
----
-
-## Run Design2Code (Tinker)
-
-Tinker runs **Ray-backed EnvActor** directly with the Tinker sampling API.
-This run uses a **global token budget** plus a **per-step cap** and is the
-recommended way to evaluate a trained Tinker model on the same emulator + reward stack.
-
-Example evaluation run (task-dir mode, 3 episodes, 3M token budget):
-```bash
-./scripts/run_design2code_tinker.sh --task-dir tasks --limit 12 \
-  --policy tinker \
-  --model Qwen/Qwen3-4B-Instruct-2507 \
-  --episodes 3 \
-  --max-tokens 4096 \
-  --max-total-tokens 3000000
-```
-
-To evaluate a trained model, replace `--model` with the trained model id
-emitted by the training run (see training section below). **Important:** Tinker
-requires a *sampler path* (not the raw `:train:0` id), so use
-`trained_sampler_path.txt` and pass a tokenizer fallback for `tinker://` URLs.
-
-Outputs:
-- `/home/ray/app/output/tinker_results.jsonl`
-- `/home/ray/app/output/tinker_summary.json`
-
-Note:
-- The repo currently ships **5 Design2Code tasks** (`tasks/design2code_*`). If you pass `--limit 12`,
-  only the available tasks are used and repeated across episodes.
-- **Tokenizer cache prefix:** set `HF_HOME=/home/ray/.cache/huggingface` (or another persistent path)
-  so tokenizer/model downloads are cached across runs. If `HF_HUB_ENABLE_HF_TRANSFER=1` is set,
-  install `hf_transfer` or unset the flag, otherwise tokenizer download will fail.
-
----
-
-## Train Design2Code (Tinker RL)
-
-Tinker RL training performs **actual gradient updates** using GRPO
-(Group Relative Policy Optimization) on the same EnvActor + emulator reward path.
-
-Unlike the rollout script above, this script:
-- Samples multiple responses per task (`--group-size`)
-- Computes per-group advantages (`reward - mean(group)`)
-- Calls `forward_backward` to compute gradients
-- Calls `optim_step` to update LoRA weights
-- Produces per-step training metrics that can be plotted as reward curves
-
-### Prerequisites
+### Quick Sanity Run
 
 ```bash
-# Ensure API keys from .env are exported into your shell
-set -a; source .env; set +a
-```
-
-### 0) (Recommended) Build the full stack first
-
-```bash
-DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
-  UV_HTTP_TIMEOUT=300 docker compose -f docker-compose.ray.yml --profile standalone build
-```
-
-Notes:
-- The training script also rebuilds and starts required services.
-- This explicit build step is still recommended after dependency changes.
-
-### 1) Quick sanity training run (cheap + fast)
-
-Use this first to confirm the full loop (rollout -> reward -> train) works:
-
-```bash
-./scripts/train_design2code_tinker.sh \
-    --task-dir tasks \
+./scripts/train.sh @design2code \
     --limit 2 \
     --group-size 2 \
     --groups-per-batch 1 \
     --num-steps 1 \
     --max-tokens 1024 \
-    --max-total-tokens 3000000 \
-    --model Qwen/Qwen3-4B-Instruct-2507
+    --policy stub \
+    --dry-run
 ```
 
-### 2) Budgeted real training run (recommended template)
-
-This keeps cost bounded while still producing meaningful reward curves:
+### Full Training Run
 
 ```bash
-./scripts/train_design2code_tinker.sh \
-    --task-dir tasks \
+./scripts/train.sh @design2code \
     --limit 12 \
     --model Qwen/Qwen3-4B-Instruct-2507 \
     --learning-rate 4e-5 \
@@ -239,122 +403,6 @@ This keeps cost bounded while still producing meaningful reward curves:
     --groups-per-batch 2 \
     --max-tokens 4096 \
     --num-steps 10 \
-    --max-total-tokens 3000000 \
-    --output-dir output/tinker_train
-```
-
-### 3) Capture the trained model id + sampler path
-
-The trained model id is printed by the Tinker SDK during training and looks like:
-`<uuid>:train:0`.  
-However, **evaluation must use the sampler path** that training exports:
-`tinker://<uuid>:train:0/sampler_weights/<name>`.
-
-Capture logs and extract the model id:
-
-```bash
-# Capture logs from the training script
-./scripts/train_design2code_tinker.sh ... 2>&1 | tee output/tinker_train/train.log
-
-# Find the trained model id line
-rg -n "TrainingClient initialized for model" output/tinker_train/train.log
-```
-
-Example log line:
-
-```text
-TrainingClient initialized for model 413ca887-9e1e-5ac5-82e4-a15a7722800d:train:0
-```
-
-The training script also writes:
-- `output/tinker_train/trained_model_id.txt`
-- `output/tinker_train/trained_sampler_path.txt`
-
-Use the sampler path **and** a tokenizer fallback for evaluation:
-
-```bash
-./scripts/run_design2code_tinker.sh \
-    --task-dir tasks \
-    --limit 12 \
-    --policy tinker \
-    --model $(cat output/tinker_train/trained_sampler_path.txt) \
-    --tokenizer-model Qwen/Qwen3-4B-Instruct-2507 \
-    --episodes 3 \
-    --max-tokens 4096 \
-    --max-total-tokens 3000000
-```
-
-### 4) Compare "before vs after" on Design2Code
-
-1) Run a baseline evaluation with the base model:
-
-```bash
-./scripts/run_design2code_tinker.sh --task-dir tasks --limit 12 \
-  --policy tinker \
-  --model Qwen/Qwen3-4B-Instruct-2507 \
-  --episodes 3 \
-  --max-tokens 4096 \
-  --max-total-tokens 3000000 \
-  --output-dir output/tinker_eval_base
-```
-
-2) Run the trained model evaluation:
-
-```bash
-./scripts/run_design2code_tinker.sh --task-dir tasks --limit 12 \
-  --policy tinker \
-  --model $(cat output/tinker_train/trained_sampler_path.txt) \
-  --tokenizer-model Qwen/Qwen3-4B-Instruct-2507 \
-  --episodes 3 \
-  --max-tokens 4096 \
-  --max-total-tokens 3000000 \
-  --output-dir output/tinker_eval_trained
-```
-
-3) Compare summaries:
-
-```bash
-cat output/tinker_eval_base/tinker_summary.json
-cat output/tinker_eval_trained/tinker_summary.json
-```
-
-Key fields to compare:
-- `avg_reward`
-- `completed`
-- `total_tokens_used`
-
-Optional: compute the delta directly (inside Docker):
-
-```bash
-DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
-docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
-  python - <<'PY'
-import json
-from pathlib import Path
-
-base = json.loads(Path("output/tinker_eval_base/tinker_summary.json").read_text())
-trained = json.loads(Path("output/tinker_eval_trained/tinker_summary.json").read_text())
-
-print("base avg_reward   :", round(base.get("avg_reward", 0.0), 4))
-print("trained avg_reward:", round(trained.get("avg_reward", 0.0), 4))
-print("delta             :", round(trained.get("avg_reward", 0.0) - base.get("avg_reward", 0.0), 4))
-print("base tokens       :", base.get("total_tokens_used"))
-print("trained tokens    :", trained.get("total_tokens_used"))
-PY
-```
-
-### Full Training with DeepCoder Hyperparameters (expensive)
-
-```bash
-./scripts/train_design2code_tinker.sh \
-    --task-dir tasks \
-    --model Qwen/Qwen3-4B-Instruct-2507 \
-    --learning-rate 4e-5 \
-    --lora-rank 32 \
-    --group-size 8 \
-    --groups-per-batch 4 \
-    --max-tokens 24576 \
-    --num-steps 100 \
     --output-dir output/tinker_train
 ```
 
@@ -362,323 +410,367 @@ PY
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--model` | `Qwen/Qwen3-4B-Instruct-2507` | Base model for sampling/training |
+| `--model` | `Qwen/Qwen3-4B-Instruct-2507` | Base model |
 | `--learning-rate` | `4e-5` | Adam learning rate |
-| `--lora-rank` | `32` | LoRA rank for parameter-efficient training |
+| `--lora-rank` | `32` | LoRA rank |
 | `--group-size` | `8` | Rollouts per task (GRPO K) |
 | `--groups-per-batch` | `4` | Tasks per training step |
 | `--max-tokens` | `24576` | Max generation tokens |
-| `--num-steps` | `100` | Number of training steps |
-| `--max-total-tokens` | unset | Global token budget across the run (hard stop) |
-| `--limit` | unset | Max number of Design2Code tasks to load |
-| `--output-dir` | `output/tinker_train` | Where training metrics + summary are written |
+| `--num-steps` | `100` | Training steps |
 
-Practical guidance:
-- Use `--max-total-tokens 3000000` to cap spend.
-- Increase `--group-size` for a stronger GRPO signal (more samples per task).
-- Increase `--groups-per-batch` to train on multiple tasks per step.
-- Keep `--max-tokens` moderate (e.g., 1024-4096) for speed/cost control.
+---
 
-### Outputs
+## Task Configuration
+
+### Task Structure
 
 ```
-output/tinker_train/
-├── metrics.jsonl          # Per-step metrics (reward, loss, etc.)
-├── training_summary.json  # Final summary with avg metrics
-└── trajectories/          # Raw trajectory data (optional)
+tasks/
+├── django__django-10914/
+│   ├── metadata.json      # Task metadata
+│   └── rubric.json        # Generated rubric (for partial credit)
+├── design2code_0000/
+│   ├── reference.png      # Target screenshot
+│   ├── reference.html     # Reference HTML
+│   ├── metadata.json      # Task config
+│   └── rubric.json        # Generated rubric
+└── canary_click/
+    └── ...
 ```
 
-### Example Training Summary
+### Rubric Format
 
 ```json
 {
-  "num_steps": 3,
-  "total_tokens": 8219,
-  "duration_s": 397.5,
-  "final_metrics": {
-    "reward_mean": 0.591,
-    "reward_correct": 1.0
+  "task_id": "django__django-10914",
+  "task_type": "swe-bench",
+  "difficulty": 5,
+  "fact_groups": [
+    {
+      "name": "correctness",
+      "facts": [
+        {"id": "test_1", "description": "Fix handles edge case", "weight": 1.0},
+        {"id": "test_2", "description": "No regression", "weight": 1.0}
+      ]
+    }
+  ]
+}
+```
+
+---
+
+## Policy Configuration
+
+Policies define how the LLM agent behaves for different task types. They are stored inside each benchmark directory.
+
+### Policy Location
+
+```
+benchmarks/
+├── design2code/
+│   ├── policy.json      # Design2Code policy
+│   ├── config.json      # Training defaults
+│   └── tasks/
+└── swebench/
+    ├── policy.json      # SWE-bench policy
+    ├── config.json      # Training defaults
+    └── tasks/
+```
+
+### What is a Policy?
+
+A **policy** is the "brain" that decides what actions to take:
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    Training Loop                             │
+│                                                              │
+│   ┌─────────┐    ┌──────────┐    ┌─────────┐    ┌────────┐ │
+│   │  Task   │───▶│  Policy  │───▶│ Action  │───▶│ Reward │ │
+│   │(SWE-bug)│    │  (LLM)   │    │ (code)  │    │(0-1.0) │ │
+│   └─────────┘    └──────────┘    └─────────┘    └────────┘ │
+│                       │                              │      │
+│                       │      Gradient Update         │      │
+│                       └──────────────────────────────┘      │
+└─────────────────────────────────────────────────────────────┘
+```
+
+| Policy Type | Description |
+|-------------|-------------|
+| `stub` | Mock policy for testing (returns dummy responses) |
+| `tinker` | Real LLM via Tinker API (requires API key) |
+| `openhands` | OpenHands agent (open-source) |
+
+### Policy Configuration Format
+
+```json
+{
+  "name": "design2code",
+  "task_type": "design2code",
+
+  "model": {
+    "name": "Qwen/Qwen3-4B-Instruct-2507",
+    "max_tokens": 8192,
+    "temperature": 0.7,
+    "stop_sequences": ["</action>"]
   },
-  "avg_metrics": {
-    "reward_mean": 0.548
+
+  "prompts": {
+    "system": "You are an expert web developer...",
+    "user_template": "Generate HTML for: {problem_statement}",
+    "few_shot_examples": [...]
+  },
+
+  "action": {
+    "format": "json_tagged",
+    "tag": "action",
+    "schema": {"type": "object", "required": ["type", "content"]}
+  },
+
+  "training": {
+    "group_size": 4,
+    "batch_size": 8,
+    "learning_rate": 4e-5,
+    "hard_task_bias": 0.7
+  },
+
+  "rewards": {
+    "type": "design2code_ground_truth",
+    "weights": {"clip_similarity": 0.4, "text_match": 0.2, ...}
   }
 }
 ```
 
-### Testing Without API Key
+### Using Policies in Training
 
-```bash
-# Use stub policy for flow testing
-./scripts/train_design2code_tinker.sh \
-    --task-dir tasks \
-    --policy stub \
-    --num-steps 2
+```python
+from w8_rl.tinker.policy_config import load_policy
+
+# Load by name
+policy = load_policy("design2code")
+
+# Get prompts
+system_prompt = policy.get_system_prompt()
+user_prompt = policy.format_user_prompt(task_metadata)
+
+# Get training config
+print(policy.training.group_size)  # 4
+print(policy.training.hard_task_bias)  # 0.7
+
+# Parse model output
+action = policy.parse_action(model_output)
+# Returns: {"type": "submit", "content": "<html>..."}
 ```
 
----
-
-## Run SWE-bench-verified
-
-SWE-bench-verified tasks run via the **Ray rollout path** (EnvActor → Coordinator → PolicyBackend).
+### Creating a Custom Policy
 
 ```bash
-./scripts/run_all_tasks.sh --task django__django-10914
+# Inside container
+python -c "
+from w8_rl.tinker.policy_config import create_policy_template
+
+create_policy_template(
+    name='my_custom_policy',
+    task_type='custom',
+    output_dir='policies/my_custom_policy'
+)
+"
 ```
 
-Multiple tasks:
-```bash
-./scripts/run_all_tasks.sh --limit 5
+Then edit `policies/my_custom_policy/policy.json` with your:
+- System prompt
+- User template
+- Action schema
+- Training hyperparameters
+- Reward weights
+
+### Built-in Policies
+
+#### Design2Code (`policies/design2code/policy.json`)
+
+For generating HTML/CSS from screenshots:
+- **Single-step**: Submit complete HTML immediately
+- **High max_tokens**: 8192 (HTML generation needs space)
+- **Reward weights**: 40% CLIP, 20% text, 20% layout, 10% size, 10% pixel
+
+#### SWE-bench (`policies/swebench/policy.json`)
+
+For fixing bugs in Python repositories:
+- **Multi-step**: Navigate → read → submit patch → finish
+- **High max_tokens**: 24576 (complex codebases)
+- **Reward weights**: With tests (30% test, 15% rubric, 15% patch) or execution-free (40% rubric)
+
+### Action Format
+
+All policies output actions in tagged JSON:
+
+```
+<action>{"type": "submit", "content": "<html>...</html>"}</action>
 ```
 
----
+Available action types by task:
 
-## Canary Tasks
-
-Simple UI sanity tasks:
-```bash
-./scripts/run_all_tasks.sh --task canary_click
-./scripts/run_all_tasks.sh --task canary_scroll
-```
+| Task Type | Actions |
+|-----------|---------|
+| Design2Code | `submit` (HTML content) |
+| SWE-bench | `navigate`, `click`, `type`, `scroll`, `submit`, `finish` |
+| Canary | `click`, `type`, `scroll` |
 
 ---
 
 ## Outputs & Reward Curves
 
-All execution paths produce structured outputs. For RL training/evaluation,
-the most important reward curves come from Tinker training metrics.
-
 ### SkyRL Output (`output/instances/`)
 
-The SkyRL path (`run_design2code_skyrl.sh`) saves its output to `output/instances/{task_id}/attempt_{N}/`. A typical directory contains:
-
-*   **`agent_patch.diff`**: The clean HTML code generated by the agent.
-*   **`rewards.json`**: A detailed breakdown of all calculated rewards (Visual, Semantic, ChromiumRL, and Ground Truth).
-*   **`tree_agent.json`**: The full accessibility tree of the agent's rendered page.
-*   **`reference_screenshot.png`**: A copy of the target reference image.
-*   **`generated_screenshot.png`**: A screenshot of the agent's rendered HTML.
-
-### OpenEnv Output (`output/openenv_instances/`)
-
-The OpenEnv path (`run_design2code_openenv.sh`) is now aligned with the SkyRL structure and saves its output to a separate directory: `output/openenv_instances/{task_id}/attempt_{N}/`.
-
-This directory contains **all the same files as the SkyRL output**, plus one additional file for debugging:
-
-*   **`openenv_response.json`**: The complete, raw JSON response from the OpenEnv web server. This file contains all signals, the base64-encoded screenshot, and server metadata, serving as a "source of truth" for the API interaction.
-
-### Tinker Training Curves (`output/tinker_train/metrics.jsonl`)
-
-Tinker RL training writes one JSON object per training step to:
-
-- `output/tinker_train/metrics.jsonl`
-
-Each line contains step-level metrics including:
-- `step`
-- `reward/mean`, `reward/min`, `reward/max`
-- `loss`
-- `grad_norm`
-- `tokens/total`
-- `step_time_s`
-
-Quick summary (inside Docker, never on host Python):
-
-```bash
-DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
-docker compose -f docker-compose.ray.yml --profile standalone run --rm ray-worker \
-  python - <<'PY'
-import json
-from pathlib import Path
-
-path = Path("output/tinker_train/metrics.jsonl")
-rows = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
-print("steps:", len(rows))
-for r in rows[-5:]:
-    print(r.get("step"), "reward_mean=", round(r.get("reward/mean", 0.0), 4))
-PY
+```
+output/instances/{task_id}/attempt_{N}/
+├── agent_patch.diff          # Agent's generated code
+├── rewards.json              # All reward signals
+├── tree_agent.json           # Accessibility tree
+├── reference_screenshot.png  # Target image
+└── generated_screenshot.png  # Agent's rendered output
 ```
 
-This gives a simple reward curve you can cite when explaining whether RL helped.
+### Training Metrics (`output/tinker_train/`)
 
-### Tinker Eval Summaries (`output/*/tinker_summary.json`)
-
-Tinker evaluation runs (baseline vs trained) produce:
-- `output/<dir>/tinker_summary.json`
-
-This is the cleanest "did RL help?" artifact:
-- Compare `avg_reward` between base and trained summaries.
-
-
----
-
-## AVD Snapshot Caching
-
-The emulator can quick-boot from snapshots (faster start):
-
-```bash
-EMULATOR_REHYDRATE_AVD=1 EMULATOR_SNAPSHOT_ENABLE=1 ./scripts/run_design2code_skyrl.sh design2code_0000
+```
+output/tinker_train/
+├── metrics.jsonl             # Per-step metrics
+├── training_summary.json     # Final summary
+└── trajectories/             # Raw trajectory data
 ```
 
-Cold boot (no snapshot):
-```bash
-EMULATOR_REHYDRATE_AVD=0 EMULATOR_SNAPSHOT_ENABLE=0 ./scripts/run_design2code_skyrl.sh design2code_0000
-```
+### Example Metrics
 
-Defaults are configured in `docker-compose.ray.yml` via:
-- `EMULATOR_REHYDRATE_AVD`
-- `EMULATOR_SNAPSHOT_ENABLE`
-- `EMULATOR_SNAPSHOT_NAME`
-
----
-
-## Lint & Tests (Docker)
-
-All lint/tests run inside Docker. Lints are enforced for every runtime fix.
-
-```bash
-# Build the full stack first (NEVER build individual containers)
-set -a; source .env; set +a
-DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
-  UV_HTTP_TIMEOUT=300 docker compose -f docker-compose.ray.yml --profile standalone build
-
-# Lint suite
-DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
-docker compose -f docker-compose.ray.yml --profile standalone run --rm \
-  ray-worker python -m pytest tests/lint -v
-
-# Run all tests
-DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
-docker compose -f docker-compose.ray.yml --profile standalone run --rm \
-  ray-worker python -m pytest tests/ -v
+```json
+{
+  "step": 10,
+  "reward/mean": 0.591,
+  "reward/min": 0.32,
+  "reward/max": 0.89,
+  "loss": 0.0234,
+  "grad_norm": 1.23,
+  "hard_task_ratio": 0.71
+}
 ```
 
 ---
 
-## Docusaurus Documentation
+## Architecture
 
-We maintain a **Docusaurus-ready doc set** under `docusaurus/`. This is regenerated periodically by AI and **must stay MDX-safe**.
+All interfaces run **through EnvActor** and the emulator browser:
 
-### What it is
-- `docusaurus/docs/` — Docusaurus markdown files
-- `docusaurus/sidebars.js` — sidebar structure (W8‑RL → sections)
-- `docusaurus/README.md` — integration notes
-
-### How to generate (human + AI workflow)
-
-1) **Read the current repo** (README + specs + key code).  
-2) **Regenerate `docusaurus/` docs** with the same structure and headings.  
-3) **Fix MDX hazards** (`<...>` must be fenced or escaped).  
-4) **Run Docusaurus lints** (Docker-only).  
-
-We intentionally **do not** provide a script to generate docs because the generator must *understand the code and specs*.
-The lint suite enforces required formatting and MDX safety.
-
-### Run Docusaurus lints (Docker-only)
-
-```bash
-./scripts/run_docusaurus_lint.sh
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                        W8-RL Architecture                       │
+├─────────────────────────────────────────────────────────────────┤
+│                                                                 │
+│  ┌─────────────┐    ┌─────────────┐    ┌─────────────┐         │
+│  │   SkyRL     │    │   OpenEnv   │    │   Tinker    │         │
+│  │ (BaseTextEnv)│    │ (HTTP/REST) │    │  (GRPO RL)  │         │
+│  └──────┬──────┘    └──────┬──────┘    └──────┬──────┘         │
+│         │                  │                  │                 │
+│         └──────────────────┼──────────────────┘                 │
+│                            ▼                                    │
+│                    ┌───────────────┐                            │
+│                    │   EnvActor    │                            │
+│                    │  (Ray Actor)  │                            │
+│                    └───────┬───────┘                            │
+│                            │                                    │
+│         ┌──────────────────┼──────────────────┐                 │
+│         ▼                  ▼                  ▼                 │
+│  ┌─────────────┐    ┌─────────────┐    ┌─────────────┐         │
+│  │Task Container│    │  WootzApp   │    │   Rewards   │         │
+│  │  (Docker)   │    │  (Android)  │    │  Collector  │         │
+│  └─────────────┘    └─────────────┘    └──────┬──────┘         │
+│                                               │                 │
+│                     ┌─────────────────────────┼─────────┐       │
+│                     ▼           ▼             ▼         ▼       │
+│              ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌────────┐ │
+│              │ChromiumRL│ │ Semantic │ │  Visual  │ │ Rubric │ │
+│              │ Signals  │ │  (A11y)  │ │  (SSIM)  │ │ (LLM)  │ │
+│              └──────────┘ └──────────┘ └──────────┘ └────────┘ │
+│                                                                 │
+└─────────────────────────────────────────────────────────────────┘
 ```
 
-This runs only the Docusaurus lint suite (separate from W8‑RL runtime lints) and enforces:
-- No raw `<...>` outside code blocks
-- Front‑matter `id`, `title`, `sidebar_position`
-- Code fences have language tags
-- Consistent naming (`W8‑RL`)
-- “Next steps” sections
-- Admonitions for critical requirements
-- Sidebar capitalization and structure
+### Reward Collection Flow
 
----
-
-## Architecture (Execution Paths)
-
-All interfaces run **through EnvActor** and the emulator browser. The difference is the client/API surface:
-
-1) **SkyRL (BaseTextEnv)**
-```
-OpenHands → SkyRL adapter (RayBackedTextEnv) → EnvActor → Emulator → Rewards
-```
-
-2) **OpenEnv (HTTP / Ray Serve)**
-```
-OpenHands client → OpenEnv HTTP (Ray Serve) → EnvActor → Emulator → Rewards
-```
-
-3) **Ray rollout path (training)**
-```
-EnvActor → InferenceRouter → PolicyBackend → TrainerActor
-```
+1. **Test Execution**: Run FAIL_TO_PASS tests (SWE-bench)
+2. **Patch Similarity**: Compare agent patch to gold patch
+3. **Rubric Evaluation**: LLM-based fact checking for partial credit
+4. **Visual Rewards**: Screenshot SSIM, accessibility tree, ChromiumRL signals
+5. **Reward Aggregation**: Weighted combination based on task type
 
 ---
 
 ## File Glossary
 
-Core rollout:
+### Core Rollout
 - `w8_rl/rollout/env_actor.py` — EnvActor FSM + ChromiumRL integration
 - `w8_rl/rollout/coordinator.py` — Ray orchestration
 - `w8_rl/rollout/inference_router.py` — per-node batch router
-- `w8_rl/rollout/trainer_actor.py` — trajectory buffer
 
-SkyRL compatibility:
-- `w8_rl/skyrl/env/ray_backed_env.py` — BaseTextEnv adapter (Ray)
-- `w8_rl/skyrl/stub_runner.py` — OpenHands evaluation runner
-- `scripts/run_design2code_skyrl.sh` — SkyRL entrypoint
+### Rewards
+- `w8_rl/rewards/rubric_evaluator.py` — LLM-based fact evaluation
+- `w8_rl/rewards/rubric_generator.py` — Rubric generation from tasks
+- `w8_rl/openhands/reward_collector.py` — Unified reward collection
 
-OpenEnv compatibility:
+### Tinker RL
+- `w8_rl/tinker/dataset.py` — Task batching with hard task biasing
+- `w8_rl/tinker/training.py` — GRPO training utilities
+- `w8_rl/tinker/policy_config.py` — Policy configuration loader
+- `scripts/train_tinker.py` — Unified training script
+
+### Policies
+- `policies/design2code/policy.json` — Design2Code policy (HTML generation)
+- `policies/swebench/policy.json` — SWE-bench policy (bug fixing)
+
+### Compatibility Layers
+- `w8_rl/skyrl/env/ray_backed_env.py` — BaseTextEnv adapter
 - `w8_rl/openenv/serve_app.py` — Ray Serve HTTP app
-- `w8_rl/openenv/session_manager.py` — session ↔ EnvActor mapping
-- `scripts/run_design2code_openenv.sh` — OpenEnv entrypoint
-
-Tinker RL:
-- `w8_rl/tinker/training.py` — GRPO training utilities (advantages, data assembly)
-- `w8_rl/tinker/env_adapter.py` — Tinker-compatible env interface
-- `w8_rl/tinker/renderer.py` — Observation tokenization
-- `scripts/train_design2code_tinker.py` — Main training script with GRPO loop
-- `scripts/train_design2code_tinker.sh` — Docker wrapper for training
-
-Tasks:
-- `w8_rl/tasks/executor.py` — build/start task containers
-- `tasks/` — task definitions (Design2Code, SWE-bench-verified)
-
----
-
-## Key Fixes & Learnings (January 2026)
-
-This branch underwent significant fixes to align its reward calculation and output generation with the original `skyrl` project's standards.
-
-### 1. **Fixed "Hardcoded" Rewards (ChromiumRL & Semantic)**
-
-*   **Problem:** Both ChromiumRL and Semantic rewards were consistently returning `1.0` ("perfect score"). This was not a hardcoded value, but a fallback that was triggered because the underlying browser signals and reference files were not being accessed correctly.
-*   **Fixes:**
-    *   **ChromiumRL:** The logic was updated to implement the mandatory **"Renderer Warmup Pattern"**. This involves loading the page, enabling tracing, and then reloading the page to ensure the browser's performance hooks are active when signals are captured. This now produces real metrics for GPU memory, compositor layers, etc.
-    *   **Semantic:** The file path resolution was made more robust. The system now correctly finds the `reference.html` file inside the Docker container, allowing for a true comparison between the agent's generated accessibility tree and the gold standard.
-*   **Result:** The system now generates real, meaningful reward signals for both ChromiumRL and Semantic evaluations, providing accurate feedback on agent performance.
-
-### 2. **Standardized Artifact Generation**
-
-*   **Problem:** The different ways of running tasks (`SkyRL` vs. `OpenEnv`) produced inconsistent outputs. The `SkyRL` path produced detailed, structured directories, while the `OpenEnv` path only saved a single flat JSON file. Additionally, the saved code (`agent_patch.diff`) was often corrupted with action tags.
-*   **Fixes:**
-    *   **Consistent Output Structure:** The `OpenEnv` script (`run_design2code_openenv.sh`) has been updated to produce the exact same structured output as the `SkyRL` script.
-    *   **Separate Directories:** To prevent conflicts, `SkyRL` outputs are saved in `output/instances/`, while `OpenEnv` outputs are now saved in `output/openenv_instances/`.
-    *   **Clean Code Extraction:** The logic for extracting HTML from the agent's `submit` action was made more robust. It now correctly removes all `<action>` tags and JSON wrappers, ensuring `agent_patch.diff` contains only pure HTML.
-*   **Result:** Both run paths now produce a consistent, easy-to-analyze set of artifacts, including `rewards.json`, `agent_patch.diff`, `tree_agent.json`, and screenshots.
-
-### 3. **New `openenv_response.json` Artifact**
-
-*   **Purpose:** To aid in debugging the API-driven `OpenEnv` path, a new artifact is now saved: `openenv_response.json`.
-*   **Content:** This file contains the complete, raw JSON response from the OpenEnv web server, including all signals, the base64-encoded screenshot, and server metadata. It serves as the "source of truth" for what the server reported for a given run.
 
 ---
 
 ## Troubleshooting
 
-- **Ray not reachable**: use the scripts first; they start `ray-head` for you.
-- **OpenEnv not healthy**: check Ray Serve logs in `ray-head` (`/tmp/openenv_serve.log`).
-- **CDP not ready**: `android-world` must be healthy; use `curl http://localhost:9224/json/version`.
-- **Slow startup**: enable AVD snapshot caching (see above).
+### Common Issues
+
+| Issue | Solution |
+|-------|----------|
+| `PermissionError: /var/run/docker.sock` | Use scripts or export `DOCKER_GID` |
+| Ray not reachable | Scripts start `ray-head` automatically |
+| CDP not ready | Wait for `android-world` healthy status |
+| Rubric evaluation fails | Check `GOOGLE_CLOUD_PROJECT` env var |
+| Low rewards | Verify rubrics exist (`rubric.json` in task dir) |
+
+### Debug Commands
+
+```bash
+# Check CDP connection
+curl http://localhost:9224/json/version
+
+# Check Ray dashboard
+curl http://localhost:8265/api/version
+
+# View training metrics
+cat output/tinker_train/metrics.jsonl | jq -s 'map(.["reward/mean"]) | add / length'
+```
 
 ---
 
 ## Development Guidelines
 
-- All runtime bugs must be paired with a lint rule (see `tests/lint/`).
-- No local Ray fallback allowed (must connect to cluster).
-- All runs must happen inside Docker containers.
+- All runtime bugs must be paired with a lint rule (see `tests/lint/`)
+- No local Ray fallback allowed (must connect to cluster)
+- All runs must happen inside Docker containers
+- Rebuild containers after code changes: `docker compose ... build`
+
+---
+
+## Research References
+
+- [SWE-RM (Dec 2025)](https://arxiv.org/abs/2512.21919) — Execution-free reward models
+- [DeepSWE (Together AI)](https://together.ai/blog/deepswe) — Sparse RL training
+- [WebGym (HuggingFace)](https://huggingface.co/papers/2601.02439) — Hard task biasing
+- [SWE-RL (Meta)](https://arxiv.org/abs/2502.18449) — Rule-based similarity rewards

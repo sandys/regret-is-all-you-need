@@ -52,6 +52,7 @@ services:
       - ./checkpoints:/home/ray/app/checkpoints
       - ./configs:/home/ray/app/configs
       - ./tasks:/home/ray/app/tasks
+      - ./w8_storage:/home/ray/app/w8_storage:ro
       - ./output:/home/ray/app/output
       # Secrets
       - ./secrets:/home/ray/app/secrets:ro
@@ -211,6 +212,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./tasks:/home/ray/app/tasks
+      - ./w8_storage:/home/ray/app/w8_storage:ro
       - ./data:/home/ray/app/data
       - ./output:/home/ray/app/output
       - ./secrets:/home/ray/app/secrets:ro

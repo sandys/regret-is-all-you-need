@@ -28,9 +28,10 @@ SkyRL actions must be wrapped in action tags and include a `submit` action for D
 
 ## Run SkyRL path
 
-Run the command below from the repo root in Docker:
+Use the unified training script with SkyRL-compatible settings:
+
 ```bash
-./scripts/run_design2code_skyrl.sh design2code_0000 --episodes 1 --policy openhands
+./scripts/train.sh @design2code --policy stub --num-steps 1 --dry-run
 ```
 
 ## Guarantees
@@ -38,6 +39,7 @@ Run the command below from the repo root in Docker:
 - Uses Ray (distributed) for scale-out
 - Uses EnvActor + emulator browser for reward
 - Compatible with SkyRL BaseTextEnv expectations
+
 ## Next Steps
 
 - Read the Architecture overview: [Architecture Overview](../architecture/overview)

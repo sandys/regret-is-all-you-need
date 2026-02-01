@@ -386,6 +386,36 @@ class MockTinkerClient:
             "lr": 1e-4,
         }
 
+    async def forward_backward_async(
+        self,
+        datums: List[Any],
+        **kwargs: Any,
+    ) -> dict:
+        """
+        Async mock forward_backward - returns stub gradients.
+
+        Args:
+            datums: List of training datums
+            **kwargs: Ignored
+
+        Returns:
+            Dict with loss and gradient info
+        """
+        return self.forward_backward(datums, **kwargs)
+
+    async def optim_step_async(self, params: Any = None, **kwargs: Any) -> dict:
+        """
+        Async mock optim_step - no-op.
+
+        Args:
+            params: Adam parameters (ignored)
+            **kwargs: Ignored
+
+        Returns:
+            Dict with step info
+        """
+        return self.optim_step(**kwargs)
+
     def get_stats(self) -> dict:
         """
         Get client statistics.

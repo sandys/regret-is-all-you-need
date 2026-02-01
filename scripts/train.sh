@@ -218,28 +218,42 @@ fi
 # Detect Docker GID for socket access
 export DOCKER_GID="${DOCKER_GID:-$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo '118')}"
 
-# Container mount paths - use unique mount points to avoid conflicts
-CONTAINER_TASK_DIR="/data/tasks"
+# Container paths and volume mounts
+# For @shortcuts: Use pre-mounted /home/ray/app/w8_storage (from docker-compose.ray.yml)
+# For explicit paths: Add volume mounts to /data/
+CONTAINER_TASK_DIR=""
 CONTAINER_POLICY_CONFIG=""
 CONTAINER_BENCHMARK_CONFIG=""
 CONTAINER_BENCHMARK_DIR=""
+VOLUME_MOUNTS=""
 
-# Build volume mounts
-VOLUME_MOUNTS="-v ${TASK_DIR}:${CONTAINER_TASK_DIR}:ro"
+if [[ -n "$EXPAND_SHORTCUT" ]]; then
+    # @shortcuts use pre-mounted w8_storage in Ray cluster containers
+    CONTAINER_TASK_DIR="/home/ray/app/w8_storage/${EXPAND_SHORTCUT}/tasks"
+    [[ -n "$POLICY_CONFIG" ]] && CONTAINER_POLICY_CONFIG="/home/ray/app/w8_storage/${EXPAND_SHORTCUT}/policy.json"
+    [[ -n "$BENCHMARK_CONFIG" ]] && CONTAINER_BENCHMARK_CONFIG="/home/ray/app/w8_storage/${EXPAND_SHORTCUT}/config.json"
+    [[ -n "$BENCHMARK_DIR" ]] && CONTAINER_BENCHMARK_DIR="/home/ray/app/w8_storage/${EXPAND_SHORTCUT}"
+    # No additional volume mounts needed - w8_storage is already mounted
+else
+    # Explicit paths: Add volume mounts
+    # NOTE: These mounts only work for the docker compose run container, not Ray actors
+    CONTAINER_TASK_DIR="/data/tasks"
+    VOLUME_MOUNTS="-v ${TASK_DIR}:${CONTAINER_TASK_DIR}:ro"
 
-if [[ -n "$POLICY_CONFIG" ]]; then
-    CONTAINER_POLICY_CONFIG="/data/policy.json"
-    VOLUME_MOUNTS="$VOLUME_MOUNTS -v ${POLICY_CONFIG}:${CONTAINER_POLICY_CONFIG}:ro"
-fi
+    if [[ -n "$POLICY_CONFIG" ]]; then
+        CONTAINER_POLICY_CONFIG="/data/policy.json"
+        VOLUME_MOUNTS="$VOLUME_MOUNTS -v ${POLICY_CONFIG}:${CONTAINER_POLICY_CONFIG}:ro"
+    fi
 
-if [[ -n "$BENCHMARK_CONFIG" ]]; then
-    CONTAINER_BENCHMARK_CONFIG="/data/config.json"
-    VOLUME_MOUNTS="$VOLUME_MOUNTS -v ${BENCHMARK_CONFIG}:${CONTAINER_BENCHMARK_CONFIG}:ro"
-fi
+    if [[ -n "$BENCHMARK_CONFIG" ]]; then
+        CONTAINER_BENCHMARK_CONFIG="/data/config.json"
+        VOLUME_MOUNTS="$VOLUME_MOUNTS -v ${BENCHMARK_CONFIG}:${CONTAINER_BENCHMARK_CONFIG}:ro"
+    fi
 
-if [[ -n "$BENCHMARK_DIR" ]]; then
-    CONTAINER_BENCHMARK_DIR="/data/benchmark"
-    VOLUME_MOUNTS="$VOLUME_MOUNTS -v ${BENCHMARK_DIR}:${CONTAINER_BENCHMARK_DIR}:ro"
+    if [[ -n "$BENCHMARK_DIR" ]]; then
+        CONTAINER_BENCHMARK_DIR="/data/benchmark"
+        VOLUME_MOUNTS="$VOLUME_MOUNTS -v ${BENCHMARK_DIR}:${CONTAINER_BENCHMARK_DIR}:ro"
+    fi
 fi
 
 # Build the command with container paths

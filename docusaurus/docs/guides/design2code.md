@@ -26,50 +26,29 @@ SkyRL and Tinker wrap this as:
 
 OpenEnv sends the structured action fields directly.
 
-## SkyRL run (OpenHands)
+## Training Design2Code
 
-Run the command below from the repo root in Docker:
+Use the unified training script:
+
 ```bash
-./scripts/run_design2code_skyrl.sh design2code_0000 \
-  --episodes 3 \
-  --policy openhands
-```
+# Dry run (validate setup)
+./scripts/train.sh @design2code --policy stub --num-steps 1 --dry-run
 
-Outputs:
-- `/home/ray/app/output/skyrl_results.jsonl`
-- `/home/ray/app/output/skyrl_results.steps.jsonl`
-- `/home/ray/app/output/skyrl_results.steps.csv`
-
-## OpenEnv run (OpenHands)
-
-Run the command below from the repo root in Docker:
-```bash
-./scripts/run_design2code_openenv.sh design2code_0000 --use-openhands --episodes 3
-```
-
-Outputs:
-- `/home/ray/app/output/openenv_results.jsonl`
-- `/home/ray/app/output/openenv_results.steps.jsonl`
-- `/home/ray/app/output/openenv_results.steps.csv`
-- `/home/ray/app/output/openenv_results.episode0.generated.html`
-
-## Tinker run (rollout only)
-
-Run the command below from the repo root in Docker:
-```bash
-./scripts/run_design2code_tinker.sh --task-dir tasks --limit 12 \
-  --policy tinker \
+# Real training
+./scripts/train.sh @design2code \
+  --limit 12 \
   --model Qwen/Qwen3-4B-Instruct-2507 \
-  --episodes 3 \
+  --group-size 4 \
+  --groups-per-batch 2 \
   --max-tokens 4096 \
-  --max-total-tokens 3000000
+  --num-steps 10
 ```
 
 Outputs:
-- `/home/ray/app/output/tinker_results.jsonl`
-- `/home/ray/app/output/tinker_summary.json`
+- `/home/ray/app/output/training/metrics.jsonl`
+- `/home/ray/app/output/training/training_summary.json`
 
-## Reward bundle (all paths)
+## Reward bundle
 
 For each episode, the reward bundle includes:
 - visual similarity
@@ -79,8 +58,8 @@ For each episode, the reward bundle includes:
 - combined score
 
 Reward curves are written as `*.steps.jsonl` and `*.steps.csv`.
+
 ## Next Steps
 
 - Read the Architecture overview: [Architecture Overview](../architecture/overview)
-- Run a Design2Code task: [Design2Code Runs](../guides/design2code)
 - Review troubleshooting: [Troubleshooting](../operations/troubleshooting)

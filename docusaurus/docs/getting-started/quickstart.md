@@ -7,35 +7,31 @@ sidebar_position: 3
 All commands run inside Docker containers. Use the provided scripts.
 :::note
 
-## Design2Code via SkyRL (OpenHands)
+## Training with train.sh
 
-Run the command below from the repo root in Docker:
+The unified training script supports any benchmark family:
+
 ```bash
-./scripts/run_design2code_skyrl.sh design2code_0000 \
-  --episodes 1 \
-  --policy openhands
+# Train Design2Code
+./scripts/train.sh @design2code --num-steps 100
+
+# Train SWE-bench
+./scripts/train.sh @swebench --num-steps 100
+
+# Dry run (validate setup without training)
+./scripts/train.sh @design2code --policy stub --num-steps 1 --dry-run
 ```
 
-## Design2Code via OpenEnv (OpenHands)
+## SWE-bench Evaluation
 
 Run the command below from the repo root in Docker:
 ```bash
-./scripts/run_design2code_openenv.sh design2code_0000 --use-openhands
-```
-
-## Design2Code via Tinker (rollout only)
-
-Run the command below from the repo root in Docker:
-```bash
-./scripts/run_design2code_tinker.sh --task-dir tasks --limit 3 \
-  --policy tinker \
-  --model Qwen/Qwen3-4B-Instruct-2507 \
-  --episodes 1 \
-  --max-tokens 2048 \
-  --max-total-tokens 3000000
+./scripts/run_all_tasks.sh --task django__django-10914
+./scripts/run_all_tasks.sh --limit 5
 ```
 
 Outputs are written under `/home/ray/app/output/` in the container.
+
 ## Next Steps
 
 - Read the Architecture overview: [Architecture Overview](../architecture/overview)

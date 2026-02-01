@@ -29,7 +29,7 @@ All commands run inside Docker containers. Use the provided scripts.
 
 - `w8_rl/tinker/env_adapter.py` - EnvActor adapter
 - `w8_rl/tinker/renderer.py` - ObsRef to tokens
-- `scripts/train_design2code_tinker.py` - GRPO training loop
+- `scripts/train_tinker.py` - Unified GRPO training script
 
 ## Tasks
 
@@ -37,11 +37,9 @@ All commands run inside Docker containers. Use the provided scripts.
 
 ## Scripts
 
+- `scripts/train.sh` - Unified training wrapper
 - `scripts/run_all_tasks.sh` - SWE-bench runner
-- `scripts/run_design2code_skyrl.sh` - SkyRL evaluation
-- `scripts/run_design2code_openenv.sh` - OpenEnv evaluation
-- `scripts/run_design2code_tinker.sh` - Tinker rollout
-- `scripts/train_design2code_tinker.sh` - Tinker training
+
 ## Next Steps
 
 - Read the Architecture overview: [Architecture Overview](../architecture/overview)
