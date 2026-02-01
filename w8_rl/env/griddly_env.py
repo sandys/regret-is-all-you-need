@@ -10,13 +10,20 @@ from datetime import datetime
 from typing import Dict, Any, Optional
 
 from w8_rl.browser.cdp_client import CDPClient
+from w8_rl.env.griddly_action_parser import GriddlyActionParser
+from w8_rl.rewards.chromiumrl import (
+    capture_grid_state,
+    compute_grid_reward,
+    load_grid_reward_rules,
+)
 
 
 class GriddlyEnv:
     """Environment for Griddly maze game using CDP."""
 
-    def __init__(self, task_id: str, cdp_url: Optional[str] = None):
+    def __init__(self, task_id: str, cdp_url: Optional[str] = None, task_dir: Optional[str] = None):
         self.task_id = task_id
+        self.task_dir = task_dir
         self.android_container = os.environ.get("ANDROID_CONTAINER", "android-world")
 
         # CDP URL - use android-world hostname for Docker network
@@ -25,8 +32,12 @@ class GriddlyEnv:
         # Convert http to ws for WebSocket
         self.cdp_url = cdp_url.replace("http://", "ws://").replace("https://", "wss://")
 
-        # Load metadata
-        metadata_path = Path(f"tasks/{self.task_id}/metadata.json")
+        # Resolve metadata path
+        if self.task_dir:
+            metadata_path = Path(self.task_dir) / "metadata.json"
+        else:
+            metadata_path = Path(f"tasks/{self.task_id}/metadata.json")
+
         with open(metadata_path) as f:
             self.metadata = json.load(f)
 
@@ -55,13 +66,41 @@ class GriddlyEnv:
         self.visited_states = set()  # Track (col, row) positions visited
         self.position_visit_count = {}  # Count visits to each position
         self.recent_moves = []  # Last N moves for loop detection
+        
+        # Action parser for intelligent key mapping
+        self.action_parser: Optional[GriddlyActionParser] = None
+        
+        # Grid-based reward tracking
+        self.use_grid_rewards = self.metadata.get("use_grid_rewards", True)
+        self.game_name = self.metadata.get("game_name", "zelda")  # For rule loading
+        self.last_grid_state: Optional[list] = None  # Previous grid for diff
+        self.grid_reward_enabled = False
+        
+        # Multi-level progression tracking
+        self.current_level = 0
+        self.levels_completed = 0
+        self.total_levels = 5  # Will be detected from YAML if available
 
     async def setup(self):
-        """Setup CDP connection and push game config."""
+        """Setup CDP connection."""
         print(f"[GriddlyEnv] Setting up task {self.task_id}")
 
-        # 1. Push griddly.yaml via ADB (CDP can't do this)
-        await asyncio.to_thread(self._push_game_config)
+        # Config is pushed by orchestration script, so we skip it here to avoid race conditions
+        # await asyncio.to_thread(self._push_game_config)
+        
+        # Initialize action parser from YAML
+        if self.task_dir:
+            yaml_file = Path(self.task_dir) / "griddly.yaml"
+        else:
+            yaml_file = Path(f"tasks/{self.task_id}/griddly.yaml")
+        
+        if yaml_file.exists():
+            self.action_parser = GriddlyActionParser(str(yaml_file))
+            print(f"[GriddlyEnv] Detected action scheme: {self.action_parser.action_scheme}")
+            print(f"[GriddlyEnv] {self.action_parser.get_control_description()}")
+        else:
+            print(f"[GriddlyEnv] Warning: YAML not found at {yaml_file}, using default cardinal mapping")
+            self.action_parser = GriddlyActionParser()  # Use defaults
 
         # 2. Connect to CDP with retry logic
         print(f"[GriddlyEnv] Connecting to CDP at {self.cdp_url}...")
@@ -76,6 +115,11 @@ class GriddlyEnv:
                 ready = await self.cdp.wait_for_ready(timeout=30)
                 if not ready:
                     raise RuntimeError(f"CDP not ready at {self.cdp_url} after 30s")
+
+                # Clean up stale tabs to ensure we connect to the active/foreground tab
+                # This fixes issues where navigate() affects a background tab
+                print("[GriddlyEnv] Cleaning up stale tabs...")
+                await self.cdp.cleanup_stale_tabs()
 
                 # Connect to browser
                 await self.cdp.connect()
@@ -100,8 +144,10 @@ class GriddlyEnv:
 
     def _push_game_config(self):
         """Push griddly.yaml to emulator (blocking call)."""
-        task_dir = Path(f"tasks/{self.task_id}")
-        yaml_file = task_dir / "griddly.yaml"
+        if self.task_dir:
+            yaml_file = Path(self.task_dir) / "griddly.yaml"
+        else:
+            yaml_file = Path(f"tasks/{self.task_id}/griddly.yaml")
 
         if not yaml_file.exists():
             print(f"[GriddlyEnv] Warning: {yaml_file} not found, skipping push")
@@ -167,26 +213,34 @@ class GriddlyEnv:
         return screenshot_b64
 
     async def get_game_state(self) -> str:
-        """Get game state from DOM (div#game-state)."""
-        try:
-            result = await self.cdp.evaluate("""
-                (function() {
-                    const gameStateDiv = document.getElementById('game-state');
-                    return gameStateDiv ? gameStateDiv.textContent : '';
-                })()
-            """)
-
-            game_state = result.get("result", {}).get("value", "")
-            if not game_state:
-                print("[GriddlyEnv] Warning: game-state div is empty or not found")
-            return game_state.strip()
-        except Exception as e:
-            print(f"[GriddlyEnv] Error getting game state: {e}")
+        """Get game state from DOM (div#game-state). Waits up to 5s for content."""
+        if not self.cdp:
             return ""
+
+        for _ in range(10):  # Wait up to 5 seconds
+            try:
+                result = await self.cdp.evaluate("""
+                    (function() {
+                        const gameStateDiv = document.getElementById('game-state');
+                        return gameStateDiv ? gameStateDiv.textContent : '';
+                    })()
+                """)
+                game_state = result.get("result", {}).get("value", "")
+                if game_state and "Map:" in game_state:
+                    return game_state.strip()
+            except Exception:
+                pass
+            await asyncio.sleep(0.5)
+
+        print("[GriddlyEnv] Warning: game-state div is empty or not found after wait")
+        return ""
 
     def _parse_map_to_grid(self, game_state: str) -> tuple:
         """Parse game state map into visual grid and extract key info."""
         import re
+
+        if not game_state:
+            return None, None, None, None
 
         # Extract map data
         map_match = re.search(r"Map: \{\{(.*?)\}\}", game_state)
@@ -206,9 +260,16 @@ class GriddlyEnv:
         agent_match = re.search(r"Agent: \((\d+),(\d+)\)", game_state)
         agent_pos = (int(agent_match.group(1)), int(agent_match.group(2))) if agent_match else None
 
-        # Extract goal position
-        goal_match = re.search(r"Goals: \[\((\d+),(\d+)\)\]", game_state)
-        goal_pos = (int(goal_match.group(1)), int(goal_match.group(2))) if goal_match else None
+        # Extract goal positions (may be multiple in Sokoban)
+        # Pattern: Goals: [(1,1), (1,2), (1,3), ...]
+        goals_match = re.search(r"Goals: \[(.*?)\]", game_state)
+        goal_pos = None
+        if goals_match:
+            goals_str = goals_match.group(1)
+            # Extract first goal coordinate for display
+            first_goal = re.search(r"\((\d+),(\d+)\)", goals_str)
+            if first_goal:
+                goal_pos = (int(first_goal.group(1)), int(first_goal.group(2)))
 
         # Format as visual grid with row/col numbers
         grid_lines = []
@@ -222,19 +283,33 @@ class GriddlyEnv:
         return visual_grid, agent_pos, goal_pos, rows
 
     async def press_key(self, key: str):
-        """Press a key using ADB input keyevent."""
-        # ADB keycodes for WASD
+        """Press a key using ADB input keyevent with intelligent YAML-based mapping."""
+        # ADB keycodes for WASD and directional keys
         keycode_map = {
             "w": 51,  # KEYCODE_W
             "a": 29,  # KEYCODE_A
             "s": 47,  # KEYCODE_S
             "d": 32,  # KEYCODE_D
+            # Directional mappings (from action parser)
+            "up": 51,     # KEYCODE_W (maps to up)
+            "down": 47,   # KEYCODE_S (maps to down)
+            "left": 29,   # KEYCODE_A (maps to left)
+            "right": 32,  # KEYCODE_D (maps to right)
         }
+        
+        # Use action parser to intelligently map the key if available
+        original_key = key
+        if self.action_parser:
+            key = self.action_parser.map_action(key)
+            if key != original_key:
+                print(f"[GriddlyEnv] Mapped action '{original_key}' -> '{key}'")
 
-        if key.lower() not in keycode_map:
+        # Validate and get keycode
+        key_lower = key.lower()
+        if key_lower not in keycode_map:
             raise ValueError(f"Invalid key: {key}. Must be one of {list(keycode_map.keys())}")
 
-        keycode = keycode_map[key.lower()]
+        keycode = keycode_map[key_lower]
 
         # Press key via ADB
         await asyncio.to_thread(
@@ -257,11 +332,114 @@ class GriddlyEnv:
         # Delay for game to process
         await asyncio.sleep(0.3)
 
+    async def check_level_complete(self) -> bool:
+        """Check if current level is complete by detecting 'Next Level' button."""
+        try:
+            result = await self.cdp.send("Runtime.evaluate", {
+                "expression": """
+                    (() => {
+                        const buttons = Array.from(document.querySelectorAll('button'));
+                        const nextLevelBtn = buttons.find(b => 
+                            b.textContent.toLowerCase().includes('next level') ||
+                            b.textContent.toLowerCase().includes('next') ||
+                            b.id === 'nextLevelButton'
+                        );
+                        return {
+                            found: !!nextLevelBtn,
+                            visible: nextLevelBtn && nextLevelBtn.offsetParent !== null
+                        };
+                    })()
+                """,
+                "returnByValue": True
+            })
+            
+            if result and "result" in result and "value" in result["result"]:
+                data = result["result"]["value"]
+                return data.get("found", False) and data.get("visible", False)
+        except Exception as e:
+            print(f"[GriddlyEnv] Error checking level complete: {e}")
+        
+        return False
+
+    async def click_next_level(self) -> bool:
+        """Click the 'Next Level' button to progress."""
+        try:
+            result = await self.cdp.send("Runtime.evaluate", {
+                "expression": """
+                    (() => {
+                        const buttons = Array.from(document.querySelectorAll('button'));
+                        const nextLevelBtn = buttons.find(b => 
+                            b.textContent.toLowerCase().includes('next level') ||
+                            b.textContent.toLowerCase().includes('next') ||
+                            b.id === 'nextLevelButton'
+                        );
+                        if (nextLevelBtn) {
+                            nextLevelBtn.click();
+                            return true;
+                        }
+                        return false;
+                    })()
+                """,
+                "returnByValue": True
+            })
+            
+            if result and "result" in result and "value" in result["result"]:
+                clicked = result["result"]["value"]
+                if clicked:
+                    print(f"[GriddlyEnv] ✓ Clicked 'Next Level' button")
+                    await asyncio.sleep(2.0)  # Wait for level to load
+                    self.current_level += 1
+                    self.levels_completed += 1
+                    return True
+        except Exception as e:
+            print(f"[GriddlyEnv] Error clicking next level: {e}")
+        
+        return False
+
     async def step(self, action: str, take_screenshot: bool = True) -> Dict[str, Any]:
         """Execute action and return observation."""
         await self.press_key(action)
         self.steps += 1
         self.action_history.append(action)
+        
+        # Wait a bit for game state to update
+        await asyncio.sleep(0.1)
+        
+        # Check if level is complete
+        level_complete = await self.check_level_complete()
+        
+        # Log game state after action (cleaner format)
+        try:
+            game_state = await self.get_game_state()
+            if not game_state:
+                print(f"[GriddlyEnv] Step {self.steps}: Action='{action}' (empty game state)")
+            else:
+                # Parse to get visual grid and positions
+                visual_grid, agent_pos, goal_pos, grid_rows = self._parse_map_to_grid(game_state)
+                
+                if agent_pos and goal_pos and visual_grid:
+                    print(f"\n[GriddlyEnv] === Step {self.steps}: Action '{action}' ===")
+                    print(f"Level {self.current_level + 1} | Agent@({agent_pos[0]},{agent_pos[1]}) → Goal@({goal_pos[0]},{goal_pos[1]})")
+                    print(f"Grid State:")
+                    print(visual_grid)
+                    print("=" * 50)
+                else:
+                    print(f"[GriddlyEnv] Step {self.steps}: Action='{action}' (grid parse failed)")
+                    print(f"Raw game state: {game_state[:500]}...")
+        except Exception as e:
+            print(f"[GriddlyEnv] Step {self.steps}: Action='{action}' (error: {e})")
+
+        # If level complete, try to advance
+        if level_complete:
+            print(f"\n🎉 [GriddlyEnv] Level {self.current_level + 1} Complete!")
+            if self.current_level + 1 < self.total_levels:
+                success = await self.click_next_level()
+                if success:
+                    print(f"[GriddlyEnv] Advanced to Level {self.current_level + 1}")
+                else:
+                    print(f"[GriddlyEnv] Failed to advance to next level")
+            else:
+                print(f"🏆 [GriddlyEnv] ALL {self.total_levels} LEVELS COMPLETED!")
 
         # Only take screenshot if requested (to avoid overwhelming CDP)
         screenshot_b64 = None
@@ -270,8 +448,14 @@ class GriddlyEnv:
 
         return {
             "observation": screenshot_b64,
-            "done": False,
-            "info": {"steps": self.steps, "action": action},
+            "done": level_complete and (self.current_level + 1 >= self.total_levels),  # Done when all levels complete
+            "info": {
+                "steps": self.steps,
+                "action": action,
+                "level": self.current_level,
+                "level_complete": level_complete,
+                "levels_completed": self.levels_completed
+            },
         }
 
     async def save_results(self, output_dir: str = "output"):
@@ -305,25 +489,27 @@ class GriddlyEnv:
     async def calculate_reward(self, pos: tuple, is_goal: bool) -> float:
         """Calculate reward using CDP (ChromiumRL) and intrinsic bonuses."""
         import math
-        
+
         # 1. Dense Reward (CDP-based)
         dense_reward = 0.0
         try:
             # We assume CDP client has this method or we use raw send
             # Note: We use send() directly if the method is not typed on the client yet
             if hasattr(self.cdp, "chromium_rl_compute_reward"):
-                 cdp_reward_result = await self.cdp.chromium_rl_compute_reward(
+                cdp_reward_result = await self.cdp.chromium_rl_compute_reward(
                     current_x=pos[0], current_y=pos[1], is_goal=is_goal
                 )
-                 if cdp_reward_result and "reward" in cdp_reward_result:
+                if cdp_reward_result and "reward" in cdp_reward_result:
                     dense_reward = cdp_reward_result["reward"]
             elif self.cdp:
-                 res = await self.cdp.send("ChromiumRL.computeReward", 
-                                           {"currentX": pos[0], "currentY": pos[1], "isGoal": is_goal})
-                 if res and "result" in res:
-                     # Raw CDP returns {result: {reward: ...}} usually, or depends on implementation
-                     # Adjusting based on standard CDP patterns if needed, but assuming direct dict for now based on other methods
-                     pass
+                res = await self.cdp.send(
+                    "ChromiumRL.computeReward",
+                    {"currentX": pos[0], "currentY": pos[1], "isGoal": is_goal},
+                )
+                if res and "result" in res:
+                    # Raw CDP returns {result: {reward: ...}} usually, or depends on implementation
+                    # Adjusting based on standard CDP patterns if needed, but assuming direct dict for now based on other methods
+                    pass
 
         except Exception:
             pass
@@ -331,7 +517,7 @@ class GriddlyEnv:
         # 2. Exploration Bonus (Intrinsic)
         visits = self.position_visit_count.get(pos, 0)
         exploration_bonus = 1.0 / math.sqrt(visits + 1)
-        
+
         # Update stats
         self.visited_states.add(pos)
         self.position_visit_count[pos] = visits + 1
@@ -345,7 +531,33 @@ class GriddlyEnv:
     async def cleanup(self):
         """Cleanup resources."""
         if self.cdp:
-            await self.cdp.close()
+            try:
+                await self.cdp.close()
+            except Exception as e:
+                print(f"[GriddlyEnv] Warning during cleanup: {e}")
+
+        # Force stop the app to ensure clean state for next run
+        try:
+            subprocess.run(
+                [
+                    "docker",
+                    "exec",
+                    self.android_container,
+                    "adb",
+                    "-s",
+                    "emulator-5554",
+                    "shell",
+                    "am",
+                    "force-stop",
+                    "com.wootzapp.web",
+                ],
+                check=False,  # Don't crash if this fails
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            pass
+
         print(f"[GriddlyEnv] Cleanup complete")
 
     async def run(self):
@@ -397,6 +609,29 @@ class GriddlyEnv:
                 model=os.environ.get("GEMINI_MODEL", "gemini-2.0-flash"),
                 docker_network=os.environ.get("DOCKER_NETWORK", "ray-swe-rl"),
             )
+            
+            # Initialize grid-based rewards if enabled
+            if self.use_grid_rewards:
+                try:
+                    print(f"[GriddlyEnv] Loading grid reward rules for game: {self.game_name}")
+                    success = await load_grid_reward_rules(
+                        self.cdp,
+                        game_name=self.game_name,
+                    )
+                    if success:
+                        self.grid_reward_enabled = True
+                        print("[GriddlyEnv] Grid-based rewards enabled")
+                        
+                        # Capture initial grid state
+                        initial_grid_data = await capture_grid_state(self.cdp)
+                        self.last_grid_state = initial_grid_data.get("grid", [])
+                        print(f"[GriddlyEnv] Captured initial grid: {len(self.last_grid_state)} rows")
+                    else:
+                        print("[GriddlyEnv] Failed to load grid rules, using distance-based rewards")
+                        self.grid_reward_enabled = False
+                except Exception as e:
+                    print(f"[GriddlyEnv] Error setting up grid rewards: {e}, falling back to distance-based")
+                    self.grid_reward_enabled = False
 
             actions = ["w", "a", "s", "d"]
             max_steps = 100
@@ -404,7 +639,7 @@ class GriddlyEnv:
             print(f"[GriddlyEnv] Starting AI agent (max {max_steps} steps)...")
 
             # Initial Observation
-            screenshot_b64 = await self.take_screenshot()
+            # screenshot_b64 = await self.take_screenshot() # Optimization: Not using screenshot
             game_state = await self.get_game_state()
             visual_grid, agent_pos, goal_pos, grid_rows = self._parse_map_to_grid(game_state)
 
@@ -551,13 +786,11 @@ class GriddlyEnv:
                 )
 
                 # --- 2. GET ACTION ---
-                from vertexai.generative_models import Image, Part
-
-                screenshot_data_bytes = base64.b64decode(screenshot_b64)
-                image_part = Image.from_bytes(screenshot_data_bytes)
+                # We use the text-based grid from game-state div, not the screenshot
 
                 try:
-                    response = agent.gemini_model.generate_content([prompt, image_part])
+                    # Only send text prompt (derived from game-state div) to Gemini
+                    response = agent.gemini_model.generate_content([prompt])
                     response_text = response.text if response and hasattr(response, "text") else ""
                     print(f"[GriddlyEnv] Gemini response: {response_text.strip()}")
 
@@ -588,8 +821,8 @@ class GriddlyEnv:
                     action = "w"
 
                 # --- 3. EXECUTE STEP ---
-                # Take screenshot every step to avoid stale visual state!
-                step_result = await self.step(action, take_screenshot=True)
+                # Optimization: Don't take screenshot every step since we use game-state div
+                step_result = await self.step(action, take_screenshot=False)
 
                 # Update screenshot for next loop
                 if step_result["observation"]:
@@ -609,8 +842,12 @@ class GriddlyEnv:
                     print("[GriddlyEnv] Goal reached! VICTORY!")
                     await self.take_screenshot()
 
-                    # Victory Reward: +10.0
-                    final_reward = 10.0
+                    # Victory Reward: +10.0 (or use grid-based if available)
+                    if self.use_grid_rewards and self.grid_reward_enabled:
+                        # Grid-based win bonus is handled by CDP
+                        final_reward = 10.0
+                    else:
+                        final_reward = 10.0
                     self.reward_history.append(final_reward)
                     print(f"[GriddlyEnv] Final Reward: {final_reward}")
                     break
@@ -620,37 +857,83 @@ class GriddlyEnv:
                     break
 
                 # --- 5. CALCULATE REWARD ---
-                # Dense: Use ChromiumRL (CDP) for optimized distance/potential calculation
-                # We assume ChromiumRL handles the potential-based shaping internally
-                cdp_reward_result = await self.cdp.chromium_rl_compute_reward(
-                    current_x=new_agent_pos[0], current_y=new_agent_pos[1], is_goal=False
-                )
-                # Fallback to manual calc if CDP fails or returns empty, otherwise use CDP value
-                if cdp_reward_result and "reward" in cdp_reward_result:
-                    dense_reward = cdp_reward_result["reward"]
+                # Choose between grid-based or distance-based rewards
+                if self.use_grid_rewards and self.grid_reward_enabled:
+                    # Grid-based reward (State-Difference Method)
+                    try:
+                        # Capture current grid state
+                        current_grid_data = await capture_grid_state(self.cdp)
+                        current_grid = current_grid_data.get("grid", [])
+                        
+                        if self.last_grid_state and current_grid:
+                            # Compute grid diff reward
+                            grid_reward = await compute_grid_reward(
+                                self.cdp,
+                                previous_grid=self.last_grid_state,
+                                current_grid=current_grid,
+                            )
+                            
+                            # Still add exploration bonus
+                            new_visits = self.position_visit_count.get(new_agent_pos, 0)
+                            exploration_bonus = 1.0 / math.sqrt(new_visits + 1)
+                            
+                            # Step penalty
+                            step_penalty = -0.01
+                            
+                            # Total reward
+                            reward = grid_reward + exploration_bonus + step_penalty
+                            
+                            print(
+                                f"[GriddlyEnv] Reward: {reward:.3f} (Grid: {grid_reward:.2f}, Explore: {exploration_bonus:.2f}, Step: {step_penalty})"
+                            )
+                        else:
+                            # First step, no previous grid
+                            reward = 0.0
+                            print("[GriddlyEnv] First step, no reward computed yet")
+                        
+                        # Update last grid state
+                        self.last_grid_state = current_grid
+                        
+                    except Exception as e:
+                        print(f"[GriddlyEnv] Error computing grid reward: {e}, falling back to distance-based")
+                        # Fallback to distance-based
+                        new_dist = abs(new_goal_pos[0] - new_agent_pos[0]) + abs(
+                            new_goal_pos[1] - new_agent_pos[1]
+                        )
+                        dist_delta = current_dist - new_dist
+                        reward = dist_delta * 0.1 + 1.0 / math.sqrt(self.position_visit_count.get(new_agent_pos, 0) + 1) - 0.01
                 else:
-                    # Fallback manual calculation
-                    new_dist = abs(new_goal_pos[0] - new_agent_pos[0]) + abs(
-                        new_goal_pos[1] - new_agent_pos[1]
+                    # Original distance-based reward
+                    cdp_reward_result = await self.cdp.chromium_rl_compute_reward(
+                        current_x=new_agent_pos[0], current_y=new_agent_pos[1], is_goal=False
                     )
-                    dist_delta = current_dist - new_dist
-                    dense_reward = dist_delta * 0.1
+                    # Fallback to manual calc if CDP fails or returns empty, otherwise use CDP value
+                    if cdp_reward_result and "reward" in cdp_reward_result:
+                        dense_reward = cdp_reward_result["reward"]
+                    else:
+                        # Fallback manual calculation
+                        new_dist = abs(new_goal_pos[0] - new_agent_pos[0]) + abs(
+                            new_goal_pos[1] - new_agent_pos[1]
+                        )
+                        dist_delta = current_dist - new_dist
+                        dense_reward = dist_delta * 0.1
 
-                # Intrinsic: 1 / sqrt(visit_count)
-                # We check visits for the *new* state
-                new_visits = self.position_visit_count.get(new_agent_pos, 0)
+                    # Intrinsic: 1 / sqrt(visit_count)
+                    # We check visits for the *new* state
+                    new_visits = self.position_visit_count.get(new_agent_pos, 0)
 
-                exploration_bonus = 1.0 / math.sqrt(new_visits + 1)
+                    exploration_bonus = 1.0 / math.sqrt(new_visits + 1)
 
-                # Step Penalty
-                step_penalty = -0.01
+                    # Step Penalty
+                    step_penalty = -0.01
 
-                # Total
-                reward = dense_reward + exploration_bonus + step_penalty
+                    # Total
+                    reward = dense_reward + exploration_bonus + step_penalty
 
-                print(
-                    f"[GriddlyEnv] Reward: {reward:.3f} (Dense[CDP]: {dense_reward:.2f}, Explore: {exploration_bonus:.2f}, Step: {step_penalty})"
-                )
+                    print(
+                        f"[GriddlyEnv] Reward: {reward:.3f} (Dense[CDP]: {dense_reward:.2f}, Explore: {exploration_bonus:.2f}, Step: {step_penalty})"
+                    )
+
                 self.reward_history.append(reward)
 
                 # --- 6. UPDATE STATE ---
@@ -681,6 +964,7 @@ class GriddlyEnv:
 try:
     import pyspiel
     import numpy as np
+
     OPENSPIEL_AVAILABLE = True
 except ImportError:
     OPENSPIEL_AVAILABLE = False
@@ -702,25 +986,27 @@ if OPENSPIEL_AVAILABLE:
         provides_information_state_tensor=False,
         provides_observation_string=True,
         provides_observation_tensor=True,
-        parameter_specification={}
+        parameter_specification={},
     )
-    
+
     _GAME_INFO = pyspiel.GameInfo(
-        num_distinct_actions=4, # W, A, S, D
+        num_distinct_actions=4,  # W, A, S, D
         max_chance_outcomes=0,
         num_players=1,
-        min_utility=-100.0, max_utility=100.0,
-        max_game_length=200
+        min_utility=-100.0,
+        max_utility=100.0,
+        max_game_length=200,
     )
 
     class SyncBridge:
         """Synchronous bridge for async GriddlyEnv."""
+
         def __init__(self, task_id="griddly_game_0001"):
             self.env = GriddlyEnv(task_id=task_id)
             # Create a dedicated loop for this game instance
             self.loop = asyncio.new_event_loop()
             asyncio.set_event_loop(self.loop)
-            
+
             # Run setup synchronously
             self.loop.run_until_complete(self.env.setup())
             self.reset()
@@ -742,40 +1028,49 @@ if OPENSPIEL_AVAILABLE:
             # Scrape the DOM synchronously
             state_str = self.loop.run_until_complete(self.env.get_game_state())
             return self.env._parse_map_to_grid(state_str)
-        
+
         def __del__(self):
-            if hasattr(self, 'loop') and self.loop.is_running():
+            if hasattr(self, "loop") and self.loop.is_running():
                 self.loop.close()
 
     class GriddlyState(pyspiel.State):
         """OpenSpiel State for Griddly."""
+
         def __init__(self, game, wrapper):
             super().__init__(game)
             self.wrapper = wrapper
             self._game_over = False
             self._current_reward = 0
             self._returns = 0
-            
+
             # Fetch initial state immediately
             self._refresh_internal_state()
 
         def _refresh_internal_state(self):
             # Use the wrapper to get the current grid from the browser
-            self.visual_grid, self.agent_pos, self.goal_pos, self.grid_rows = self.wrapper.get_state()
-            
+            self.visual_grid, self.agent_pos, self.goal_pos, self.grid_rows = (
+                self.wrapper.get_state()
+            )
+
             # Check terminal conditions
             if self.goal_pos is None:
-                self._game_over = True # Victory (goal consumed)
+                self._game_over = True  # Victory (goal consumed)
 
         def current_player(self):
             return pyspiel.PlayerId.TERMINAL if self._game_over else 0
 
+        def is_terminal(self):
+            return self._game_over
+
+        def returns(self):
+            return [self._returns]
+
         def _legal_actions(self, player):
-            return [0, 1, 2, 3] # W, A, S, D
+            return [0, 1, 2, 3]  # W, A, S, D
 
         def _apply_action(self, action_id):
             # 1. Translate ID to String
-            action_map = {0: 'w', 1: 'a', 2: 's', 3: 'd'}
+            action_map = {0: "w", 1: "a", 2: "s", 3: "d"}
             action_char = action_map[action_id]
 
             # 2. Execute via Bridge
@@ -783,18 +1078,18 @@ if OPENSPIEL_AVAILABLE:
 
             # 3. Update State
             self._refresh_internal_state()
-            
+
             # 4. Calculate Reward using shared logic
             if self.agent_pos:
                 reward = self.wrapper.calculate_reward(self.agent_pos, self._game_over)
             else:
-                reward = -0.01 # Fallback penalty if state lost
-            
+                reward = -0.01  # Fallback penalty if state lost
+
             self._current_reward = reward
             self._returns += reward
 
         def _action_to_string(self, player, action_id):
-            action_map = {0: 'w', 1: 'a', 2: 's', 3: 'd'}
+            action_map = {0: "w", 1: "a", 2: "s", 3: "d"}
             return action_map[action_id]
 
         def __str__(self):
@@ -804,15 +1099,17 @@ if OPENSPIEL_AVAILABLE:
             # Shape: [5, 14, 16] (Channels, Rows, Cols)
             # 0: Empty, 1: Wall, 2: Agent, 3: Trap, 4: Goal
             tensor = np.zeros((5, 14, 16), dtype=np.float32)
-            
+
             if not self.grid_rows:
                 return tensor.flatten().tolist()
 
             for r, row in enumerate(self.grid_rows):
-                if r >= 14: break
+                if r >= 14:
+                    break
                 for c, cell in enumerate(row):
-                    if c >= 16: break
-                    
+                    if c >= 16:
+                        break
+
                     cell = cell.strip()
                     if cell == ".":
                         tensor[0, r, c] = 1.0
@@ -824,14 +1121,29 @@ if OPENSPIEL_AVAILABLE:
                         tensor[3, r, c] = 1.0
                     elif cell == "x":
                         tensor[4, r, c] = 1.0
-            
+
             return tensor.flatten().tolist()
+
+    class GriddlyObserver:
+        """Observer for GriddlyGame."""
+
+        def __init__(self, params):
+            self.tensor = None
+            self.dict = {}
+
+        def set_from(self, state, player):
+            self.tensor = np.array(state._observation_tensor(player), dtype=np.float32)
+            self.dict["observation"] = self.tensor
+
+        def string_from(self, state, player):
+            return str(state)
 
     class GriddlyGame(pyspiel.Game):
         """OpenSpiel Game definition for Griddly."""
+
         def __init__(self, params=None):
             super().__init__(_GAME_TYPE, _GAME_INFO, params or dict())
-            
+
             # Initialize the Bridge ONCE per Game object
             # Note: In a real multi-threaded/process env, this might need care.
             self.wrapper = SyncBridge()
@@ -839,6 +1151,9 @@ if OPENSPIEL_AVAILABLE:
         def new_initial_state(self):
             # Pass the existing wrapper to the state
             return GriddlyState(self, self.wrapper)
+
+        def make_py_observer(self, iig_obs_type=None, params=None):
+            return GriddlyObserver(params)
 
     # Register the game
     try:

@@ -57,11 +57,11 @@ WORKDIR /home/ray/app
 # 1. pyproject.toml + w8_rl/ - needed for pip install
 # 2. pip install
 # 3. scripts/, configs/ - not needed for pip, copied last
-COPY pyproject.toml .
-COPY requirements.txt .
-COPY README.md .
-COPY .dockerignore .
-COPY w8_rl/ ./w8_rl/
+COPY --chown=ray:users pyproject.toml .
+COPY --chown=ray:users requirements.txt .
+COPY --chown=ray:users README.md .
+COPY --chown=ray:users .dockerignore .
+COPY --chown=ray:users w8_rl/ ./w8_rl/
 
 # Install Python dependencies using uv (as root, to system Python)
 # Install with [openhands,dev,tinker] extras for SWE-bench task execution, testing, and Tinker RL
@@ -78,25 +78,22 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # Create microagents directory required by OpenHands
 RUN mkdir -p /home/ray/anaconda3/lib/python3.12/site-packages/microagents && \
-    touch /home/ray/anaconda3/lib/python3.12/site-packages/microagents/.keep
+    touch /home/ray/anaconda3/lib/python3.12/site-packages/microagents/.keep && \
+    chown -R ray:users /home/ray/anaconda3/lib/python3.12/site-packages/microagents
 
 # Copy scripts, configs, and tests AFTER pip install so changes don't invalidate pip cache
-COPY scripts/ ./scripts/
-COPY configs/ ./configs/
-COPY docker/ ./docker/
-COPY tests/ ./tests/
-COPY android_world/ ./android_world/
-COPY docker-compose.ray.yml ./docker-compose.ray.yml
-COPY Dockerfile.ray-worker ./Dockerfile.ray-worker
-COPY Dockerfile.ray-worker.tinker ./Dockerfile.ray-worker.tinker
-
-# Change ownership of app directory to ray user
-# The group might be 'users' in some ray images
-RUN chown -R ray:users /home/ray/app || chown -R ray /home/ray/app
+COPY --chown=ray:users scripts/ ./scripts/
+COPY --chown=ray:users configs/ ./configs/
+COPY --chown=ray:users docker/ ./docker/
+COPY --chown=ray:users tests/ ./tests/
+COPY --chown=ray:users android_world/ ./android_world/
+COPY --chown=ray:users docker-compose.ray.yml ./docker-compose.ray.yml
+COPY --chown=ray:users Dockerfile.ray-worker ./Dockerfile.ray-worker
+COPY --chown=ray:users Dockerfile.ray-worker.tinker ./Dockerfile.ray-worker.tinker
 
 # Ensure screenshot directory is writable by ray
 RUN mkdir -p /tmp/rollout/screenshots && \
-    chown -R ray:users /tmp/rollout || chown -R ray /tmp/rollout
+    chown -R ray:users /tmp/rollout
 
 # Switch back to ray user
 USER ray

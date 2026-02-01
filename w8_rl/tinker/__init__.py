@@ -64,6 +64,7 @@ from w8_rl.tinker.dataset import (
     W8RLEnvGroupBuilder,
     W8RLRLDataset,
     load_design2code_tasks,
+    load_griddly_tasks,
 )
 from w8_rl.tinker.compat import (
     TinkerNotAvailableError,
@@ -114,6 +115,7 @@ __all__ = [
     "W8RLRLDataset",
     # Data loading
     "load_design2code_tasks",
+    "load_griddly_tasks",
     # Compatibility
     "TinkerNotAvailableError",
     "get_tinker_client",

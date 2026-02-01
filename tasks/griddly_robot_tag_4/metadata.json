@@ -1,0 +1,18 @@
+{
+  "instance_id": "griddly_robot_tag_4",
+  "problem_statement": "Play the Griddly game Robot Tag 4v4. Objective: Robots start randomly as \"tagged\" or not, robots can \"tag\" other robots. Any robot that is \"tagged\" 3 times dies.",
+  "test_cmd": "echo 'Game-based task'",
+  "fail_to_pass": [
+    "griddly_exit_reached"
+  ],
+  "pass_to_pass": [
+    "griddly_no_errors"
+  ],
+  "serve_cmd": "",
+  "serve_port": 0,
+  "game_url": "wootzapp://wootz-griddly",
+  "game_config_path": "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly/griddly.yaml",
+  "max_steps": 200,
+  "task_type": "griddly",
+  "category": "game"
+}

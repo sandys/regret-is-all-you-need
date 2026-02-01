@@ -1,0 +1,20 @@
+{
+  "instance_id": "griddly_zelda_sequential",
+  "problem_statement": "Play the Griddly game Zelda Sequential. Objective: A port of the GVGAI game \"Zelda\". Pick up keys to reach doors in the correct order and avoid enemies. For example, previously you could go -- key -> door -> door. But now you would need to go -- key -> door --> key --> door.",
+  "test_cmd": "echo 'Game-based task'",
+  "fail_to_pass": [
+    "griddly_exit_reached"
+  ],
+  "pass_to_pass": [
+    "griddly_no_errors"
+  ],
+  "serve_cmd": "",
+  "serve_port": 0,
+  "game_url": "wootzapp://wootz-griddly",
+  "game_config_path": "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly/griddly.yaml",
+  "max_steps": 200,
+  "task_type": "griddly",
+  "category": "game",
+  "use_grid_rewards": true,
+  "game_name": "zelda"
+}

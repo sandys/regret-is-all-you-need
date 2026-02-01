@@ -1,0 +1,20 @@
+{
+  "instance_id": "griddly_zenpuzzle_partially_observable",
+  "problem_statement": "Play the Griddly game Partially Observable Zen Puzzle. Objective: Set all the tiles in the level to the same color, but you cannot move over a tile more than once! (Not even sure why this is zen its super frustrating)",
+  "test_cmd": "echo 'Game-based task'",
+  "fail_to_pass": [
+    "griddly_exit_reached"
+  ],
+  "pass_to_pass": [
+    "griddly_no_errors"
+  ],
+  "serve_cmd": "",
+  "serve_port": 0,
+  "game_url": "wootzapp://wootz-griddly",
+  "game_config_path": "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly/griddly.yaml",
+  "max_steps": 200,
+  "task_type": "griddly",
+  "category": "game",
+  "use_grid_rewards": true,
+  "game_name": "zenpuzzle"
+}

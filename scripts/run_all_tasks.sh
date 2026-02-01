@@ -124,6 +124,10 @@ while [[ $# -gt 0 ]]; do
             TINKER="1"
             shift
             ;;
+        --policy)
+            POLICY="$2"
+            shift 2
+            ;;
         --algo)
             ALGO="$2"
             shift 2
@@ -530,15 +534,6 @@ start_emulator() {
             log_info "Waiting for ADB device..."
             docker exec android-world adb wait-for-device shell echo "Device ready"
             
-            if [ -f "$SCRIPT_DIR/griddly.yaml" ]; then
-                 log_info "Setting up Griddly..."
-                 docker cp "$SCRIPT_DIR/griddly.yaml" android-world:/tmp/griddly.yaml
-                 docker exec android-world adb -s emulator-5554 shell mkdir -p "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly"
-                 docker exec android-world adb -s emulator-5554 push /tmp/griddly.yaml "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly/."
-                 docker exec android-world adb -s emulator-5554 shell ls -la "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly/"
-            else
-                 log_warn "griddly.yaml not found in scripts/, skipping Griddly setup on emulator"
-            fi
             return 0
         else
             log_error "CDP endpoint not responding or wrong browser"
@@ -631,6 +626,40 @@ exit(0 if result else 1)
     fi
 }
 
+# Push Griddly configuration for a specific task
+push_griddly_config() {
+    local task_id="$1"
+    local yaml_src="$PROJECT_DIR/tasks/$task_id/griddly.yaml"
+    
+    if [ ! -f "$yaml_src" ]; then
+        log_warn "Griddly config not found at $yaml_src"
+        return
+    fi
+    
+    log_info "Pushing Griddly config for $task_id..."
+    
+    # 1. Copy to container /tmp
+    if ! docker cp "$yaml_src" android-world:/tmp/griddly.yaml; then
+        log_error "Failed to copy config to android-world container"
+        return 1
+    fi
+    
+    # 2. ADB Push to app storage
+    # Ensure dir exists
+    if ! docker exec android-world adb -s emulator-5554 shell mkdir -p "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly"; then
+        log_error "Failed to create griddly directory on device"
+        return 1
+    fi
+    
+    # Push file
+    if ! docker exec android-world adb -s emulator-5554 push /tmp/griddly.yaml "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly/."; then
+        log_error "Failed to push griddly.yaml to device"
+        return 1
+    fi
+    
+    log_success "Config pushed for $task_id"
+}
+
 # Run a single task
 run_task() {
     local task_id="$1"
@@ -708,14 +737,29 @@ run_tinker() {
     # Default Tinker model if not set
     TINKER_MODEL="${TINKER_MODEL:-Qwen/Qwen2.5-7B-Instruct}"
 
+    # Build command args
+    PY_ARGS="--task-dir tasks"
+    if [ -n "$TASKS" ]; then
+        PY_ARGS="$PY_ARGS --task-id $TASKS"
+        # Explicitly push the config for this task
+        push_griddly_config "$TASKS"
+    fi
+    if [ -n "$LIMIT" ]; then
+        PY_ARGS="$PY_ARGS --limit $LIMIT"
+    fi
+    if [ -n "$POLICY" ]; then
+        PY_ARGS="$PY_ARGS --policy $POLICY"
+    fi
+
     # Run inside ray-worker container
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
         --user root \
         -e RAY_ADDRESS=ray://ray-head:10001 \
         -e TINKER_API_KEY="${TINKER_API_KEY}" \
         -e TINKER_MODEL="${TINKER_MODEL}" \
+        -e PYTHONPATH="/home/ray/app" \
         ray-worker \
-        python3 /home/ray/app/scripts/train_griddly_tinker.py
+        python3 /home/ray/app/scripts/train_griddly_tinker.py $PY_ARGS
 
     local exit_code=$?
 
@@ -838,6 +882,9 @@ main() {
         echo ""
         log_info "[$TASK_NUM/$TASK_COUNT] Processing $task_id"
         echo ""
+
+        # Push Griddly config if it exists
+        push_griddly_config "$task_id"
 
         # Reset emulator between tasks (except for the first task)
         # Uses ADB userspace reboot (~10-15s) instead of container restart (~60s)

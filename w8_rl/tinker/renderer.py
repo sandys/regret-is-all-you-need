@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 from w8_rl.tinker.types import Action
+from w8_rl.env.griddly_action_parser import GriddlyActionParser, GriddlyActionScheme
 
 if TYPE_CHECKING:
     from w8_rl.rollout.messages import ObsRef
@@ -33,18 +34,33 @@ Requirements:
 - Use semantic HTML elements where appropriate
 - Ensure the page is responsive and renders correctly"""
 
-DEFAULT_GRIDDLY_PROMPT = """You are an AI agent playing a maze game.
-Navigate to the goal 'x'.
+# Universal system prompt template for Griddly games
+DEFAULT_GRIDDLY_PROMPT = """You are an intelligent agent playing a grid-based game called {game_name}.
 
-Output your move wrapped in action tags:
+GOAL: {win_condition}
+DESCRIPTION: {game_description}
+
+SYMBOLS LEGEND:
+{legend_str}
+
+CONTROLS:
+{controls_str}
+
+INTERACTION RULES:
+- You observe the world as an ASCII grid.
+- You must analyze the grid, identify your position, and plan your moves to achieve the goal.
+- You must use reasoning before taking an action.
+
+OUTPUT FORMAT:
+You must respond with two blocks:
+1. <thought>Your analysis of the current state and your plan.</thought>
+2. <action>Your chosen command from the CONTROLS list.</action>
+
+Example:
+<thought>I am at (1,1). The goal is at (5,5). Path is clear.</thought>
 <action>up</action>
-Valid moves: up, down, left, right.
-
-STRATEGY:
-1. SCAN THE MAP: Look at the 'GRID MAP'.
-2. PLAN AHEAD: If a direct path is blocked, move AWAY from the goal to go around it.
-3. AVOID LOOPS: Don't visit the same state repeatedly.
 """
+
 
 class W8RLRenderer:
     """
@@ -112,6 +128,7 @@ class W8RLRenderer:
             # Try to create tinker.ModelInput if available
             try:
                 import tinker
+
                 return tinker.ModelInput(chunks=[tinker.EncodedTextChunk(tokens=tokens)])
             except ImportError:
                 # Fall back to returning tokens directly
@@ -124,15 +141,14 @@ class W8RLRenderer:
         """
         Decode token sequence and wrap in action format.
 
-        CRITICAL: Must emit <action>{"type":"submit",...}</action> format.
-        EnvActor only understands specific action formats. Invalid format
-        results in NOOP and episode failure.
+        CRITICAL: Must emit <action>{"type":"submit",...}</action> for Design2Code
+        or simple strings for Griddly.
 
         Args:
             tokens: Token IDs from sampler
 
         Returns:
-            Action string in format: <action>{"type":"submit","content":"..."}</action>
+            Action string.
         """
         if self._tokenizer is not None:
             raw_text = self._tokenizer.decode(tokens, skip_special_tokens=True)
@@ -143,31 +159,27 @@ class W8RLRenderer:
         # Strip whitespace
         raw_text = raw_text.strip()
 
-        # If already wrapped in action tags, return as-is
-        if raw_text.startswith("<action>") and raw_text.endswith("</action>"):
-            return raw_text
+        # Handle explicit <action> tags if present
+        if "<action>" in raw_text and "</action>" in raw_text:
+            import re
 
-        # If it starts with action tag but is malformed, try to extract
-        if raw_text.startswith("<action>"):
-            # Already has opening tag, just ensure closing
-            if not raw_text.endswith("</action>"):
-                raw_text = raw_text + "</action>"
-            return raw_text
+            match = re.search(r"<action>(.*?)</action>", raw_text, re.DOTALL)
+            if match:
+                action_content = match.group(1).strip()
+                # If it looks like Design2Code JSON, return as-is (wrapped)
+                if action_content.startswith("{") and '"type"' in action_content:
+                    return f"<action>{action_content}</action>"
+                # Otherwise return the raw content (for Griddly)
+                return f"<action>{action_content}</action>"
 
-        # Try to parse as JSON first (model might output raw JSON)
-        if raw_text.startswith("{"):
-            try:
-                data = json.loads(raw_text)
-                # If it's already a valid action dict, wrap it
-                if "type" in data:
-                    return f"<action>{json.dumps(data)}</action>"
-            except json.JSONDecodeError:
-                pass
+        # Fallback if no tags but it's already JSON
+        if raw_text.startswith("{") and '"type"' in raw_text:
+            return f"<action>{raw_text}</action>"
 
-        # Default: wrap as submit action (Design2Code)
-        # The content is the raw generated text (assumed to be HTML)
-        payload = {"type": "submit", "content": raw_text}
-        return f"<action>{json.dumps(payload)}</action>"
+        # Default for non-tagged, non-JSON output (Assume Griddly simple action)
+        # Note: In a production setting, we might want to differentiate by task_type here,
+        # but the tag-based approach above is more robust.
+        return f"<action>{raw_text}</action>"
 
     def _build_messages(
         self,
@@ -188,36 +200,86 @@ class W8RLRenderer:
         messages = []
 
         if task_type == "griddly":
-            # --- Griddly Prompt Construction ---
-            system_content = DEFAULT_GRIDDLY_PROMPT
+            # --- Dynamic Griddly Prompt Construction ---
+            game_name = task_payload.get("game_name", "Griddly Game")
+            game_description = task_payload.get("game_description", "Play the game.")
+            win_condition = task_payload.get("win_condition", "Reach the goal.")
+
+            # Format Legend
+            legend = task_payload.get("legend", {})
+            legend_lines = [f"- '{char}' = {name}" for char, name in legend.items()]
+            legend_str = "\n".join(legend_lines) if legend_lines else "No legend provided."
+
+            # Format Controls - Use intelligent YAML-based parsing
+            task_dir = task_payload.get("task_dir")
+            controls_str = "Standard WASD for cardinal movement."
+            
+            if task_dir:
+                yaml_path = Path(task_dir) / "griddly.yaml"
+                if yaml_path.exists():
+                    try:
+                        parser = GriddlyActionParser(str(yaml_path))
+                        
+                        # Generate control description based on detected scheme
+                        if parser.action_scheme == GriddlyActionScheme.ORIENTED:
+                            controls_str = """ORIENTED MOVEMENT (Rotation-based):
+- W or 2: Move forward in current direction
+- A or 1: Rotate/turn left
+- D or 3: Rotate/turn right
+- S or 4: Move backward (if available)
+
+Your avatar has an orientation. Rotating changes which direction is 'forward'."""
+                        
+                        elif parser.action_scheme == GriddlyActionScheme.CARDINAL:
+                            controls_str = """CARDINAL MOVEMENT (Grid-based):
+- W or 2: Move up
+- A or 1: Move left
+- S or 4: Move down
+- D or 3: Move right
+
+Simple 4-direction grid movement. No rotation."""
+                        
+                        else:
+                            controls_str = parser.get_control_description()
+                        
+                        logger.info(f"Using {parser.action_scheme} control scheme for {game_name}")
+                    except Exception as e:
+                        logger.warning(f"Failed to parse YAML for controls: {e}")
+
+            system_content = DEFAULT_GRIDDLY_PROMPT.format(
+                game_name=game_name,
+                game_description=game_description,
+                win_condition=win_condition,
+                legend_str=legend_str,
+                controls_str=controls_str,
+            )
             messages.append({"role": "system", "content": system_content})
 
             signals = obs_ref.signals
             visual_grid = signals.get("visual_grid", "No grid available")
-            agent_pos = signals.get("agent_pos", (0, 0))
-            goal_pos = signals.get("goal_pos", (0, 0))
+            agent_pos = signals.get("agent_pos", "unknown")
+            goal_pos = signals.get("goal_pos", "unknown")
             step = signals.get("step", 0)
             max_steps = signals.get("max_steps", 100)
-            valid_moves = signals.get("valid_moves", [])
-            visited_count = signals.get("visited_states_count", 0)
-            
+
             user_content_parts = []
             user_content_parts.append(f"Step {step}/{max_steps}")
-            user_content_parts.append(f"GRID MAP:\n{visual_grid}")
+            user_content_parts.append(f"CURRENT GRID MAP:\n{visual_grid}")
             user_content_parts.append(f"Your position: {agent_pos}")
             user_content_parts.append(f"Goal position: {goal_pos}")
-            user_content_parts.append(f"Visited states: {visited_count}")
-            user_content_parts.append(f"Valid moves: {', '.join(valid_moves)}")
-            
-            # Add screenshot if available
-            if obs_ref.screenshot_path:
-                 image_content = self._load_image_content(obs_ref.screenshot_path)
-                 if image_content:
-                     user_content_parts.append(image_content)
 
-            user_content_parts.append("Respond with <action>move</action> (e.g., <action>up</action>)")
+            # Add screenshot if available
+            # OPTIMIZATION: Disabled for Griddly to rely on text-based grid
+            # if obs_ref.screenshot_path:
+            #      image_content = self._load_image_content(obs_ref.screenshot_path)
+            #      if image_content:
+            #          user_content_parts.append(image_content)
+
+            user_content_parts.append(
+                "Think about the map and your rules, then output your next action."
+            )
             messages.append({"role": "user", "content": "\n\n".join(user_content_parts)})
-            
+
         else:
             # --- Design2Code Prompt Construction (Default) ---
             system_content = self._system_prompt

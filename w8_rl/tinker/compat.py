@@ -211,14 +211,14 @@ class StubPolicy:
     def __init__(
         self,
         tokenizer: Any,
-        default_response: str = "<html><body>Hello World</body></html>",
+        default_response: str = "up",
     ):
         """
         Initialize stub policy.
 
         Args:
             tokenizer: Tokenizer for encoding default response
-            default_response: Default HTML response to return
+            default_response: Default action to return (e.g. "up" for Griddly)
         """
         self._tokenizer = tokenizer
         self._default_response = default_response
@@ -245,13 +245,15 @@ class StubPolicy:
         self._call_count += 1
         results = []
 
+        import random
+        # Superset of common Griddly actions (Grid + Tank controls)
+        # The environment handles mapping or ignoring invalid keys for the specific game.
+        common_actions = ["w", "a", "s", "d", "1", "2", "3"]
+        
         for _ in prompts:
-            # Generate action-wrapped response
-            action_json = json.dumps({
-                "type": "submit",
-                "content": self._default_response,
-            })
-            response_text = f"<action>{action_json}</action>"
+            # Generate random valid action
+            action = random.choice(common_actions)
+            response_text = f"<action>{action}</action>"
 
             # Tokenize if possible
             if self._tokenizer is not None:

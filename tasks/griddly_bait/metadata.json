@@ -1,0 +1,20 @@
+{
+  "instance_id": "griddly_bait",
+  "problem_statement": "Play the Griddly game Bait. Objective: Get the key and unlock the door. Fill in the holes in the floor with blocks to get to the key.",
+  "test_cmd": "echo 'Game-based task'",
+  "fail_to_pass": [
+    "griddly_exit_reached"
+  ],
+  "pass_to_pass": [
+    "griddly_no_errors"
+  ],
+  "serve_cmd": "",
+  "serve_port": 0,
+  "game_url": "wootzapp://wootz-griddly",
+  "game_config_path": "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly/griddly.yaml",
+  "max_steps": 200,
+  "task_type": "griddly",
+  "category": "game",
+  "use_grid_rewards": true,
+  "game_name": "bait"
+}

@@ -55,10 +55,14 @@ services:
       # Secrets
       - ./secrets:/home/ray/app/secrets:ro
       - rollout-screenshots:/tmp/rollout/screenshots
+      # Mount source code
+      - ./w8_rl:/home/ray/app/w8_rl:ro
+      - ./scripts:/home/ray/app/scripts:ro
     environment:
       - RAY_ADDRESS=auto
       - RAY_NAMESPACE=w8rl
       - DOCKER_BUILDKIT=1
+      - PYTHONPATH=/home/ray/app
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
       - WANDB_API_KEY=${WANDB_API_KEY:-}
       - CDP_URL=${CDP_URL:-ws://android-sidecar-0:9224}
@@ -105,6 +109,7 @@ services:
       - RAY_HEAD_ADDRESS=ray-head:6379
       - MAX_WORKERS=10
       - STATE_FILE=/home/ray/app/data/nodemanager/state.json
+      - PYTHONPATH=/home/ray/app
     group_add:
       - "${DOCKER_GID:-118}"
     networks:
@@ -140,6 +145,7 @@ services:
       - RAY_NAMESPACE=w8rl
       - DOCKER_NETWORK=ray-w8-rl
       - DOCKER_BUILDKIT=1
+      - PYTHONPATH=/home/ray/app
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
       - HOST_PROJECT_DIR=${PWD}
       - NODEMANAGER_URL=http://nodemanager:8300
@@ -184,6 +190,7 @@ services:
       - DOCKER_NETWORK=ray-w8-rl
       - W8_RL_TASKS_DIR=/home/ray/app/tasks
       - DOCKER_BUILDKIT=1
+      - PYTHONPATH=/home/ray/app
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
       # Host project directory for sibling container mounts
       - HOST_PROJECT_DIR=${PWD}
@@ -213,6 +220,7 @@ services:
       - ./secrets:/home/ray/app/secrets:ro
       # Mount source code for development (avoid rebuilding)
       - ./w8_rl:/home/ray/app/w8_rl:ro
+      - ./scripts:/home/ray/app/scripts:ro
     environment:
       - RAY_ADDRESS=ray-head:6379
       - RAY_NAMESPACE=w8rl
@@ -221,6 +229,7 @@ services:
       - DOCKER_NETWORK=ray-w8-rl
       - W8_RL_TASKS_DIR=/home/ray/app/tasks
       - DOCKER_BUILDKIT=1
+      - PYTHONPATH=/home/ray/app
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
       # Host project directory for sibling container mounts
       - HOST_PROJECT_DIR=${PWD}
@@ -258,6 +267,7 @@ services:
       - DOCKER_NETWORK=ray-w8-rl
       - W8_RL_TASKS_DIR=/home/ray/app/tasks
       - DOCKER_BUILDKIT=1
+      - PYTHONPATH=/home/ray/app
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
       # Host project directory for sibling container volume mounts
       - HOST_PROJECT_DIR=${PWD}
@@ -342,6 +352,7 @@ services:
       - CDP_URL=http://android-sidecar-1:9224
       - ANDROID_CONTAINER=android-sidecar-1
       - DOCKER_BUILDKIT=1
+      - PYTHONPATH=/home/ray/app
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
     depends_on:
       ray-head:

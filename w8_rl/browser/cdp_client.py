@@ -358,7 +358,7 @@ class CDPClient:
         self,
         method: str,
         params: Optional[Dict] = None,
-        timeout: float = 10.0,
+        timeout: float = 30.0,
         session_id: Optional[str] = None,
     ) -> Any:
         """Send CDP command and wait for response with timeout.
@@ -416,7 +416,7 @@ class CDPClient:
         self,
         method: str,
         params: Optional[Dict] = None,
-        timeout: float = 10.0,
+        timeout: float = 30.0,
         session_id: Optional[str] = None,
     ) -> Any:
         """Internal send without auto-reconnect (used for retry after reconnection)."""
@@ -956,6 +956,80 @@ class CDPClient:
             "ChromiumRL.computeReward",
             {"currentX": current_x, "currentY": current_y, "isGoal": is_goal},
         )
+
+    async def chromium_rl_capture_grid_state(
+        self,
+        selector: str = "#game-state",
+        session_id: Optional[str] = None,
+    ) -> Dict:
+        """Capture grid state from DOM element (for Griddly games).
+        
+        Args:
+            selector: CSS selector for grid container (default: #game-state)
+            session_id: Optional session ID for tab targeting
+            
+        Returns:
+            Dict with keys: grid (array of strings), width, height, avatarChar, avatarPosition
+        """
+        result = await self.send(
+            "ChromiumRL.captureGridState",
+            {"selector": selector},
+            session_id=session_id,
+        )
+        return result
+
+    async def chromium_rl_compute_grid_reward(
+        self,
+        previous_grid: list,
+        current_grid: list,
+        yaml_rules: Optional[str] = None,
+        session_id: Optional[str] = None,
+    ) -> Dict:
+        """Compute reward based on grid state difference (for Griddly games).
+        
+        Args:
+            previous_grid: Previous grid state (array of strings)
+            current_grid: Current grid state (array of strings)
+            yaml_rules: Optional JSON-encoded reward rules
+            session_id: Optional session ID for tab targeting
+            
+        Returns:
+            Dict with keys: reward (number), info (object with breakdown)
+        """
+        params = {
+            "previousGrid": previous_grid,
+            "currentGrid": current_grid,
+        }
+        if yaml_rules:
+            params["yamlRules"] = yaml_rules
+            
+        result = await self.send(
+            "ChromiumRL.computeGridReward",
+            params,
+            session_id=session_id,
+        )
+        return result
+
+    async def chromium_rl_load_grid_reward_rules(
+        self,
+        rules_json: str,
+        session_id: Optional[str] = None,
+    ) -> Dict:
+        """Load YAML-based reward rules for grid interactions.
+        
+        Args:
+            rules_json: JSON representation of YAML rules
+            session_id: Optional session ID for tab targeting
+            
+        Returns:
+            Dict with keys: ruleCount (int), success (bool)
+        """
+        result = await self.send(
+            "ChromiumRL.loadGridRewardRules",
+            {"rulesJson": rules_json},
+            session_id=session_id,
+        )
+        return result
 
     async def __aenter__(self):
         await self.connect()
