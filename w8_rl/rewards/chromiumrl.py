@@ -1576,3 +1576,281 @@ async def collect_all_chromiumrl_signals_via_pool(
         raise ChromiumRLSignalCollectionError(error_msg)
 
     return signals
+
+# Grid-Based Reward Functions (for Griddly Games)
+# ============================================================================
+
+async def capture_grid_state(
+    cdp_client,
+    selector: str = "#game-state",
+    session_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Capture grid state from DOM element for Griddly games.
+    
+    Args:
+        cdp_client: CDP client connected to WootzApp
+        selector: CSS selector for grid container
+        session_id: Optional session ID for tab targeting
+        
+    Returns:
+        Dict with grid, width, height, avatarChar, avatarPosition
+    """
+    try:
+        result = await cdp_client.chromium_rl_capture_grid_state(
+            selector=selector,
+            session_id=session_id,
+        )
+        return result
+    except Exception as e:
+        logger.error(f"Failed to capture grid state: {e}")
+        return {}
+
+
+async def compute_grid_reward(
+    cdp_client,
+    previous_grid: list,
+    current_grid: list,
+    yaml_rules: Optional[str] = None,
+    session_id: Optional[str] = None,
+) -> float:
+    """
+    Compute reward based on grid state difference.
+    
+    This implements the State-Difference Method from REWARD_STRATEGY.md:
+    1. Compares T0 vs T1 grid states
+    2. Detects avatar interactions (e.g., Avatar + Key)
+    3. Detects object transformations (e.g., Box disappears into Hole)
+    4. Detects win/lose conditions
+    
+    Args:
+        cdp_client: CDP client connected to WootzApp
+        previous_grid: Previous grid state (T0)
+        current_grid: Current grid state (T1)
+        yaml_rules: Optional JSON-encoded reward rules
+        session_id: Optional session ID for tab targeting
+        
+    Returns:
+        Computed reward value
+    """
+    try:
+        result = await cdp_client.chromium_rl_compute_grid_reward(
+            previous_grid=previous_grid,
+            current_grid=current_grid,
+            yaml_rules=yaml_rules,
+            session_id=session_id,
+        )
+        
+        reward = result.get("reward", 0.0)
+        info = result.get("info", {})
+        
+        logger.info(f"Grid reward computed: {reward} | Info: {info}")
+        return reward
+        
+    except Exception as e:
+        logger.error(f"Failed to compute grid reward: {e}")
+        return 0.0
+
+
+async def load_grid_reward_rules(
+    cdp_client,
+    game_name: str,
+    custom_rules: Optional[Dict] = None,
+    session_id: Optional[str] = None,
+) -> bool:
+    """
+    Load reward rules for a specific Griddly game.
+    
+    Args:
+        cdp_client: CDP client connected to WootzApp
+        game_name: Name of the game (e.g., 'zelda', 'sokoban', 'cook_me_pasta')
+        custom_rules: Optional custom rules dict
+        session_id: Optional session ID for tab targeting
+        
+    Returns:
+        True if rules loaded successfully
+    """
+    import json
+    
+    # Predefined game rules (extracted from YAML reward values)
+    game_rules = {
+        # Zelda games - collect keys, avoid spiders
+        "zelda": {
+            "rules": [
+                {"subject": "A", "target": "+", "reward": 1.0, "description": "Avatar collects key"},
+                {"subject": "A", "target": "g", "reward": 1.0, "description": "Avatar reaches goal"},
+                {"subject": "A", "target": "3", "reward": -1.0, "description": "Avatar killed by spider"},
+                {"subject": "3", "target": "A", "reward": -1.0, "description": "Spider attacks avatar"},
+            ]
+        },
+        "zelda_sequential": {
+            "rules": [
+                {"subject": "A", "target": "+", "reward": 1.0, "description": "Collect key"},
+                {"subject": "A", "target": "g", "reward": 1.0, "description": "Unlock goal with key"},
+                {"subject": "A", "target": "3", "reward": -1.0, "description": "Killed by spider"},
+                {"subject": "3", "target": "A", "reward": -1.0, "description": "Spider attacks"},
+            ]
+        },
+        "zelda_partially_observable": {
+            "rules": [
+                {"subject": "A", "target": "+", "reward": 1.0, "description": "Collect key"},
+                {"subject": "A", "target": "g", "reward": 1.0, "description": "Reach goal"},
+                {"subject": "A", "target": "3", "reward": -1.0, "description": "Killed by spider"},
+            ]
+        },
+        
+        # Sokoban - push boxes into holes
+        "sokoban": {
+            "rules": [
+                {"subject": "b", "target": "h", "reward": 1.0, "description": "Box pushed into hole"},
+            ]
+        },
+        
+        # ZenPuzzle - walk on all untouched tiles
+        "zenpuzzle": {
+            "rules": [
+                {"subject": "A", "target": "g", "reward": 1.0, "description": "Walk on untouched tile"},
+            ]
+        },
+        "zenpuzzle_partially_observable": {
+            "rules": [
+                {"subject": "A", "target": "g", "reward": 1.0, "description": "Walk on untouched tile"},
+            ]
+        },
+        
+        # Cook Me Pasta - crafting game
+        "cookmepasta": {
+            "rules": [
+                {"subject": "w", "target": "p", "reward": 4.0, "description": "Boiling water + raw pasta"},
+                {"subject": "p", "target": "w", "reward": 4.0, "description": "Raw pasta + boiling water"},
+                {"subject": "t", "target": "o", "reward": 4.0, "description": "Tomato + tuna sauce"},
+                {"subject": "o", "target": "t", "reward": 4.0, "description": "Tuna + tomato sauce"},
+                {"subject": "c", "target": "s", "reward": 17.0, "description": "Cooked pasta + sauce = meal"},
+                {"subject": "s", "target": "c", "reward": 17.0, "description": "Sauce + cooked pasta = meal"},
+            ]
+        },
+        
+        # Spider Nest - collect gems, avoid spiders
+        "spider_nest": {
+            "rules": [
+                {"subject": "A", "target": "g", "reward": 1.0, "description": "Collect gem"},
+                {"subject": "A", "target": "3", "reward": -1.0, "description": "Killed by spider"},
+                {"subject": "A", "target": "L", "reward": -1.0, "description": "Step in lava"},
+            ]
+        },
+        
+        # Labyrinth - reach exit, avoid traps
+        "labyrinth": {
+            "rules": [
+                {"subject": "A", "target": "x", "reward": 1.0, "description": "Reach exit"},
+                {"subject": "A", "target": "t", "reward": -1.0, "description": "Hit spike trap"},
+            ]
+        },
+        
+        # Bait - fill holes with boxes
+        "bait": {
+            "rules": [
+                {"subject": "b", "target": "h", "reward": 1.0, "description": "Box fills hole"},
+                {"subject": "A", "target": "h", "reward": -1.0, "description": "Avatar falls in hole"},
+                {"subject": "A", "target": "m", "reward": 1.0, "description": "Collect mushroom"},
+                {"subject": "A", "target": "g", "reward": 5.0, "description": "Unlock goal"},
+            ]
+        },
+        "bait_keys": {
+            "rules": [
+                {"subject": "b", "target": "h", "reward": 1.0, "description": "Box fills hole"},
+                {"subject": "A", "target": "h", "reward": -1.0, "description": "Fall in hole"},
+                {"subject": "A", "target": "m", "reward": 1.0, "description": "Collect mushroom"},
+                {"subject": "A", "target": "+", "reward": 1.0, "description": "Collect key"},
+                {"subject": "A", "target": "g", "reward": 5.0, "description": "Unlock goal"},
+            ]
+        },
+        
+        # Butterflies - catch butterflies, avoid spiders
+        "butterflies": {
+            "rules": [
+                {"subject": "c", "target": "b", "reward": 1.0, "description": "Catcher catches butterfly"},
+                {"subject": "s", "target": "c", "reward": -10.0, "description": "Spider kills catcher"},
+                {"subject": "s", "target": "b", "reward": -1.0, "description": "Spider eats butterfly"},
+            ]
+        },
+        
+        # Clusters - colored boxes on colored blocks
+        "clusters": {
+            "rules": [
+                {"subject": "B", "target": "b", "reward": 1.0, "description": "Blue box on blue block"},
+                {"subject": "R", "target": "r", "reward": 1.0, "description": "Red box on red block"},
+                {"subject": "G", "target": "g", "reward": 1.0, "description": "Green box on green block"},
+                {"subject": "A", "target": "s", "reward": -1.0, "description": "Hit spike"},
+            ]
+        },
+        
+        # Foragers - harvest potions
+        "foragers": {
+            "rules": [
+                {"subject": "h", "target": "p", "reward": 1.0, "description": "Harvester gathers potion"},
+            ]
+        },
+        
+        # Push Mania - avoid holes
+        "push_mania": {
+            "rules": [
+                {"subject": "p", "target": "h", "reward": -1.0, "description": "Pusher falls in hole"},
+            ]
+        },
+        
+        # MiniGrid variants - simple goal reaching
+        "minigrid_doggo": {
+            "rules": [
+                {"subject": "A", "target": "G", "reward": 1.0, "description": "Reach goal"},
+            ]
+        },
+        "minigrid_drunkdwarf": {
+            "rules": [
+                {"subject": "A", "target": "G", "reward": 1.0, "description": "Reach goal"},
+            ]
+        },
+        "minigrid_eyeball": {
+            "rules": [
+                {"subject": "A", "target": "G", "reward": 1.0, "description": "Reach goal"},
+            ]
+        },
+        "minigrid_spiders": {
+            "rules": [
+                {"subject": "A", "target": "G", "reward": 1.0, "description": "Reach goal"},
+                {"subject": "A", "target": "S", "reward": -1.0, "description": "Hit by spider"},
+            ]
+        },
+    }
+    
+    # Normalize game name (remove 'griddly_' prefix, replace underscores/hyphens)
+    normalized_name = game_name.lower().replace("griddly_", "").replace("-", "_")
+    
+    # Use custom rules if provided, otherwise use predefined
+    rules_dict = custom_rules if custom_rules else game_rules.get(normalized_name, {"rules": []})
+    
+    if not rules_dict.get("rules"):
+        logger.warning(f"No rules defined for game: {game_name} (normalized: {normalized_name})")
+        logger.info(f"Available games: {list(game_rules.keys())}")
+        return False
+    
+    try:
+        rules_json = json.dumps(rules_dict)
+        result = await cdp_client.chromium_rl_load_grid_reward_rules(
+            rules_json=rules_json,
+            session_id=session_id,
+        )
+        
+        success = result.get("success", False)
+        rule_count = result.get("ruleCount", 0)
+        
+        if success:
+            logger.info(f"Loaded {rule_count} reward rules for {game_name}")
+        else:
+            logger.error(f"Failed to load reward rules for {game_name}")
+            
+        return success
+        
+    except Exception as e:
+        logger.error(f"Failed to load grid reward rules: {e}")
+        return False

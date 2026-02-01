@@ -61,18 +61,33 @@ Example:
 <action>up</action>
 """
 
-DEFAULT_GRIDDLY_PROMPT = """You are an AI agent playing a maze game.
-Navigate to the goal 'x'.
+# Universal system prompt template for Griddly games
+DEFAULT_GRIDDLY_PROMPT = """You are an intelligent agent playing a grid-based game called {game_name}.
 
-Output your move wrapped in action tags:
+GOAL: {win_condition}
+DESCRIPTION: {game_description}
+
+SYMBOLS LEGEND:
+{legend_str}
+
+CONTROLS:
+{controls_str}
+
+INTERACTION RULES:
+- You observe the world as an ASCII grid.
+- You must analyze the grid, identify your position, and plan your moves to achieve the goal.
+- You must use reasoning before taking an action.
+
+OUTPUT FORMAT:
+You must respond with two blocks:
+1. <thought>Your analysis of the current state and your plan.</thought>
+2. <action>Your chosen command from the CONTROLS list.</action>
+
+Example:
+<thought>I am at (1,1). The goal is at (5,5). Path is clear.</thought>
 <action>up</action>
-Valid moves: up, down, left, right.
-
-STRATEGY:
-1. SCAN THE MAP: Look at the 'GRID MAP'.
-2. PLAN AHEAD: If a direct path is blocked, move AWAY from the goal to go around it.
-3. AVOID LOOPS: Don't visit the same state repeatedly.
 """
+
 
 class W8RLRenderer:
     """
@@ -251,7 +266,7 @@ Your avatar has an orientation. Rotating changes which direction is 'forward'.""
 - W or 2: Move up
 - A or 1: Move left
 - S or 4: Move down
-- D or 3: Move right
+- D or 3: Move right)
 Simple 4-direction grid movement. No rotation."""
                         
                         else:
@@ -261,7 +276,6 @@ Simple 4-direction grid movement. No rotation."""
                     except Exception as e:
                         logger.warning(f"Failed to parse YAML for controls: {e}")
 
-            # Build system message
             system_content = DEFAULT_GRIDDLY_PROMPT.format(
                 game_name=game_name,
                 game_description=game_description,
@@ -274,30 +288,29 @@ Simple 4-direction grid movement. No rotation."""
             # Build user message with current state
             signals = obs_ref.signals
             visual_grid = signals.get("visual_grid", "No grid available")
-            agent_pos = signals.get("agent_pos", (0, 0))
-            goal_pos = signals.get("goal_pos", (0, 0))
+            agent_pos = signals.get("agent_pos", "unknown")
+            goal_pos = signals.get("goal_pos", "unknown")
             step = signals.get("step", 0)
             max_steps = signals.get("max_steps", 100)
-            valid_moves = signals.get("valid_moves", [])
-            visited_count = signals.get("visited_states_count", 0)
-            
+
             user_content_parts = []
             user_content_parts.append(f"Step {step}/{max_steps}")
-            user_content_parts.append(f"GRID MAP:\n{visual_grid}")
+            user_content_parts.append(f"CURRENT GRID MAP:\n{visual_grid}")
             user_content_parts.append(f"Your position: {agent_pos}")
             user_content_parts.append(f"Goal position: {goal_pos}")
-            user_content_parts.append(f"Visited states: {visited_count}")
-            user_content_parts.append(f"Valid moves: {', '.join(valid_moves)}")
-            
-            # Add screenshot if available
-            if obs_ref.screenshot_path:
-                 image_content = self._load_image_content(obs_ref.screenshot_path)
-                 if image_content:
-                     user_content_parts.append(image_content)
 
-            user_content_parts.append("Respond with <action>move</action> (e.g., <action>up</action>)")
+            # Add screenshot if available
+            # OPTIMIZATION: Disabled for Griddly to rely on text-based grid
+            # if obs_ref.screenshot_path:
+            #      image_content = self._load_image_content(obs_ref.screenshot_path)
+            #      if image_content:
+            #          user_content_parts.append(image_content)
+
+            user_content_parts.append(
+                "Think about the map and your rules, then output your next action."
+            )
             messages.append({"role": "user", "content": "\n\n".join(user_content_parts)})
-            
+
         else:
             # --- Design2Code Prompt Construction (Default) ---
             system_content = self._system_prompt

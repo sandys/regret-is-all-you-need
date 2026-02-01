@@ -281,15 +281,38 @@ class StubPolicy:
         self._call_count += 1
         results = []
 
-        import random
         # Superset of common Griddly actions (Grid + Tank controls)
         # The environment handles mapping or ignoring invalid keys for the specific game.
-        common_actions = ["w", "a", "s", "d", "1", "2", "3"]
-        
-        for _ in prompts:
-            # Generate random valid action
-            action = random.choice(common_actions)
-            response_text = f"<action>{action}</action>"
+        common_griddly_actions = ["w", "a", "s", "d", "1", "2", "3"]
+
+        for prompt in prompts:
+            # Detect task type from prompt content
+            # Handle various prompt formats: dict, ModelInput, etc.
+            prompt_text = self._extract_prompt_text(prompt)
+            task_type = self._detect_task_type(prompt_text)
+
+            # Generate appropriate content based on task type
+            if task_type == "swebench":
+                content = self.MOCK_GIT_DIFF
+                action_json = json.dumps({
+                    "type": "submit",
+                    "content": content,
+                })
+                response_text = f"<action>{action_json}</action>"
+                logger.debug("StubPolicy: Detected SWE-bench task, generating mock git diff")
+            elif task_type == "griddly":
+                # Generate random valid Griddly action
+                action = random.choice(common_griddly_actions)
+                response_text = f"<action>{action}</action>"
+                logger.debug(f"StubPolicy: Detected Griddly task, generating action: {action}")
+            else:
+                # Design2Code or unknown - use default
+                action_json = json.dumps({
+                    "type": "submit",
+                    "content": self._default_response,
+                })
+                response_text = f"<action>{action_json}</action>"
+                logger.debug("StubPolicy: Using default Design2Code response")
 
             # Tokenize if possible
             if self._tokenizer is not None:
@@ -357,18 +380,28 @@ class StubPolicy:
         # Fallback: stringify
         return str(prompt)
 
-    def _detect_swebench_task(self, prompt_text: str) -> bool:
+    def _detect_task_type(self, prompt_text: str) -> str:
         """
-        Detect if the prompt is for a SWE-bench task.
+        Detect task type from prompt content.
 
-        SWE-bench indicators:
-        - No reference image mentioned
-        - Bug/fix related keywords
-        - Repository paths
+        Returns:
+            "griddly", "swebench", or "design2code"
         """
         text_lower = prompt_text.lower()
 
-        # SWE-bench positive indicators
+        # Griddly indicators (check first - most specific)
+        griddly_indicators = [
+            "grid-based game",
+            "griddly",
+            "current grid map",
+            "grid map:",
+            "your position:",
+            "goal position:",
+            "navigate",
+            "maze",
+        ]
+
+        # SWE-bench indicators
         swebench_indicators = [
             "fix the bug",
             "patch",
@@ -386,7 +419,7 @@ class StubPolicy:
             "fail_to_pass",
         ]
 
-        # Design2Code positive indicators (higher priority)
+        # Design2Code indicators
         design2code_indicators = [
             "reference image",
             "html/css",
@@ -396,17 +429,34 @@ class StubPolicy:
             "design2code",
         ]
 
-        # Check for Design2Code first (higher priority)
+        # Check Griddly first (most specific)
+        for indicator in griddly_indicators:
+            if indicator in text_lower:
+                return "griddly"
+
+        # Check Design2Code (has priority over SWE-bench due to specificity)
         for indicator in design2code_indicators:
             if indicator in text_lower:
-                return False
+                return "design2code"
 
-        # Check for SWE-bench
+        # Check SWE-bench
         for indicator in swebench_indicators:
             if indicator in text_lower:
-                return True
+                return "swebench"
 
-        return False
+        # Default to design2code
+        return "design2code"
+
+    def _detect_swebench_task(self, prompt_text: str) -> bool:
+        """
+        Detect if the prompt is for a SWE-bench task (deprecated, use _detect_task_type).
+
+        SWE-bench indicators:
+        - No reference image mentioned
+        - Bug/fix related keywords
+        - Repository paths
+        """
+        return self._detect_task_type(prompt_text) == "swebench"
 
 
 class MockTinkerClient:

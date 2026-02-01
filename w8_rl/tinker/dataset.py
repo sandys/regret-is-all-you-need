@@ -682,7 +682,7 @@ def load_griddly_tasks(
     limit: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """
-    Load Griddly tasks from a directory.
+    Load Griddly tasks from a directory and parse their rules from griddly.yaml.
     
     Expected structure:
     task_dir/
@@ -695,9 +695,10 @@ def load_griddly_tasks(
         limit: Max number of tasks to load
         
     Returns:
-        List of task payloads
+        List of task payloads with parsed rules.
     """
     import json
+    import yaml
     from pathlib import Path
     
     task_path = Path(task_dir)
@@ -715,18 +716,75 @@ def load_griddly_tasks(
         if not instance_id.startswith("griddly_"):
             continue
             
-        # Load metadata
+        # 1. Load metadata.json
         metadata_path = subdir / "metadata.json"
         metadata = {}
         if metadata_path.exists():
             with open(metadata_path) as f:
                 metadata = json.load(f)
+        
+        # 2. Parse griddly.yaml (The Rulebook)
+        yaml_path = subdir / "griddly.yaml"
+        game_name = "Griddly Game"
+        game_description = "Navigate the maze to reach the goal."
+        legend = {}
+        action_space = {}
+        win_condition = "Reach the goal."
+        
+        if yaml_path.exists():
+            try:
+                with open(yaml_path) as f:
+                    game_config = yaml.safe_load(f)
                 
+                env_cfg = game_config.get("Environment", {})
+                game_name = env_cfg.get("Name", game_name)
+                game_description = env_cfg.get("Description", game_description)
+                
+                # Extract Legend (Symbols)
+                for obj in game_config.get("Objects", []):
+                    char = obj.get("MapCharacter")
+                    name = obj.get("Name")
+                    if char and name:
+                        legend[char] = name
+                
+                # Extract Action Space (Controls)
+                for act in game_config.get("Actions", []):
+                    act_name = act.get("Name")
+                    if not act_name: continue
+                    
+                    # Ignore internal actions (e.g. enemy movement)
+                    if act.get("InputMapping", {}).get("Internal"): continue
+                    
+                    inputs = {}
+                    input_map = act.get("InputMapping", {}).get("Inputs", {})
+                    for inp_id, inp_data in input_map.items():
+                        inputs[str(inp_id)] = inp_data.get("Description", f"Action {inp_id}")
+                    
+                    # Default for cardinal movement if not specified
+                    if not inputs and act_name == "move":
+                        inputs = {"WASD": "Cardinal Movement (Up, Down, Left, Right)"}
+                        
+                    action_space[act_name] = {"inputs": inputs}
+                
+                # Extract Win Condition
+                win_cfg = env_cfg.get("Termination", {}).get("Win")
+                if win_cfg:
+                    win_condition = str(win_cfg)
+                    
+            except Exception as e:
+                logger.warning(f"Failed to parse griddly.yaml for {instance_id}: {e}")
+
+        # 3. Build Unified Payload
         task = {
             "task_type": "griddly",
             "instance_id": instance_id,
             "task_id": instance_id,
-            "problem_statement": "Navigate the maze to reach the goal.",
+            "problem_statement": game_description,
+            "game_name": game_name,
+            "game_description": game_description,
+            "legend": legend,
+            "action_space": action_space,
+            "win_condition": win_condition,
             "task_dir": str(subdir),
             "max_steps": metadata.get("max_steps", 100),
             "game_url": metadata.get("game_url", "wootzapp://wootz-griddly"),
@@ -736,5 +794,5 @@ def load_griddly_tasks(
         if limit is not None and len(tasks) >= limit:
             break
             
-    logger.info(f"Loaded {len(tasks)} Griddly tasks from {task_dir}")
+    logger.info(f"Loaded {len(tasks)} enriched Griddly tasks from {task_dir}")
     return tasks

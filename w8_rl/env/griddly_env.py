@@ -10,6 +10,12 @@ from datetime import datetime
 from typing import Dict, Any, Optional
 
 from w8_rl.browser.cdp_client import CDPClient
+from w8_rl.env.griddly_action_parser import GriddlyActionParser
+from w8_rl.rewards.chromiumrl import (
+    capture_grid_state,
+    compute_grid_reward,
+    load_grid_reward_rules,
+)
 
 from w8_rl.env.griddly_action_parser import GriddlyActionParser
 from w8_rl.rewards.chromiumrl import (
@@ -26,7 +32,6 @@ class GriddlyEnv:
     def __init__(self, task_id: str, cdp_url: Optional[str] = None, task_dir: Optional[str] = None, level: int = 0):
         self.task_id = task_id
         self.task_dir = task_dir
-
         self.android_container = os.environ.get("ANDROID_CONTAINER", "android-world")
 
         # CDP URL - use android-world hostname for Docker network
@@ -35,13 +40,11 @@ class GriddlyEnv:
         # Convert http to ws for WebSocket
         self.cdp_url = cdp_url.replace("http://", "ws://").replace("https://", "wss://")
 
-
         # Resolve metadata path
         if self.task_dir:
             metadata_path = Path(self.task_dir) / "metadata.json"
         else:
             metadata_path = Path(f"tasks/{self.task_id}/metadata.json")
-
 
         with open(metadata_path) as f:
             self.metadata = json.load(f)
@@ -156,7 +159,6 @@ class GriddlyEnv:
         else:
             # Inside container, tasks are at /home/ray/app/tasks
             yaml_file = Path("/home/ray/app/tasks") / self.task_id / "griddly.yaml"
-
 
         if not yaml_file.exists():
             print(f"[GriddlyEnv] Warning: {yaml_file} not found, skipping push")
@@ -507,7 +509,7 @@ class GriddlyEnv:
 
         return {
             "observation": screenshot_b64,
-            "done": level_complete,  # Done as soon as level is complete in locked mode
+            "done": level_complete and (self.current_level + 1 >= self.total_levels),
             "info": {
                 "steps": self.steps,
                 "action": action,
@@ -568,7 +570,6 @@ class GriddlyEnv:
                     # Raw CDP returns {result: {reward: ...}} usually, or depends on implementation
                     # Adjusting based on standard CDP patterns if needed, but assuming direct dict for now based on other methods
                     pass
-
 
         except Exception:
             pass
@@ -1022,6 +1023,7 @@ class GriddlyEnv:
 try:
     import pyspiel
     import numpy as np
+
     OPENSPIEL_AVAILABLE = True
 except ImportError:
     OPENSPIEL_AVAILABLE = False
@@ -1057,6 +1059,7 @@ if OPENSPIEL_AVAILABLE:
 
     class SyncBridge:
         """Synchronous bridge for async GriddlyEnv."""
+
         def __init__(self, task_id="griddly_game_0001"):
             self.env = GriddlyEnv(task_id=task_id)
             # Create a dedicated loop for this game instance
@@ -1090,6 +1093,7 @@ if OPENSPIEL_AVAILABLE:
 
     class GriddlyState(pyspiel.State):
         """OpenSpiel State for Griddly."""
+
         def __init__(self, game, wrapper):
             super().__init__(game)
             self.wrapper = wrapper
@@ -1136,7 +1140,6 @@ if OPENSPIEL_AVAILABLE:
                 reward = self.wrapper.calculate_reward(self.agent_pos, self._game_over)
             else:
                 reward = -0.01  # Fallback penalty if state lost
-
 
             self._current_reward = reward
             self._returns += reward
@@ -1195,7 +1198,6 @@ if OPENSPIEL_AVAILABLE:
 
         def __init__(self, params=None):
             super().__init__(_GAME_TYPE, _GAME_INFO, params or dict())
-
 
             # Initialize the Bridge ONCE per Game object
             # Note: In a real multi-threaded/process env, this might need care.

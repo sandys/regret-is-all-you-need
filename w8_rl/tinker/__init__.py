@@ -53,6 +53,7 @@ from w8_rl.tinker.dataset import (
     load_design2code_tasks,
     load_griddly_tasks,
     load_swebench_tasks,
+    load_griddly_tasks,
 )
 from w8_rl.tinker.env_adapter import TinkerEnvAdapter
 from w8_rl.tinker.ray_utils import (
@@ -118,6 +119,8 @@ __all__ = [
     "load_design2code_tasks",
     "load_griddly_tasks",
     "load_swebench_tasks",
+
+    "load_griddly_tasks",
     # Compatibility
     "TinkerNotAvailableError",
     "get_tinker_client",

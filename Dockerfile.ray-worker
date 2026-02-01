@@ -57,19 +57,11 @@ WORKDIR /home/ray/app
 # 1. pyproject.toml + w8_rl/ - needed for pip install
 # 2. pip install
 # 3. scripts/, configs/ - not needed for pip, copied last
-<<<<<<< HEAD
 COPY --chown=ray:users pyproject.toml .
 COPY --chown=ray:users requirements.txt .
 COPY --chown=ray:users README.md .
 COPY --chown=ray:users .dockerignore .
 COPY --chown=ray:users w8_rl/ ./w8_rl/
-=======
-COPY pyproject.toml .
-COPY requirements.txt .
-COPY README.md .
-COPY .dockerignore .
-COPY w8_rl/ ./w8_rl/
->>>>>>> 158ce88 (tinker with griddly)
 
 # Install Python dependencies using uv (as root, to system Python)
 # Install with [openhands,dev,tinker] extras for SWE-bench task execution, testing, and Tinker RL

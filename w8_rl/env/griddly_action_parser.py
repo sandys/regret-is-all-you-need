@@ -7,7 +7,7 @@ Analyzes game YAML to determine the correct control scheme:
 """
 
 import yaml
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 from pathlib import Path
 import logging
 

@@ -129,7 +129,10 @@ while [[ $# -gt 0 ]]; do
             POLICY="$2"
             shift 2
             ;;
+<<<<<<< HEAD
 
+=======
+>>>>>>> d9ea633 (griddly benchmark complete integration of griddly with tinker)
         --algo)
             ALGO="$2"
             shift 2
@@ -851,7 +854,7 @@ run_tinker() {
     if [ -n "$TASKS" ]; then
         PY_ARGS="$PY_ARGS --task-id $TASKS"
         # Explicitly push the config for this task
-        # push_griddly_config "$TASKS"
+        push_griddly_config "$TASKS"
     fi
     if [ -n "$LIMIT" ]; then
         PY_ARGS="$PY_ARGS --limit $LIMIT"
