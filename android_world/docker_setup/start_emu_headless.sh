@@ -45,6 +45,36 @@ rehydrate_avd() {
     fi
 }
 
+# Validate a snapshot directory has all required files and is not corrupt
+validate_snapshot() {
+    local snapshot_dir="$1"
+    local required_files=("ram.bin" "snapshot.pb" "hardware.ini")
+
+    if [ ! -d "$snapshot_dir" ]; then
+        echo "Snapshot validation failed: directory does not exist"
+        return 1
+    fi
+
+    for file in "${required_files[@]}"; do
+        if [ ! -f "${snapshot_dir}/${file}" ]; then
+            echo "Snapshot validation failed: missing ${file}"
+            return 1
+        fi
+    done
+
+    # Check ram.bin is non-empty (corruption check)
+    # Valid ram.bin is typically ~1GB; anything < 1MB is definitely corrupt
+    local ram_size
+    ram_size=$(stat -c%s "${snapshot_dir}/ram.bin" 2>/dev/null || echo 0)
+    if [ "$ram_size" -lt 1000000 ]; then
+        echo "Snapshot validation failed: ram.bin too small (${ram_size} bytes, expected >= 1MB)"
+        return 1
+    fi
+
+    echo "Snapshot validation passed (ram.bin: ${ram_size} bytes)"
+    return 0
+}
+
 # 1. Launch Emulator
 echo "Launching Emulator ($emulator_name)..."
 # Ensure the AVD definition exists even when snapshots are on a volume.
@@ -62,9 +92,17 @@ done
 
 snapshot_flags="-no-snapshot-save -no-snapshot-load"
 if [ "$snapshot_enable" -eq 1 ]; then
-    if [ -d "${avd_dir}/snapshots/${snapshot_name}" ]; then
-        echo "Using snapshot ${snapshot_name} from ${avd_dir}"
-        snapshot_flags="-snapshot ${snapshot_name} -no-snapshot-save"
+    snapshot_dir="${avd_dir}/snapshots/${snapshot_name}"
+    if [ -d "$snapshot_dir" ]; then
+        if validate_snapshot "$snapshot_dir"; then
+            echo "Using validated snapshot ${snapshot_name} from ${avd_dir}"
+            snapshot_flags="-snapshot ${snapshot_name} -no-snapshot-save"
+        else
+            echo "Snapshot ${snapshot_name} validation failed; cold boot with save enabled"
+            # Remove invalid snapshot so it can be recreated
+            rm -rf "$snapshot_dir"
+            snapshot_flags="-no-snapshot-load"
+        fi
     else
         echo "Snapshot ${snapshot_name} not found; cold boot with save enabled"
         snapshot_flags="-no-snapshot-load"
@@ -128,20 +166,32 @@ adb shell "settings put global transition_animation_scale 0.0"
 adb shell "settings put global animator_duration_scale 0.0"
 
 save_snapshot() {
+    local max_retries=3
+    local retry_delay=5
+
     if [ "$snapshot_enable" -ne 1 ]; then
         return 0
     fi
 
-    if [ -d "${avd_dir}/snapshots/${snapshot_name}" ]; then
-        return 0
+    # Skip if snapshot already exists and is valid
+    local snapshot_dir="${avd_dir}/snapshots/${snapshot_name}"
+    if [ -d "$snapshot_dir" ]; then
+        if validate_snapshot "$snapshot_dir"; then
+            echo "Valid snapshot ${snapshot_name} already exists"
+            return 0
+        else
+            echo "Existing snapshot invalid, will recreate"
+            rm -rf "$snapshot_dir"
+        fi
     fi
 
-    local waited=0
+    # Wait for APK install if configured
     if [ "$snapshot_after_install" -eq 1 ]; then
+        local waited=0
         while [ ! -f "/tmp/install-apks-done" ] && [ $waited -lt "$snapshot_wait_timeout" ]; do
             if [ -f "/tmp/install-apks-failed" ]; then
                 echo "Snapshot skipped: APK install failed"
-                return 0
+                return 1
             fi
             sleep 2
             waited=$((waited + 2))
@@ -152,12 +202,37 @@ save_snapshot() {
     emu_serial=$(adb devices | awk '/emulator/{print $1; exit}')
     if [ -z "$emu_serial" ]; then
         echo "Snapshot skipped: no emulator serial found"
-        return 0
+        return 1
     fi
 
-    echo "Saving snapshot ${snapshot_name} (serial: ${emu_serial})"
-    adb -s "$emu_serial" emu avd snapshot save "$snapshot_name" 2>/dev/null || \
-        echo "Snapshot save failed (continuing)"
+    # Retry loop for snapshot save
+    local attempt
+    for attempt in $(seq 1 $max_retries); do
+        echo "Saving snapshot ${snapshot_name} (attempt ${attempt}/${max_retries}, serial: ${emu_serial})"
+
+        if adb -s "$emu_serial" emu avd snapshot save "$snapshot_name" 2>/dev/null; then
+            # Allow filesystem sync
+            sleep 2
+
+            if validate_snapshot "$snapshot_dir"; then
+                echo "Snapshot ${snapshot_name} saved and validated successfully"
+                return 0
+            else
+                echo "Snapshot save produced invalid result"
+                rm -rf "$snapshot_dir"
+            fi
+        else
+            echo "Snapshot save command failed"
+        fi
+
+        if [ "$attempt" -lt "$max_retries" ]; then
+            echo "Retrying in ${retry_delay}s..."
+            sleep "$retry_delay"
+        fi
+    done
+
+    echo "ERROR: Failed to save snapshot after ${max_retries} attempts"
+    return 1
 }
 
 save_snapshot &

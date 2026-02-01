@@ -79,6 +79,7 @@ OPENSPIEL=""
 TINKER=""
 ALGO="random"
 AVD_MODE="rehydrate"
+SNAPSHOT_PATH=""
 
 # Scheduler options (for coordinator_main)
 SCHEDULER_TYPE=""
@@ -139,6 +140,10 @@ while [[ $# -gt 0 ]]; do
         --avd-cold-boot)
             AVD_MODE="cold"
             shift
+            ;;
+        --snapshot)
+            SNAPSHOT_PATH="$2"
+            shift 2
             ;;
         --scheduler-type)
             SCHEDULER_TYPE="$2"
@@ -212,8 +217,8 @@ while [[ $# -gt 0 ]]; do
             echo "Unknown option: $1"
             echo "Usage: $0 [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild]"
             echo "       [--design2code-official] [--model MODEL] [--avd-rehydrate|--avd-cold-boot]"
-            echo "       [--scheduler-type fifo|shds] [--horizon-policy fixed|bucketed]"
-            echo "       [--max-episodes N] [--max-steps N] [--openspiel] [--tinker] [--algo ALGO]"
+            echo "       [--snapshot PATH] [--scheduler-type fifo|shds] [--horizon-policy fixed|bucketed]"
+            echo "       [--max-episodes N] [--max-steps N]"
             exit 1
             ;;
     esac
@@ -251,6 +256,58 @@ configure_avd_mode() {
         export EMULATOR_WIPE_DATA=0
         log_info "AVD mode: rehydrate + snapshot (fast quickboot if available)"
     fi
+}
+
+# Import an external snapshot file before starting the emulator
+# This requires the android-world container to be running briefly
+import_external_snapshot() {
+    local snapshot_path="$1"
+
+    if [ ! -f "$snapshot_path" ]; then
+        log_error "Snapshot file not found: $snapshot_path"
+        return 1
+    fi
+
+    log_info "Importing external snapshot from ${snapshot_path}..."
+
+    # Start container briefly for import
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" up -d android-world
+
+    # Wait for container to be ready
+    local elapsed=0
+    local max_wait=60
+    while [ $elapsed -lt $max_wait ]; do
+        if docker ps --filter "name=android-world" --filter "status=running" | grep -q android-world; then
+            break
+        fi
+        sleep 2
+        elapsed=$((elapsed + 2))
+    done
+
+    if [ $elapsed -ge $max_wait ]; then
+        log_error "Container failed to start for snapshot import"
+        return 1
+    fi
+
+    # Short wait for container to fully initialize
+    sleep 5
+
+    # Import the snapshot using snapshot_manager.sh
+    local imported_name="imported_snapshot"
+    if "$SCRIPT_DIR/snapshot_manager.sh" import "$snapshot_path" "$imported_name"; then
+        log_success "Snapshot imported as '${imported_name}'"
+        export EMULATOR_SNAPSHOT_NAME="$imported_name"
+    else
+        log_error "Failed to import snapshot"
+        docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop android-world 2>/dev/null || true
+        return 1
+    fi
+
+    # Stop container - it will be started fresh with the imported snapshot
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop android-world 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f android-world 2>/dev/null || true
+
+    return 0
 }
 
 # =============================================================================
@@ -955,6 +1012,16 @@ main() {
     log_success "Found $TASK_COUNT tasks to run"
     echo "$TASK_LIST" | while read t; do echo "  - $t"; done
     echo ""
+
+    # Step 3b: Import external snapshot if provided
+    if [ -n "$SNAPSHOT_PATH" ]; then
+        log_info "Step 3b: Importing external snapshot..."
+        if ! import_external_snapshot "$SNAPSHOT_PATH"; then
+            log_error "Failed to import external snapshot"
+            exit 1
+        fi
+        echo ""
+    fi
 
     # Step 4: Start emulator once (will reset between tasks)
     log_info "Step 4: Starting Android emulator..."

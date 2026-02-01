@@ -103,6 +103,28 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --only-binary=:all: -r requirements.txt
 
 #=============================
+# 4.5. Strip Unused Components
+#=============================
+# Remove noVNC, websockify, Xvfb (inherited from budtmo, not needed for headless CDP)
+RUN apt-get remove -y \
+      xvfb x11vnc novnc websockify xterm openbox menu 2>/dev/null || true && \
+    apt-get autoremove -y && \
+    rm -rf /var/lib/apt/lists/*
+
+# Remove device skins (saves ~100MB)
+RUN rm -rf ${ANDROID_HOME}/skins/* 2>/dev/null || true
+
+# Remove unused SDK components (saves ~300MB+)
+RUN rm -rf \
+    ${ANDROID_HOME}/extras \
+    ${ANDROID_HOME}/patcher \
+    ${ANDROID_HOME}/build-tools \
+    ${ANDROID_HOME}/sources \
+    ${ANDROID_HOME}/ndk* \
+    ${ANDROID_HOME}/cmake \
+    2>/dev/null || true
+
+#=============================
 # 5. Copy Application Code
 #=============================
 WORKDIR /app

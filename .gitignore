@@ -288,3 +288,6 @@ output/
 
 # Generated workspaces (local clones, not committed)
 data/workspaces/
+.gemini/
+griddly_games/
+open_spiel/

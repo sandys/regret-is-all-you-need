@@ -347,6 +347,11 @@ services:
       - EMULATOR_WIPE_DATA=${EMULATOR_WIPE_DATA:-0}
       - ANDROID_AVD_HOME=/root/.android/avd
       - ANDROID_SDK_HOME=/root/.android
+      # Appium server configuration
+      - APPIUM=true
+      - RELAXED_SECURITY=true
+      # Emulator optimization flags (GPU mode for Quick Boot compatibility)
+      - EMULATOR_EXTRA_FLAGS=${EMULATOR_EXTRA_FLAGS:--gpu swiftshader_indirect}
     networks:
       - ray-w8-rl
     volumes:
