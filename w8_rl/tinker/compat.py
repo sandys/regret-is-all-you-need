@@ -360,10 +360,12 @@ class MockTinkerClient:
             f"MockTinkerClient.forward_backward() call #{self._forward_backward_calls}"
         )
 
+        # trajectories is actually a list of TrainingDatum objects
+        datums = trajectories
         return {
             "loss": random.uniform(0.5, 2.0),
             "grad_norm": random.uniform(0.1, 1.0),
-            "num_tokens": sum(len(t.transitions) * 100 for t in trajectories),
+            "num_tokens": sum(len(d.tokens) for d in datums),
         }
 
     def optim_step(self, **kwargs: Any) -> dict:

@@ -320,7 +320,7 @@ log_info "Starting training in Docker container..."
 
 # shellcheck disable=SC2086
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
-  -e RAY_ADDRESS=ray-head:6379 \
+  -e RAY_ADDRESS=ray://ray-head:10001 \
   -e RAY_NAMESPACE=w8rl \
   -e SKIP_ADB_RESET=1 \
   $VOLUME_MOUNTS \

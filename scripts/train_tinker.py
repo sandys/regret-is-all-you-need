@@ -570,7 +570,11 @@ async def run_training(args: argparse.Namespace) -> None:
         logger.info(f"Running rollouts for {len(builders)} tasks (max {args.max_concurrent} concurrent)...")
 
         # Run rollouts
-        trajectories: list["Trajectory"] = []
+        from w8_rl.tinker.types import Trajectory, Transition, TokensWithLogprobs
+
+        trajectories: list[Trajectory] = []
+        task_ids: list[str] = []
+
         for builder in builders:
             envs = builder.make_envs()
 
@@ -588,49 +592,63 @@ async def run_training(args: argparse.Namespace) -> None:
 
                 # Sample action from policy (returns dict with tokens, logprobs, text)
                 samples = policy.sample([obs], max_tokens=args.max_tokens)
-                # Action is list of token IDs
-                action = samples[0]["tokens"]
+                tokens = samples[0].get("tokens", [])
+                logprobs = samples[0].get("logprobs", [])
 
                 # Step environment
-                step_result = await env.step(action)
+                step_result = await env.step(tokens)
 
                 logger.debug(
                     f"Task {builder.task_id} env {i}: "
                     f"reward={step_result.reward:.4f}, done={step_result.episode_done}"
                 )
 
-                # Create trajectory
-                trajectories.append({
-                    "task_id": builder.task_id,
-                    "observations": [obs],
-                    "actions": [action],
-                    "rewards": [step_result.reward],
-                    "total_reward": step_result.reward,
-                    "tokens": samples[0].get("tokens", []),
-                    "logprobs": samples[0].get("logprobs", []),
-                })
+                # Create proper Trajectory with Transition
+                ac = TokensWithLogprobs(tokens=tokens, logprobs=logprobs)
+                transition = Transition(
+                    ob=obs,
+                    ac=ac,
+                    reward=step_result.reward,
+                    episode_done=step_result.episode_done,
+                )
+                trajectory = Trajectory(
+                    transitions=[transition],
+                    final_ob=step_result.next_observation,
+                )
+                trajectories.append(trajectory)
+                task_ids.append(builder.task_id)
 
                 await env.close()
 
         logger.info(f"Collected {len(trajectories)} trajectories from {len(builders)} tasks")
 
-        # Compute advantages and create training datums
-        from w8_rl.tinker.training import compute_grpo_advantages, trajectories_to_datums
+        # Compute advantages using group-relative policy optimization
+        from w8_rl.tinker.training import compute_advantages_flat, assemble_training_data
 
-        datums = trajectories_to_datums(
-            trajectories,
-            tokenizer,
-            normalize_advantages=True,
+        # Compute advantages for flat trajectory list (grouped by task with group_size consecutive)
+        advantages = compute_advantages_flat(
+            trajectories=trajectories,
+            group_size=args.group_size,
+            normalize=True,
+        )
+
+        # Convert to training datums
+        datums = assemble_training_data(
+            trajectories=trajectories,
+            advantages=advantages,
+            task_ids=task_ids,
         )
 
         logger.info(f"Running forward_backward with {len(datums)} datums")
-        loss = training_client.forward_backward(datums)
+        fb_result = training_client.forward_backward(datums)
+        loss = fb_result.get("loss", 0.0) if isinstance(fb_result, dict) else fb_result
 
         logger.info("Running optim_step")
-        grad_norm = training_client.optim_step()
+        optim_result = training_client.optim_step()
+        grad_norm = optim_result.get("grad_norm", 0.0) if isinstance(optim_result, dict) else optim_result
 
         # Compute metrics
-        rewards = [t["total_reward"] for t in trajectories]
+        rewards = [sum(t.reward for t in traj.transitions) for traj in trajectories]
         step_metrics = {
             "step": step,
             "loss": loss,

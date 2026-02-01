@@ -1885,13 +1885,34 @@ class EnvActorBase:
 
                 return (final_obs, 0.0, True, info)
 
-            # Check for SUBMIT action (Design2Code HTML submission)
+            # Check for SUBMIT action
             if action_spec.type == ActionType.SUBMIT:
                 self.state = EnvState.TERMINATING
 
-                # Evaluate submitted HTML via Design2Code flow
-                html_content = action_spec.content or ""
-                reward, signals = await self._evaluate_design2code(html_content)
+                # Determine task type and evaluate accordingly
+                # Design2Code tasks have reference_image, SWE-bench tasks have test_patch
+                has_reference_image = bool(
+                    self.current_task_payload.get("reference_image")
+                    or self.current_task_payload.get("reference_image_path")
+                )
+                has_test_patch = bool(self.current_task_payload.get("test_patch"))
+
+                if has_reference_image:
+                    # Design2Code: Evaluate submitted HTML via visual comparison
+                    html_content = action_spec.content or ""
+                    reward, signals = await self._evaluate_design2code(html_content)
+                elif has_test_patch:
+                    # SWE-bench: Evaluate submitted patch via test execution
+                    patch_content = action_spec.content or ""
+                    reward, signals = await self._evaluate_swebench(patch_content)
+                else:
+                    # Unknown task type - return 0 reward
+                    logger.warning(
+                        f"Unknown task type for SUBMIT action. "
+                        f"Has reference_image={has_reference_image}, has_test_patch={has_test_patch}"
+                    )
+                    reward = 0.0
+                    signals = {"error": "unknown_task_type"}
 
                 # Use current observation as final, with evaluation signals
                 final_obs = self._current_obs_ref or ObsRef(
@@ -1908,14 +1929,15 @@ class EnvActorBase:
                     "termination_reason": "submit",
                     "total_steps": self.step_id,
                     "action": "submit",
-                    "design2code_signals": signals,
+                    "evaluation_signals": signals,
                     "reward_breakdown": {
                         "ground_truth": signals.get("ground_truth", {}),
                         "chromiumrl": {
                             k: v for k, v in signals.items()
-                            if k not in ("ground_truth", "design2code_official", "visual_similarity", "error")
+                            if k not in ("ground_truth", "design2code_official", "visual_similarity", "error", "test_results")
                         },
                         "design2code_official": signals.get("design2code_official"),
+                        "test_results": signals.get("test_results"),
                     },
                 }
 
@@ -2267,8 +2289,58 @@ class EnvActorBase:
             logger.error(f"Design2Code evaluation failed: {e}", exc_info=True)
             return 0.0, {"error": str(e)}
 
+    async def _evaluate_swebench(self, patch_content: str) -> tuple[float, dict[str, Any]]:
+        """
+        Evaluate SWE-bench patch submission.
 
-        # Fallback in case none of the above branches return
+        For SWE-bench tasks, we evaluate based on test results:
+        - Run the test suite against the patched codebase
+        - Compute reward based on pass/fail ratio
+
+        Args:
+            patch_content: The submitted diff patch
+
+        Returns:
+            Tuple of (reward, signals_dict)
+
+        Note: Full test execution is expensive. For stub policy testing,
+        we return 0 reward. Real training would run:
+        1. Apply patch to repo
+        2. Run test_cmd
+        3. Parse test results
+        4. Compute reward based on fail_to_pass and pass_to_pass
+        """
+        signals: dict[str, Any] = {}
+
+        if not patch_content:
+            logger.warning("Empty patch content submitted for SWE-bench evaluation")
+            return 0.0, {"error": "empty_patch"}
+
+        # Get task metadata
+        test_patch = self.current_task_payload.get("test_patch", "")
+        test_cmd = self.current_task_payload.get("test_cmd", "")
+        fail_to_pass = self.current_task_payload.get("fail_to_pass", [])
+        pass_to_pass = self.current_task_payload.get("pass_to_pass", [])
+
+        signals["patch_length"] = len(patch_content)
+        signals["has_test_patch"] = bool(test_patch)
+        signals["test_cmd"] = test_cmd
+
+        # TODO: Implement full SWE-bench evaluation:
+        # 1. Apply patch to repo (docker container with codebase)
+        # 2. Run test_cmd
+        # 3. Parse pytest results
+        # 4. Check fail_to_pass tests (must now pass)
+        # 5. Check pass_to_pass tests (must still pass)
+        # 6. Compute reward = (fixed_tests / total_fail_to_pass) * (passing_regression / total_pass_to_pass)
+
+        # For now, return 0 reward (stub evaluation)
+        # Real training would use the OpenHands reward collector
+        logger.info(
+            f"SWE-bench evaluation stub: patch_length={len(patch_content)}, "
+            f"test_cmd={test_cmd[:50] if test_cmd else 'none'}"
+        )
+
         return 0.0, signals
 
     # =========================================================================

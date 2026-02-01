@@ -38,10 +38,11 @@ services:
       - "${DOCKER_GID:-118}"  # Docker socket GID on host (override with DOCKER_GID env var)
     command: >
       bash -c "
-        ray start --head --port=6379 --dashboard-host=0.0.0.0 --dashboard-port=8265 --block
+        ray start --head --port=6379 --ray-client-server-port=10001 --dashboard-host=0.0.0.0 --dashboard-port=8265 --block
       "
     ports:
-      - "6379:6379"      # Ray client port
+      - "6379:6379"      # Ray GCS port
+      - "10001:10001"    # Ray client server port
       - "8265:8265"      # Ray dashboard
     volumes:
       # Docker socket for spawning task containers
