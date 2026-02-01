@@ -1,0 +1,93 @@
+{
+  "task_id": "design2code_0004",
+  "task_type": "design2code",
+  "fact_groups": [
+    {
+      "name": "layout",
+      "facts": [
+        {
+          "id": "layout_01",
+          "description": "Overall page layout (arrangement of main sections) matches the reference.",
+          "weight": 0.3
+        },
+        {
+          "id": "layout_02",
+          "description": "Spacing between sections and elements is consistent with the reference.",
+          "weight": 0.25
+        },
+        {
+          "id": "layout_03",
+          "description": "Width and height of major elements match the reference.",
+          "weight": 0.25
+        },
+        {
+          "id": "layout_04",
+          "description": "Correct placement of elements within containers.",
+          "weight": 0.2
+        }
+      ]
+    },
+    {
+      "name": "content",
+      "facts": [
+        {
+          "id": "content_01",
+          "description": "All text content is present and accurate.",
+          "weight": 0.4
+        },
+        {
+          "id": "content_02",
+          "description": "All images are present and accurate (correct source and alt text).",
+          "weight": 0.3
+        },
+        {
+          "id": "content_03",
+          "description": "The number of elements, like paragraphs and list items, is correct.",
+          "weight": 0.3
+        }
+      ]
+    },
+    {
+      "name": "styling",
+      "facts": [
+        {
+          "id": "styling_01",
+          "description": "Fonts (family, size, weight) match the reference.",
+          "weight": 0.3
+        },
+        {
+          "id": "styling_02",
+          "description": "Colors (text, background, borders) match the reference.",
+          "weight": 0.3
+        },
+        {
+          "id": "styling_03",
+          "description": "Borders, rounded corners, and shadows are accurately reproduced.",
+          "weight": 0.2
+        },
+        {
+          "id": "styling_04",
+          "description": "Text alignment and line height match the reference.",
+          "weight": 0.2
+        }
+      ]
+    },
+    {
+      "name": "interactive_elements",
+      "facts": [
+        {
+          "id": "interactive_01",
+          "description": "Links are present and functional (if applicable and testable without backend).",
+          "weight": 0.5
+        },
+        {
+          "id": "interactive_02",
+          "description": "Hover states or other simple CSS interactions are implemented correctly (if applicable).",
+          "weight": 0.5
+        }
+      ]
+    }
+  ],
+  "difficulty": 13,
+  "total_weight": 4.0
+}

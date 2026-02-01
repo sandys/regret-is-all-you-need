@@ -25,38 +25,39 @@ Ray Actor:
 import asyncio
 import base64
 import json
-import os
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from enum import Enum
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING
+from typing import Any, Optional
 
+import imagehash
 import ray
-from ray.util.metrics import Gauge, Counter
 from PIL import Image
+from ray.util.metrics import Counter, Gauge
 
-from w8_rl.rollout.config import RolloutConfig
-from w8_rl.rollout.early_stop import EarlyStopPolicy, DefaultStopPolicy, DomProgressStopPolicy
 from w8_rl.browser.cdp_client import CDPClient, CDPConnectionError
+from w8_rl.rollout.config import RolloutConfig
+from w8_rl.rollout.early_stop import DefaultStopPolicy, DomProgressStopPolicy, EarlyStopPolicy
 from w8_rl.rollout.env_reset import reset_environment as userspace_reset_environment
-from w8_rl.rollout.operation_queues import (
-    OperationType,
-    Operation,
-    QueueConfig,
-    OperationDispatcher,
-)
 from w8_rl.rollout.messages import (
     ActionReady,
     ActionSpec,
     ActionType,
+    EnvError,
     ObsReady,
     ObsRef,
-    Transition,
     TrajectoryChunk,
-    EnvError,
+    Transition,
+)
+from w8_rl.rollout.operation_queues import (
+    Operation,
+    OperationDispatcher,
+    OperationType,
+    QueueConfig,
 )
 
 logger = logging.getLogger(__name__)
@@ -87,9 +88,10 @@ class EnvMetrics:
     cdp_disconnects: int = 0
     action_timeouts: int = 0
     early_terminations: int = 0
+    stuck_loop_terminations: int = 0  # Action repetition detection
 
     # Timing
-    step_times_ms: List[int] = field(default_factory=list)
+    step_times_ms: list[int] = field(default_factory=list)
 
     def record_step(self, step_time_ms: int) -> None:
         """Record step completion."""
@@ -146,8 +148,10 @@ class EnvActorBase:
         router_handle: Optional["ray.actor.ActorHandle"] = None,
         trainer_handle: Optional["ray.actor.ActorHandle"] = None,
         master_handle: Optional["ray.actor.ActorHandle"] = None,
-        cdp_url: Optional[str] = None,
-        adb_host: Optional[str] = None,
+        cdp_url: str | None = None,
+        adb_host: str | None = None,
+        cdp_pool_handle: Optional["ray.actor.ActorHandle"] = None,
+        clip_server_handle: Optional["ray.actor.ActorHandle"] = None,
     ):
         """
         Initialize EnvActor.
@@ -160,6 +164,8 @@ class EnvActorBase:
             master_handle: Ray handle to EnvMaster (for errors)
             cdp_url: Per-env CDP URL (overrides config.cdp_url if provided)
             adb_host: Per-env ADB host (overrides config.adb_host if provided)
+            cdp_pool_handle: Optional Ray handle to shared CDPPool for BrowserContext isolation
+            clip_server_handle: Optional Ray handle to shared CLIPServer for similarity computation
         """
         self.env_id = env_id
         self.config = config
@@ -173,6 +179,14 @@ class EnvActorBase:
         self._trainer_handle = trainer_handle
         self._master_handle = master_handle
 
+        # Shared resource handles for parallel rollouts (Phase 1-2 of BrowserContext integration)
+        # When cdp_pool_handle is provided, use BrowserContext isolation instead of own CDPClient
+        self._cdp_pool_handle = cdp_pool_handle
+        self._clip_server_handle = clip_server_handle
+
+        # Context info when using CDPPool (populated by _acquire_pool_context)
+        self._pool_context_info: dict[str, str] | None = None
+
         # State machine
         self.state = EnvState.BOOTING
         self.epoch = 0
@@ -180,7 +194,7 @@ class EnvActorBase:
 
         # Action handling (external actions from InferenceRouter)
         # Created lazily in boot() when event loop is running
-        self.action_queue: Optional[asyncio.Queue] = None
+        self.action_queue: asyncio.Queue | None = None
         self.action_received_for_step = False
 
         # Operation dispatcher for internal CDP operations (prevents GPU starvation)
@@ -193,8 +207,8 @@ class EnvActorBase:
         ))
 
         # Current task
-        self.current_task_id: Optional[str] = None
-        self.current_task_payload: Dict[str, Any] = {}
+        self.current_task_id: str | None = None
+        self.current_task_payload: dict[str, Any] = {}
 
         # Horizon enforcement (max_steps from payload or config default)
         self.max_steps: int = config.max_steps
@@ -208,11 +222,11 @@ class EnvActorBase:
             self._early_stop: EarlyStopPolicy = DefaultStopPolicy()
 
         # Trajectory buffer
-        self.transitions: List[Transition] = []
-        self.episode_start_time: Optional[float] = None
+        self.transitions: list[Transition] = []
+        self.episode_start_time: float | None = None
 
         # Current observation reference (for recording transitions with pre-action obs)
-        self._current_obs_ref: Optional[ObsRef] = None
+        self._current_obs_ref: ObsRef | None = None
 
         # Fault tracking
         self.cdp_disconnect_count = 0
@@ -224,23 +238,29 @@ class EnvActorBase:
         self.metrics = EnvMetrics()
 
         # Ray metrics for dashboard visibility (initialized in boot())
-        self._cdp_connected_gauge: Optional[Gauge] = None
-        self._cdp_disconnect_counter: Optional[Counter] = None
+        self._cdp_connected_gauge: Gauge | None = None
+        self._cdp_disconnect_counter: Counter | None = None
 
         # Episode loop task
-        self._loop_task: Optional[asyncio.Task] = None
+        self._loop_task: asyncio.Task | None = None
         self._running = False
 
         # Permanent degradation flag (prevents reuse)
         self._permanently_degraded = False
 
         # CDP client (initialized in _connect_cdp)
-        self._cdp: Optional[CDPClient] = None
+        self._cdp: CDPClient | None = None
 
         # Per-worker tab isolation (for cdp_isolation="per_worker_tabs")
         # When multiple EnvActors share a browser, each creates its own tab
-        self._target_id: Optional[str] = None
-        self._session_id: Optional[str] = None
+        self._target_id: str | None = None
+        self._session_id: str | None = None
+
+        # Action repetition detection (perceptual hash based)
+        # Detects when agent is stuck in a loop producing identical screenshots
+        self._previous_screenshot_hash: imagehash.ImageHash | None = None
+        self._repetition_count: int = 0
+        self._max_repetitions: int = config.max_repetitions  # From config
 
     def get_env_id(self) -> int:
         """Get environment ID."""
@@ -329,7 +349,7 @@ class EnvActorBase:
     async def start_episode(
         self,
         task_id: str,
-        task_payload: Dict[str, Any],
+        task_payload: dict[str, Any],
     ) -> None:
         """
         Start new episode: READY -> RESETTING -> OBSERVING.
@@ -364,6 +384,10 @@ class EnvActorBase:
         # Reset early stop policy for new episode
         self._early_stop.reset()
 
+        # Reset repetition tracking for new episode
+        self._previous_screenshot_hash = None
+        self._repetition_count = 0
+
         logger.info(
             f"Env {self.env_id} starting episode {self.epoch} for task {task_id}"
         )
@@ -381,6 +405,11 @@ class EnvActorBase:
 
         except CDPDisconnectError:
             await self._handle_cdp_disconnect()
+        except EarlyTerminationSignal as e:
+            # Shouldn't happen on first observation (no previous hash), but handle it
+            if e.reason == "stuck_loop":
+                self.metrics.stuck_loop_terminations += 1
+            await self._terminate("early_termination", e.reason)
         except Exception as e:
             logger.error(f"Env {self.env_id} episode start failed: {e}")
             await self._terminate("error", str(e))
@@ -469,6 +498,9 @@ class EnvActorBase:
             except CDPDisconnectError:
                 await self._handle_cdp_disconnect()
             except EarlyTerminationSignal as e:
+                # Track stuck_loop terminations separately
+                if e.reason == "stuck_loop":
+                    self.metrics.stuck_loop_terminations += 1
                 await self._terminate("early_termination", e.reason)
             except asyncio.CancelledError:
                 break
@@ -699,8 +731,8 @@ class EnvActorBase:
     def _record_transition(
         self,
         action: ActionReady,
-        result: Dict[str, Any],
-        pre_action_obs: Optional[ObsRef] = None,
+        result: dict[str, Any],
+        pre_action_obs: ObsRef | None = None,
     ) -> None:
         """
         Record transition in trajectory buffer.
@@ -753,7 +785,7 @@ class EnvActorBase:
 
         self.transitions.append(transition)
 
-    def _should_terminate(self, result: Dict[str, Any]) -> bool:
+    def _should_terminate(self, result: dict[str, Any]) -> bool:
         """Check if early termination should occur."""
         # Check for failure signals
         signals = result.get("signals", {})
@@ -793,9 +825,22 @@ class EnvActorBase:
     # Real CDP implementations (replacing placeholders)
 
     async def _connect_cdp(self) -> None:
-        """Connect to browser via CDP."""
-        cdp_url = self._cdp_url
+        """
+        Connect to browser via CDP.
+
+        When cdp_pool_handle is available, acquires a BrowserContext from the
+        shared pool instead of creating a new CDPClient. This enables parallel
+        rollouts without connection contention.
+        """
         connect_start = time.monotonic()
+
+        # Check if we should use CDPPool (Phase 1 of BrowserContext integration)
+        if self._cdp_pool_handle is not None:
+            await self._connect_via_pool()
+            return
+
+        # Legacy mode: create own CDPClient
+        cdp_url = self._cdp_url
         logger.info(f"Env {self.env_id} connecting to CDP at {cdp_url}")
 
         # Use browser-level WebSocket for per_worker_tabs mode
@@ -883,9 +928,77 @@ class EnvActorBase:
         if self._cdp_connected_gauge:
             self._cdp_connected_gauge.set(1)
 
+    async def _connect_via_pool(self) -> None:
+        """
+        Connect via shared CDPPool instead of creating own CDPClient.
+
+        This is the preferred mode for parallel rollouts as it:
+        1. Uses a single WebSocket connection to the browser
+        2. Provides isolated BrowserContexts via sessionId routing
+        3. Avoids connection contention between parallel EnvActors
+        """
+        connect_start = time.monotonic()
+        logger.info(f"Env {self.env_id} acquiring BrowserContext from CDPPool")
+
+        try:
+            # Acquire isolated BrowserContext from pool
+            ctx_info = await ray.get(
+                self._cdp_pool_handle.acquire_context.remote("about:blank")
+            )
+            self._pool_context_info = ctx_info
+            self._session_id = ctx_info["session_id"]
+            self._target_id = ctx_info["target_id"]
+
+            # Set desktop viewport via pool
+            await ray.get(
+                self._cdp_pool_handle.set_desktop_mode.remote(
+                    width=self.config.screenshot_max_width,
+                    height=self.config.screenshot_max_height,
+                    session_id=self._session_id,
+                )
+            )
+
+            connect_time = time.monotonic() - connect_start
+            logger.info(
+                f"Env {self.env_id} acquired BrowserContext from pool: "
+                f"context_id={ctx_info['context_id']}, session_id={self._session_id}, "
+                f"total={connect_time:.2f}s"
+            )
+
+            # Update Ray metric
+            if self._cdp_connected_gauge:
+                self._cdp_connected_gauge.set(1)
+
+        except Exception as e:
+            logger.error(f"Env {self.env_id} failed to acquire BrowserContext: {e}")
+            raise CDPConnectionError(f"Failed to acquire BrowserContext: {e}")
+
+    async def _release_pool_context(self) -> None:
+        """Release BrowserContext back to pool when done."""
+        if self._pool_context_info is None or self._cdp_pool_handle is None:
+            return
+
+        try:
+            context_id = self._pool_context_info.get("context_id")
+            if context_id:
+                await ray.get(
+                    self._cdp_pool_handle.release_context.remote(context_id)
+                )
+                logger.debug(f"Env {self.env_id} released BrowserContext {context_id}")
+        except Exception as e:
+            logger.warning(f"Env {self.env_id} failed to release BrowserContext: {e}")
+        finally:
+            self._pool_context_info = None
+            self._session_id = None
+            self._target_id = None
+
     async def _reset_environment(self) -> None:
         """
         Reset environment between episodes using mode-appropriate strategy.
+
+        For CDPPool mode (shared pool):
+        - Release current BrowserContext and acquire a fresh one
+        - Much faster than userspace reboot (~1-2s vs 10-15s)
 
         For per_worker_tabs mode (shared emulator):
         - Only cleanup and recreate our dedicated tab
@@ -899,6 +1012,38 @@ class EnvActorBase:
         This mode distinction is critical for multi-worker setups where workers
         share an emulator via per_worker_tabs.
         """
+        # CDPPool mode: release and re-acquire BrowserContext (fastest)
+        if self._cdp_pool_handle is not None and self._pool_context_info is not None:
+            logger.info(f"Env {self.env_id} resetting via CDPPool (release + re-acquire)")
+            reset_start = time.monotonic()
+
+            # Release current context
+            await self._release_pool_context()
+
+            # Acquire fresh context
+            ctx_info = await ray.get(
+                self._cdp_pool_handle.acquire_context.remote("about:blank")
+            )
+            self._pool_context_info = ctx_info
+            self._session_id = ctx_info["session_id"]
+            self._target_id = ctx_info["target_id"]
+
+            # Set desktop viewport
+            await ray.get(
+                self._cdp_pool_handle.set_desktop_mode.remote(
+                    width=self.config.screenshot_max_width,
+                    height=self.config.screenshot_max_height,
+                    session_id=self._session_id,
+                )
+            )
+
+            reset_time = time.monotonic() - reset_start
+            logger.info(
+                f"Env {self.env_id} CDPPool reset complete in {reset_time:.2f}s "
+                f"(new context_id={ctx_info['context_id']})"
+            )
+            return
+
         if self.config.cdp_isolation == "per_worker_tabs":
             # SHARED EMULATOR: Only cleanup our tab, don't reboot
             # Userspace reboot would break other EnvActors on the same sidecar
@@ -935,8 +1080,34 @@ class EnvActorBase:
         # Get ADB host (format: host:port like "localhost:5555")
         adb_host = self._adb_host or self.config.adb_host or "localhost:5555"
 
-        # Perform userspace reboot with fallback to app reset
         t1 = time.monotonic()
+
+        # Check if we should skip ADB-based reset (use CDP-only reset)
+        if self.config.skip_adb_reset:
+            # CDP-only reset: just navigate to about:blank
+            logger.info(f"Env {self.env_id} using CDP-only reset (skip_adb_reset=True)")
+            try:
+                # Reconnect CDP
+                await self._connect_cdp()
+                # Navigate to blank page
+                session_id = self._session_id if self.config.cdp_isolation == "per_worker_tabs" else None
+                await self._cdp.send(
+                    "Page.navigate",
+                    params={"url": "about:blank"},
+                    session_id=session_id
+                )
+                # Small delay for navigation
+                await asyncio.sleep(0.5)
+                userspace_reboot_time = time.monotonic() - t1
+                logger.info(
+                    f"Env {self.env_id} CDP-only reset completed in {userspace_reboot_time:.1f}s"
+                )
+                return  # Early return - skip the normal reset flow
+            except Exception as e:
+                logger.error(f"Env {self.env_id} CDP-only reset failed: {e}")
+                raise CDPDisconnectError(f"CDP-only reset failed: {e}")
+
+        # Perform userspace reboot with fallback to app reset
         success, metrics = await userspace_reset_environment(
             adb_host=adb_host,
             cdp_host=cdp_host,
@@ -1074,7 +1245,7 @@ class EnvActorBase:
 
         logger.info(f"Env {self.env_id} created fresh tab {self._target_id} (session={self._session_id})")
 
-    async def _load_task(self, task_payload: Dict[str, Any]) -> None:
+    async def _load_task(self, task_payload: dict[str, Any]) -> None:
         """Load task by navigating to dev server URL via dispatcher."""
         if self._cdp is None:
             raise CDPDisconnectError("CDP not connected")
@@ -1142,6 +1313,36 @@ class EnvActorBase:
 
         img.save(screenshot_path, "WEBP", quality=self.config.screenshot_quality)
 
+        # Action repetition detection via perceptual hash
+        # Detects when agent is stuck producing identical screenshots
+        try:
+            current_hash = imagehash.phash(img)
+            if self._previous_screenshot_hash is not None:
+                # phash difference: 0 = identical, higher = more different
+                # Using threshold of 5 to allow minor variations (cursor blink, etc.)
+                hash_diff = current_hash - self._previous_screenshot_hash
+                if hash_diff <= 5:
+                    self._repetition_count += 1
+                    logger.debug(
+                        f"Env {self.env_id} screenshot repeat detected "
+                        f"(count={self._repetition_count}, diff={hash_diff})"
+                    )
+                    if self._repetition_count >= self._max_repetitions:
+                        logger.warning(
+                            f"Env {self.env_id} stuck in loop "
+                            f"({self._repetition_count} consecutive repeats)"
+                        )
+                        raise EarlyTerminationSignal("stuck_loop")
+                else:
+                    # Reset count if screenshot changed
+                    self._repetition_count = 0
+            self._previous_screenshot_hash = current_hash
+        except EarlyTerminationSignal:
+            raise  # Re-raise termination signal
+        except Exception as e:
+            # Don't fail capture if hash computation fails
+            logger.debug(f"Env {self.env_id} perceptual hash failed: {e}")
+
         # Get current URL (use session_id for per_worker_tabs mode)
         try:
             session_id = self._session_id if self.config.cdp_isolation == "per_worker_tabs" else None
@@ -1159,12 +1360,12 @@ class EnvActorBase:
             url=url,
         )
 
-    async def _apply_action(self, action: ActionSpec) -> Dict[str, Any]:
+    async def _apply_action(self, action: ActionSpec) -> dict[str, Any]:
         """Execute action via dispatcher and collect signals."""
         if self._cdp is None:
             raise CDPDisconnectError("CDP not connected")
 
-        result: Dict[str, Any] = {"reward": 0.0, "signals": {}, "info": {}}
+        result: dict[str, Any] = {"reward": 0.0, "signals": {}, "info": {}}
 
         try:
             # Route action execution through dispatcher (EXECUTE queue)
@@ -1292,8 +1493,9 @@ class EnvActorBase:
         Routes operations to appropriate CDP methods based on type.
         Called by OperationDispatcher workers.
 
-        In per_worker_tabs mode, passes session_id to route commands to our
-        dedicated tab instead of the browser's default tab.
+        Supports two modes:
+        1. CDPPool mode (cdp_pool_handle set): Uses shared pool for all operations
+        2. Legacy mode: Uses local CDPClient with session_id routing
 
         Args:
             operation: The operation to execute
@@ -1303,18 +1505,28 @@ class EnvActorBase:
         """
         payload = operation.payload
 
-        # Get session_id for tab targeting (None for single_worker mode)
-        session_id = self._session_id if self.config.cdp_isolation == "per_worker_tabs" else None
+        # Determine which mode we're in and get session_id
+        using_pool = self._cdp_pool_handle is not None and self._pool_context_info is not None
+        session_id = self._session_id  # Set in both pool and legacy modes
 
         if operation.op_type == OperationType.NAVIGATE:
             url = payload.get("url", "")
             wait_time = payload.get("wait_time", 5.0)
-            if self._cdp:
+            if using_pool:
+                await ray.get(
+                    self._cdp_pool_handle.navigate.remote(url, wait_time, session_id)
+                )
+            elif self._cdp:
                 await self._cdp.navigate(url, wait_time=wait_time, session_id=session_id)
             return {"url": url}
 
         elif operation.op_type == OperationType.SCREENSHOT:
-            if self._cdp:
+            if using_pool:
+                screenshot_b64 = await ray.get(
+                    self._cdp_pool_handle.capture_screenshot.remote(session_id)
+                )
+                return {"screenshot_b64": screenshot_b64}
+            elif self._cdp:
                 screenshot_b64 = await self._cdp.capture_screenshot(
                     format="png",
                     session_id=session_id,
@@ -1324,14 +1536,52 @@ class EnvActorBase:
 
         elif operation.op_type == OperationType.EXECUTE:
             js_code = payload.get("js", "")
-            if self._cdp:
+            if using_pool:
+                result = await ray.get(
+                    self._cdp_pool_handle.evaluate.remote(js_code, session_id)
+                )
+                return {"result": result}
+            elif self._cdp:
                 result = await self._cdp.evaluate(js_code, session_id=session_id)
                 return {"result": result}
             return {}
 
         elif operation.op_type == OperationType.EVAL:
             # Eval operations for reward computation
-            if self._cdp:
+            # NOTE: ChromiumRL signals collection requires direct CDP access
+            # For pool mode, we need to collect via the pool's send method
+            if using_pool:
+                from w8_rl.rewards.chromiumrl import collect_all_chromiumrl_signals_via_pool
+                signals = await collect_all_chromiumrl_signals_via_pool(
+                    self._cdp_pool_handle, session_id
+                )
+
+                # Collect DOM hash for early stop detection
+                try:
+                    import hashlib
+                    js_fingerprint = """
+                    (function() {
+                        const body = document.body;
+                        if (!body) return '';
+                        const htmlLen = body.innerHTML.length;
+                        const textLen = body.textContent.length;
+                        const childCount = body.childElementCount;
+                        const scrollY = window.scrollY || 0;
+                        return `${htmlLen}:${textLen}:${childCount}:${scrollY}`;
+                    })()
+                    """
+                    result = await ray.get(
+                        self._cdp_pool_handle.evaluate.remote(js_fingerprint, session_id)
+                    )
+                    fingerprint = result.get("result", {}).get("value", "")
+                    dom_hash = hashlib.md5(fingerprint.encode()).hexdigest()[:16]
+                    signals["dom_hash"] = dom_hash
+                except Exception as e:
+                    logger.debug(f"Failed to collect DOM hash: {e}")
+
+                return {"signals": signals}
+
+            elif self._cdp:
                 from w8_rl.rewards.chromiumrl import collect_all_chromiumrl_signals
                 signals = await collect_all_chromiumrl_signals(self._cdp, session_id=session_id)
 
@@ -1394,7 +1644,11 @@ class EnvActorBase:
             await self._op_dispatcher.drain(timeout_s=10.0)
         self._op_dispatcher.stop()
 
-        # Clean up dedicated tab if in per_worker_tabs mode
+        # Release pool context if using CDPPool
+        if self._cdp_pool_handle is not None and self._pool_context_info is not None:
+            await self._release_pool_context()
+
+        # Clean up dedicated tab if in per_worker_tabs mode (legacy)
         await self._cleanup_tab()
 
         if self._cdp is not None:
@@ -1450,8 +1704,8 @@ class EnvActorBase:
 
     async def reset_external(
         self,
-        task_payload: Dict[str, Any],
-    ) -> Tuple["ObsRef", int, int]:
+        task_payload: dict[str, Any],
+    ) -> tuple["ObsRef", int, int]:
         """
         Reset environment for external policy use.
 
@@ -1557,7 +1811,7 @@ class EnvActorBase:
         action: str,
         epoch: int,
         step_id: int,
-    ) -> Tuple["ObsRef", float, bool, Dict[str, Any]]:
+    ) -> tuple["ObsRef", float, bool, dict[str, Any]]:
         """
         Execute action for external policy use.
 
@@ -1829,7 +2083,7 @@ class EnvActorBase:
         tag_match = re.search(r'<action\s+([^>]+)/?\s*>', action, re.IGNORECASE)
         if tag_match:
             attrs = tag_match.group(1)
-            attr_dict: Dict[str, Any] = {}
+            attr_dict: dict[str, Any] = {}
 
             # Parse type attribute
             type_match = re.search(r'type\s*=\s*["\']?(\w+)["\']?', attrs)
@@ -1855,7 +2109,7 @@ class EnvActorBase:
         logger.warning(f"Could not parse action string, defaulting to NOOP: {action[:100]}")
         return ActionSpec(type=ActionType.NOOP)
 
-    async def _evaluate_design2code(self, html_content: str) -> Tuple[float, Dict[str, Any]]:
+    async def _evaluate_design2code(self, html_content: str) -> tuple[float, dict[str, Any]]:
         """
         Evaluate Design2Code HTML submission.
 
@@ -1879,18 +2133,18 @@ class EnvActorBase:
             logger.warning("Empty HTML content submitted for Design2Code evaluation")
             return 0.0, {"error": "empty_html", "visual_similarity": 0.0}
 
-        signals: Dict[str, Any] = {}
+        signals: dict[str, Any] = {}
         try:
             # Load HTML into the browser via CDP
             import base64
             from pathlib import Path
-            
+
             # Step 1: Capture GOLD signals (Proven SkyRL Pattern)
             reference_html_path = self.current_task_payload.get("reference_html")
-            
+
             gold_accessibility = None
             session_id = self._session_id if self.config.cdp_isolation == "per_worker_tabs" else None
-            
+
             if reference_html_path:
                 ref_path = Path(reference_html_path)
                 if not ref_path.exists():
@@ -1906,7 +2160,7 @@ class EnvActorBase:
                         ref_content = ref_path.read_text()
                         ref_b64 = base64.b64encode(ref_content.encode()).decode()
                         ref_url = f"data:text/html;base64,{ref_b64}"
-                        
+
                         if self._cdp:
                             await self._cdp.navigate(ref_url, wait_time=2.0, session_id=session_id)
                             await asyncio.sleep(1.0) # Wait for tree to stabilize
@@ -1922,7 +2176,7 @@ class EnvActorBase:
 
             if self._cdp:
                 # 1. Navigate to warm up renderer
-                logger.info(f"Warming up renderer for evaluation...")
+                logger.info("Warming up renderer for evaluation...")
                 await self._cdp.navigate(data_url, wait_time=2.0, session_id=session_id)
                 await asyncio.sleep(1.0)
 
@@ -1942,11 +2196,11 @@ class EnvActorBase:
                 # 3. Enable ChromiumRL tracing
                 from w8_rl.rewards.chromiumrl import enable_chromiumrl_tracing
                 await enable_chromiumrl_tracing(self._cdp, session_id=session_id)
-                
+
                 # 4. Reload to trigger hooks
                 logger.info("Reloading page to trigger ChromiumRL hooks...")
                 await self._cdp.send("Page.reload", {}, session_id=session_id)
-                await asyncio.sleep(3.0) 
+                await asyncio.sleep(3.0)
 
                 # 5. Collect ChromiumRL signals
                 from w8_rl.rewards.chromiumrl import collect_all_chromiumrl_signals
@@ -1955,6 +2209,7 @@ class EnvActorBase:
 
                 # Compute ChromiumRL scores
                 from dataclasses import asdict
+
                 from w8_rl.rewards.chromiumrl import compute_chromiumrl_absolute_quality
                 chromiumrl_reward = compute_chromiumrl_absolute_quality(chromiumrl_signals)
                 signals.update(asdict(chromiumrl_reward))
@@ -1965,7 +2220,7 @@ class EnvActorBase:
                 generated_result = await capture_accessibility_tree(self._cdp, session_id=session_id)
                 current_nodes = generated_result.get("nodes", [])
                 signals["accessibility"] = {"nodes": current_nodes, "node_count": len(current_nodes)}
-                
+
                 # Compute REAL Semantic Reward
                 if gold_accessibility:
                     from w8_rl.rewards.semantic_reward import compute_semantic_reward
@@ -1976,10 +2231,24 @@ class EnvActorBase:
                 # 7. Compute ground-truth metrics if enabled
                 reward = 0.0
                 if enable_ground_truth:
-                    reference_image_path = self.current_task_payload.get("reference_image")
+                    # Support both key names for backward compatibility
+                    reference_image_path = (
+                        self.current_task_payload.get("reference_image")
+                        or self.current_task_payload.get("reference_image_path")
+                    )
                     if not reference_image_path:
-                        raise RuntimeError("Design2Code evaluation requires reference_image in task payload")
-                    
+                        raise RuntimeError(
+                            "Design2Code evaluation requires reference_image in task payload. "
+                            f"Available keys: {list(self.current_task_payload.keys())}"
+                        )
+
+                    # Resolve relative paths against task directory
+                    ref_path = Path(reference_image_path)
+                    if not ref_path.is_absolute():
+                        task_dir = self.current_task_payload.get("_task_dir")
+                        if task_dir:
+                            reference_image_path = str(Path(task_dir) / reference_image_path)
+
                     from w8_rl.rewards.ground_truth import compute_ground_truth_from_paths
                     gt_metrics = compute_ground_truth_from_paths(
                         reference_path=str(reference_image_path),
@@ -1992,7 +2261,7 @@ class EnvActorBase:
                     # via its attribute to avoid AttributeError at runtime.
                     signals["ground_truth"] = gt_metrics.to_dict()
                     reward = gt_metrics.combined
-                
+
                 return reward, signals
         except Exception as e:
             logger.error(f"Design2Code evaluation failed: {e}", exc_info=True)

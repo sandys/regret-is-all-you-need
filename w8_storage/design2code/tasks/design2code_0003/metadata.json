@@ -1,0 +1,15 @@
+{
+  "instance_id": "design2code_0003",
+  "problem_statement": "Generate HTML/CSS code that recreates the webpage shown in the reference screenshot.\n\nTask: design2code_0003\n\nRequirements:\n1. Create a complete, self-contained HTML file\n2. Include all CSS inline or in <style> tags\n3. Match the layout, colors, fonts, and spacing exactly\n4. Use semantic HTML elements where appropriate\n5. No JavaScript unless necessary for layout\n\nThe reference screenshot is attached to this task.\nOutput only the HTML code, wrapped in ```html and ``` markers.",
+  "test_cmd": "",
+  "fail_to_pass": "[]",
+  "pass_to_pass": "[]",
+  "serve_cmd": "python -m http.server 8000 --bind 0.0.0.0",
+  "serve_port": 8000,
+  "reference_image_path": "reference.png",
+  "reference_html_path": "",
+  "category": "unknown",
+  "task_type": "design2code",
+  "difficulty": 11,
+  "max_steps": 30
+}

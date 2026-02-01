@@ -1,0 +1,83 @@
+{
+  "task_id": "design2code_0000",
+  "task_type": "design2code",
+  "fact_groups": [
+    {
+      "name": "layout",
+      "facts": [
+        {
+          "id": "layout_01",
+          "description": "Overall page layout matches the reference (structure, regions)",
+          "weight": 0.4
+        },
+        {
+          "id": "layout_02",
+          "description": "The placement and proportions of major elements (header, body, footer) are correct.",
+          "weight": 0.3
+        },
+        {
+          "id": "layout_03",
+          "description": "Spacing and alignment between elements are accurately reproduced.",
+          "weight": 0.3
+        }
+      ]
+    },
+    {
+      "name": "content",
+      "facts": [
+        {
+          "id": "content_01",
+          "description": "All text content from the reference image is present and complete.",
+          "weight": 0.5
+        },
+        {
+          "id": "content_02",
+          "description": "Images and other media elements are present and correct.",
+          "weight": 0.5
+        }
+      ]
+    },
+    {
+      "name": "styling",
+      "facts": [
+        {
+          "id": "styling_01",
+          "description": "Font families and sizes are correctly implemented.",
+          "weight": 0.25
+        },
+        {
+          "id": "styling_02",
+          "description": "Colors (text, background, borders) are accurately reproduced.",
+          "weight": 0.25
+        },
+        {
+          "id": "styling_03",
+          "description": "Spacing (padding, margin) around elements is accurate.",
+          "weight": 0.25
+        },
+        {
+          "id": "styling_04",
+          "description": "Any borders, shadows, or other visual effects are correctly applied.",
+          "weight": 0.25
+        }
+      ]
+    },
+    {
+      "name": "interactive_elements",
+      "facts": [
+        {
+          "id": "interactive_01",
+          "description": "Interactive elements (buttons, links) are present and in the correct location.",
+          "weight": 0.5
+        },
+        {
+          "id": "interactive_02",
+          "description": "The styling of interactive elements (hover, active states) matches the reference (where applicable, and can be assessed without js).",
+          "weight": 0.5
+        }
+      ]
+    }
+  ],
+  "difficulty": 11,
+  "total_weight": 4.0
+}

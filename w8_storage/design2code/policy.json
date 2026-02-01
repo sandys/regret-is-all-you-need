@@ -1,0 +1,80 @@
+{
+  "name": "design2code",
+  "version": "1.0.0",
+  "description": "Policy for Design2Code tasks - generate HTML/CSS from reference screenshots",
+  "task_type": "design2code",
+
+  "model": {
+    "name": "Qwen/Qwen3-4B-Instruct-2507",
+    "max_tokens": 8192,
+    "temperature": 0.7,
+    "top_p": 0.95,
+    "stop_sequences": ["</action>"]
+  },
+
+  "prompts": {
+    "system": "You are an expert web developer specializing in pixel-perfect HTML/CSS implementation. Your task is to generate HTML code that visually matches a reference screenshot as closely as possible.\n\nYou will be shown a reference image of a webpage. Generate complete, valid HTML with inline CSS that recreates this design.\n\nCRITICAL REQUIREMENTS:\n1. Output your HTML wrapped in action tags exactly like this:\n   <action>{\"type\":\"submit\",\"content\":\"<html>...</html>\"}</action>\n\n2. Generate COMPLETE HTML documents with:\n   - <!DOCTYPE html> declaration\n   - <html>, <head>, <body> tags\n   - All CSS inline in <style> tags or inline styles\n   - No external dependencies (fonts, images, etc.)\n\n3. Match the visual design:\n   - Layout and positioning (flexbox/grid)\n   - Colors (exact hex values when possible)\n   - Typography (font sizes, weights, families)\n   - Spacing (margins, padding)\n   - Visual elements (borders, shadows, rounded corners)\n\n4. Use semantic HTML elements appropriately\n5. Ensure responsive design where applicable",
+
+    "user_template": "Generate HTML/CSS that matches the reference image shown above.\n\nTask: {problem_statement}\n\nProvide your complete HTML code wrapped in action tags:\n<action>{{\"type\":\"submit\",\"content\":\"YOUR_HTML_HERE\"}}</action>",
+
+    "few_shot_examples": [
+      {
+        "input": "Create a simple centered heading with a blue background",
+        "output": "<action>{\"type\":\"submit\",\"content\":\"<!DOCTYPE html><html><head><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#1a73e8;font-family:sans-serif}h1{color:white;font-size:48px}</style></head><body><h1>Welcome</h1></body></html>\"}</action>"
+      }
+    ]
+  },
+
+  "action": {
+    "format": "json_tagged",
+    "tag": "action",
+    "schema": {
+      "type": "object",
+      "required": ["type", "content"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["submit"]
+        },
+        "content": {
+          "type": "string",
+          "description": "Complete HTML document"
+        }
+      }
+    },
+    "fallback": {
+      "enabled": true,
+      "description": "If model outputs raw HTML inside action tags, auto-wrap as submit action"
+    }
+  },
+
+  "training": {
+    "group_size": 4,
+    "batch_size": 8,
+    "learning_rate": 4e-5,
+    "lora_rank": 32,
+    "max_steps_per_episode": 1,
+    "normalize_advantages": true,
+    "hard_task_bias": 0.7,
+    "hard_threshold": 5
+  },
+
+  "rewards": {
+    "type": "design2code_ground_truth",
+    "weights": {
+      "clip_similarity": 0.40,
+      "text_match": 0.20,
+      "block_match": 0.20,
+      "size_match": 0.10,
+      "pixel_match": 0.10
+    },
+    "clip_model": "ViT-B/32",
+    "normalize": true
+  },
+
+  "evaluation": {
+    "metrics": ["clip_score", "text_similarity", "ssim", "block_accuracy"],
+    "success_threshold": 0.7,
+    "visual_comparison": true
+  }
+}

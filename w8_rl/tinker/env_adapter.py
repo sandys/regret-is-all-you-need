@@ -182,14 +182,45 @@ class TinkerEnvAdapter:
         )
 
         # Call EnvActor via await_ray helper
-        obs_ref, reward, done, info = await await_ray(
-            self._env_actor.step_external.remote(
-                action=action_text,
-                epoch=self._epoch,
-                step_id=self._step_id,
-            ),
-            timeout_s=self._timeout_s,
-        )
+        # Handle epoch mismatch (actor restart) by re-initializing
+        try:
+            obs_ref, reward, done, info = await await_ray(
+                self._env_actor.step_external.remote(
+                    action=action_text,
+                    epoch=self._epoch,
+                    step_id=self._step_id,
+                ),
+                timeout_s=self._timeout_s,
+            )
+        except ValueError as e:
+            if "Epoch mismatch" in str(e) or "Step ID mismatch" in str(e):
+                # Actor was restarted by Ray (max_restarts=3), re-initialize
+                logger.warning(
+                    f"TinkerEnvAdapter {self._task_id}: epoch/step mismatch, "
+                    f"actor may have restarted. Re-initializing..."
+                )
+
+                # Re-initialize the actor with reset_external
+                self._initialized = False
+                obs_ref, epoch, step_id = await await_ray(
+                    self._env_actor.reset_external.remote(self._task_payload),
+                    timeout_s=self._timeout_s,
+                )
+                self._epoch = epoch
+                self._step_id = step_id
+                self._initialized = True
+
+                # Retry the step with new epoch/step_id
+                obs_ref, reward, done, info = await await_ray(
+                    self._env_actor.step_external.remote(
+                        action=action_text,
+                        epoch=self._epoch,
+                        step_id=self._step_id,
+                    ),
+                    timeout_s=self._timeout_s,
+                )
+            else:
+                raise
 
         # Update state
         self._step_id += 1

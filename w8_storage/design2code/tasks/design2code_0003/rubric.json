@@ -1,0 +1,83 @@
+{
+  "task_id": "design2code_0003",
+  "task_type": "design2code",
+  "fact_groups": [
+    {
+      "name": "layout",
+      "facts": [
+        {
+          "id": "layout_01",
+          "description": "Overall layout is accurate, including placement of major sections (header, body, footer).",
+          "weight": 0.4
+        },
+        {
+          "id": "layout_02",
+          "description": "Spacing and alignment of elements within sections are correct.",
+          "weight": 0.3
+        },
+        {
+          "id": "layout_03",
+          "description": "Responsive behavior matches the reference screenshot (if applicable, considering the target viewport).",
+          "weight": 0.3
+        }
+      ]
+    },
+    {
+      "name": "content",
+      "facts": [
+        {
+          "id": "content_01",
+          "description": "All text content is present and accurately reflects the reference.",
+          "weight": 0.5
+        },
+        {
+          "id": "content_02",
+          "description": "All images are present and correctly placed. Image source, alt-text, and sizes match (or are reasonable).",
+          "weight": 0.5
+        }
+      ]
+    },
+    {
+      "name": "styling",
+      "facts": [
+        {
+          "id": "styling_01",
+          "description": "Fonts (family, size, weight, style) match the reference.",
+          "weight": 0.3
+        },
+        {
+          "id": "styling_02",
+          "description": "Colors (background, text, borders) match the reference.",
+          "weight": 0.3
+        },
+        {
+          "id": "styling_03",
+          "description": "Border styles, shadows, and other visual effects are accurately reproduced.",
+          "weight": 0.2
+        },
+        {
+          "id": "styling_04",
+          "description": "All elements are styled using CSS. No deprecated HTML styling attributes are used.",
+          "weight": 0.2
+        }
+      ]
+    },
+    {
+      "name": "semantic_html",
+      "facts": [
+        {
+          "id": "semantic_01",
+          "description": "Semantic HTML5 elements (e.g., <header>, <nav>, <article>, <aside>, <footer>) are used appropriately.",
+          "weight": 0.5
+        },
+        {
+          "id": "semantic_02",
+          "description": "Appropriate heading levels (<h1> - <h6>) are used to structure the content.",
+          "weight": 0.5
+        }
+      ]
+    }
+  ],
+  "difficulty": 11,
+  "total_weight": 4.0
+}

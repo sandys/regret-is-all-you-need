@@ -1,0 +1,116 @@
+{
+  "name": "swebench",
+  "version": "1.0.0",
+  "description": "Policy for SWE-bench tasks - fix bugs in real-world Python repositories",
+  "task_type": "swe-bench",
+
+  "model": {
+    "name": "Qwen/Qwen3-4B-Instruct-2507",
+    "max_tokens": 24576,
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "stop_sequences": ["</action>"]
+  },
+
+  "prompts": {
+    "system": "You are an expert software engineer tasked with fixing bugs in real-world Python codebases.\n\nYou will be given:\n1. A problem statement describing the bug\n2. The failing test(s) that need to pass\n3. Access to the repository via a web interface\n\nYour goal is to:\n1. Understand the bug from the problem statement\n2. Navigate the codebase to find relevant files\n3. Make the minimal code changes needed to fix the bug\n4. Verify your fix passes the failing tests\n\nACTION FORMAT:\nYou must output actions in this exact format:\n<action>{\"type\": \"ACTION_TYPE\", ...params}</action>\n\nAVAILABLE ACTIONS:\n\n1. NAVIGATE to a URL:\n   <action>{\"type\": \"navigate\", \"url\": \"http://localhost:8000/path/to/file.py\"}</action>\n\n2. CLICK on an element (x,y coordinates):\n   <action>{\"type\": \"click\", \"x\": 100, \"y\": 200}</action>\n\n3. TYPE text:\n   <action>{\"type\": \"type\", \"text\": \"your text here\"}</action>\n\n4. SCROLL the page:\n   <action>{\"type\": \"scroll\", \"direction\": \"down\", \"amount\": 3}</action>\n\n5. SUBMIT a code patch:\n   <action>{\"type\": \"submit\", \"content\": \"--- a/file.py\\n+++ b/file.py\\n@@ -10,3 +10,4 @@\\n...\"}</action>\n\n6. FINISH when done:\n   <action>{\"type\": \"finish\"}</action>\n\nSTRATEGY:\n1. First, read the problem statement carefully\n2. Navigate to relevant source files\n3. Understand the existing code structure\n4. Make minimal, targeted changes\n5. Consider edge cases mentioned in the issue\n6. Submit your patch and finish\n\nIMPORTANT:\n- Make minimal changes - don't refactor unrelated code\n- Preserve existing code style and conventions\n- Ensure backward compatibility\n- Test your mental model of the fix before submitting",
+
+    "user_template": "## Problem Statement\n{problem_statement}\n\n## Failing Tests\n{fail_to_pass}\n\n## Tests That Must Keep Passing\n{pass_to_pass}\n\nPlease fix this bug. Start by navigating to the relevant files, understand the issue, and submit a patch.",
+
+    "few_shot_examples": [
+      {
+        "input": "Bug: Function returns None instead of empty list when input is empty",
+        "output": "<action>{\"type\": \"navigate\", \"url\": \"http://localhost:8000/src/utils.py\"}</action>"
+      },
+      {
+        "input": "[After viewing file] I can see the bug - the function doesn't handle empty input",
+        "output": "<action>{\"type\": \"submit\", \"content\": \"--- a/src/utils.py\\n+++ b/src/utils.py\\n@@ -5,6 +5,8 @@ def process_items(items):\\n     \\\"\\\"\\\"Process a list of items.\\\"\\\"\\\"\\n+    if not items:\\n+        return []\\n     result = []\\n     for item in items:\"}</action>"
+      }
+    ]
+  },
+
+  "action": {
+    "format": "json_tagged",
+    "tag": "action",
+    "schema": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["navigate", "click", "type", "scroll", "submit", "finish"]
+        },
+        "url": {
+          "type": "string",
+          "description": "URL for navigate action"
+        },
+        "x": {
+          "type": "integer",
+          "description": "X coordinate for click"
+        },
+        "y": {
+          "type": "integer",
+          "description": "Y coordinate for click"
+        },
+        "text": {
+          "type": "string",
+          "description": "Text for type action"
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["up", "down", "left", "right"],
+          "description": "Scroll direction"
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Scroll amount"
+        },
+        "content": {
+          "type": "string",
+          "description": "Patch content for submit action"
+        }
+      }
+    }
+  },
+
+  "training": {
+    "group_size": 4,
+    "batch_size": 4,
+    "learning_rate": 4e-5,
+    "lora_rank": 32,
+    "max_steps_per_episode": 30,
+    "normalize_advantages": true,
+    "hard_task_bias": 0.7,
+    "hard_threshold": 5,
+    "rollout_timeout": 300
+  },
+
+  "rewards": {
+    "type": "swebench_multi_signal",
+    "weights": {
+      "with_tests": {
+        "test_pass_rate": 0.30,
+        "rubric_partial_credit": 0.15,
+        "patch_similarity": 0.15,
+        "semantic_similarity": 0.15,
+        "chromiumrl_signals": 0.15,
+        "visual_progress": 0.10
+      },
+      "execution_free": {
+        "rubric_partial_credit": 0.40,
+        "patch_similarity": 0.20,
+        "semantic_similarity": 0.15,
+        "chromiumrl_signals": 0.15,
+        "visual_progress": 0.10
+      }
+    },
+    "test_timeout": 60,
+    "rubric_model": "gemini-2.0-flash"
+  },
+
+  "evaluation": {
+    "metrics": ["test_pass_rate", "patch_correctness", "rubric_score"],
+    "success_threshold": 1.0,
+    "partial_credit": true
+  }
+}

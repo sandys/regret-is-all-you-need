@@ -1,0 +1,58 @@
+{
+  "task_id": "django__django-10097",
+  "task_type": "swe-bench",
+  "fact_groups": [
+    {
+      "name": "Core Correctness",
+      "facts": [
+        {
+          "id": "core_1",
+          "description": "The URLValidator rejects URLs containing unencoded ':', '@', or '/' characters within the username or password portion.",
+          "weight": 0.4
+        },
+        {
+          "id": "core_2",
+          "description": "The URLValidator accepts valid URLs that contain a username and password if and only if those special characters are correctly %-encoded.",
+          "weight": 0.3
+        },
+        {
+          "id": "core_3",
+          "description": "All tests in `validators.tests.URLValidatorTests` pass without modification after the fix.",
+          "weight": 0.3
+        }
+      ]
+    },
+    {
+      "name": "Security Implications and Regressions",
+      "facts": [
+        {
+          "id": "sec_1",
+          "description": "The fix does not introduce any new security vulnerabilities, such as allowing URL spoofing or injection attacks.",
+          "weight": 0.5
+        },
+        {
+          "id": "reg_1",
+          "description": "None of the tests listed in the problem statement (`auth_tests.test_validators.UsernameValidatorsTests`, `auth_tests.test_validators.UserAttributeSimilarityValidatorTest`, ..., `syndication_tests.tests.SyndicationFeedTest`) fail after applying the fix.",
+          "weight": 0.5
+        }
+      ]
+    },
+    {
+      "name": "Implementation Quality",
+      "facts": [
+        {
+          "id": "imp_1",
+          "description": "The fix primarily modifies the regular expression used by the URLValidator and minimizes changes elsewhere.",
+          "weight": 0.6
+        },
+        {
+          "id": "imp_2",
+          "description": "The regular expression is still reasonably readable and maintainable, without excessive complexity.",
+          "weight": 0.4
+        }
+      ]
+    }
+  ],
+  "difficulty": 7,
+  "total_weight": 3.0
+}

@@ -1,0 +1,83 @@
+{
+  "task_id": "design2code_0001",
+  "task_type": "design2code",
+  "fact_groups": [
+    {
+      "name": "Layout",
+      "facts": [
+        {
+          "id": "layout_01",
+          "description": "Overall layout accurately reflects the reference image in terms of major sections and their relative positions.",
+          "weight": 0.3
+        },
+        {
+          "id": "layout_02",
+          "description": "The placement and size of all elements (including margins, padding, and borders) are visually consistent with the reference image.",
+          "weight": 0.4
+        },
+        {
+          "id": "layout_03",
+          "description": "The responsiveness of the layout adapts correctly to different screen sizes (if specified in the task or visually apparent in the reference).",
+          "weight": 0.3
+        }
+      ]
+    },
+    {
+      "name": "Content",
+      "facts": [
+        {
+          "id": "content_01",
+          "description": "All text content from the reference image is present and accurately reproduced in the generated code.",
+          "weight": 0.5
+        },
+        {
+          "id": "content_02",
+          "description": "All images from the reference image are present and accurately displayed in the generated code.",
+          "weight": 0.5
+        }
+      ]
+    },
+    {
+      "name": "Styling",
+      "facts": [
+        {
+          "id": "styling_01",
+          "description": "Font families, font sizes, font weights, and text styles (e.g., bold, italic) match the reference image for all text elements.",
+          "weight": 0.3
+        },
+        {
+          "id": "styling_02",
+          "description": "Colors (including background colors, text colors, and border colors) are accurately reproduced for all elements.",
+          "weight": 0.3
+        },
+        {
+          "id": "styling_03",
+          "description": "Spacing and alignment (e.g., text alignment, vertical alignment) are consistent with the reference image.",
+          "weight": 0.2
+        },
+        {
+          "id": "styling_04",
+          "description": "Visual effects such as shadows, gradients, and rounded corners are accurately reproduced.",
+          "weight": 0.2
+        }
+      ]
+    },
+    {
+      "name": "HTML Semantics",
+      "facts": [
+        {
+          "id": "semantics_01",
+          "description": "Appropriate semantic HTML elements (e.g., <header>, <nav>, <article>, <aside>, <footer>, <main>) are used to structure the content.",
+          "weight": 0.5
+        },
+        {
+          "id": "semantics_02",
+          "description": "Appropriate heading levels (<h1> to <h6>) are used to reflect the content hierarchy.",
+          "weight": 0.5
+        }
+      ]
+    }
+  ],
+  "difficulty": 11,
+  "total_weight": 4.0
+}

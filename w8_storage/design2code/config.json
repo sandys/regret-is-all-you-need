@@ -1,0 +1,33 @@
+{
+  "name": "design2code",
+  "description": "Design2Code benchmark - generate HTML/CSS from screenshots",
+
+  "training": {
+    "model": "Qwen/Qwen3-4B-Instruct-2507",
+    "max_tokens": 8192,
+    "group_size": 4,
+    "groups_per_batch": 4,
+    "learning_rate": 4e-5,
+    "lora_rank": 32,
+    "num_steps": 100,
+    "rollout_timeout": 120,
+    "max_concurrent": 4
+  },
+
+  "sampling": {
+    "hard_task_bias": 0.7,
+    "hard_threshold": 5,
+    "weighted_sampling": true
+  },
+
+  "difficulty": {
+    "easy": {"min": 1, "max": 4},
+    "medium": {"min": 5, "max": 8},
+    "hard": {"min": 9, "max": null}
+  },
+
+  "output": {
+    "dir": "output/design2code",
+    "save_every": 10
+  }
+}

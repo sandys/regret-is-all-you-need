@@ -1,0 +1,53 @@
+{
+  "task_id": "django__django-10914",
+  "task_type": "swe-bench",
+  "fact_groups": [
+    {
+      "name": "Correctness",
+      "facts": [
+        {
+          "id": "correctness_1",
+          "description": "The default value of `FILE_UPLOAD_PERMISSIONS` is set to `0o644` in Django's settings.",
+          "weight": 0.5
+        },
+        {
+          "id": "correctness_2",
+          "description": "Uploaded files, when using `FileSystemStorage` with default settings, have their permissions set to `0o644`.",
+          "weight": 0.5
+        }
+      ]
+    },
+    {
+      "name": "Testing",
+      "facts": [
+        {
+          "id": "testing_1",
+          "description": "The `test_override_file_upload_permissions` test in `test_utils.tests.OverrideSettingsTests` passes after the fix.",
+          "weight": 0.7
+        },
+        {
+          "id": "testing_2",
+          "description": "Additional tests cover the scenario where `FILE_UPLOAD_PERMISSIONS` is not explicitly set in settings.",
+          "weight": 0.3
+        }
+      ]
+    },
+    {
+      "name": "Documentation",
+      "facts": [
+        {
+          "id": "documentation_1",
+          "description": "The `FILE_UPLOAD_PERMISSIONS` setting is documented, including its default value and purpose.",
+          "weight": 0.6
+        },
+        {
+          "id": "documentation_2",
+          "description": "The documentation mentions the potential inconsistency in file permissions without this setting and recommends setting `FILE_UPLOAD_PERMISSIONS` to ensure consistent behavior.",
+          "weight": 0.4
+        }
+      ]
+    }
+  ],
+  "difficulty": 6,
+  "total_weight": 3.0
+}

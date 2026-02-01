@@ -1,0 +1,63 @@
+{
+  "task_id": "django__django-10973",
+  "task_type": "swe-bench",
+  "fact_groups": [
+    {
+      "name": "Core Functionality",
+      "facts": [
+        {
+          "id": "core_functionality_1",
+          "description": "The `django.db.backends.postgres.client` module now uses `subprocess.run` instead of `subprocess.Popen` for executing PostgreSQL client commands.",
+          "weight": 0.3
+        },
+        {
+          "id": "core_functionality_2",
+          "description": "The `PGPASSWORD` environment variable is correctly passed to the subprocess executing the PostgreSQL client commands when a password is provided.",
+          "weight": 0.4
+        },
+        {
+          "id": "core_functionality_3",
+          "description": "The PostgreSQL client commands still function correctly when no password is provided (using other authentication mechanisms).",
+          "weight": 0.3
+        }
+      ]
+    },
+    {
+      "name": "Test Suite Compliance",
+      "facts": [
+        {
+          "id": "test_suite_1",
+          "description": "The test suite `dbshell.test_postgresql.PostgreSqlDbshellCommandTestCase` passes after the changes, including tests `test_accent`, `test_basic`, `test_column`, and `test_nopass`. Specifically, these tests must not exhibit regressions related to database connection or command execution.",
+          "weight": 0.7
+        },
+        {
+          "id": "test_suite_2",
+          "description": "The test for SIGINT handling (`SIGINT is ignored in Python and passed to psql to abort quries`) passes after the changes, verifying that keyboard interrupt signals are correctly propagated to the psql process.",
+          "weight": 0.3
+        }
+      ]
+    },
+    {
+      "name": "Code Quality and Security",
+      "facts": [
+        {
+          "id": "code_quality_1",
+          "description": "No new security vulnerabilities are introduced by using `subprocess.run`. Input sanitization and escaping are handled correctly to prevent command injection.",
+          "weight": 0.4
+        },
+        {
+          "id": "code_quality_2",
+          "description": "The code changes are readable and maintainable, with appropriate comments and clear logic.",
+          "weight": 0.3
+        },
+        {
+          "id": "code_quality_3",
+          "description": "Error handling is implemented correctly, and exceptions are handled gracefully within the `django.db.backends.postgres.client` module.",
+          "weight": 0.3
+        }
+      ]
+    }
+  ],
+  "difficulty": 8,
+  "total_weight": 3.0
+}

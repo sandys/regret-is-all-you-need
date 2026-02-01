@@ -1,0 +1,58 @@
+{
+  "task_id": "astropy__astropy-13453",
+  "task_type": "swe-bench",
+  "fact_groups": [
+    {
+      "name": "Core Functionality",
+      "facts": [
+        {
+          "id": "core_1",
+          "description": "The 'formats' argument in `Table.write(format='html')` is correctly applied to format the specified columns.",
+          "weight": 0.4
+        },
+        {
+          "id": "core_2",
+          "description": "HTML output for the test case provided in the problem statement (using the example code) now shows the 'a' column formatted to 2 decimal places in scientific notation (e.g., 1.24e-24).",
+          "weight": 0.4
+        },
+        {
+          "id": "core_3",
+          "description": "The fix does not negatively impact the functionality of other table formats (e.g., CSV, RST, MRT).",
+          "weight": 0.2
+        }
+      ]
+    },
+    {
+      "name": "Testing and Validation",
+      "facts": [
+        {
+          "id": "test_1",
+          "description": "The existing test `astropy/io/ascii/tests/test_html.py::test_write_table_formatted_columns` now passes after the fix.",
+          "weight": 0.5
+        },
+        {
+          "id": "test_2",
+          "description": "Additional tests are added or modified to specifically verify the correct application of the 'formats' argument for HTML output, covering different data types (integers, floats, strings).",
+          "weight": 0.5
+        }
+      ]
+    },
+    {
+      "name": "Code Quality",
+      "facts": [
+        {
+          "id": "code_1",
+          "description": "The fix is implemented in a clear and maintainable way, without introducing unnecessary complexity.",
+          "weight": 0.6
+        },
+        {
+          "id": "code_2",
+          "description": "The implemented solution avoids duplicated code (e.g., reusing existing formatting logic where applicable).",
+          "weight": 0.4
+        }
+      ]
+    }
+  ],
+  "difficulty": 7,
+  "total_weight": 3.0
+}

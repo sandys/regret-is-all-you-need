@@ -81,6 +81,39 @@ services:
       retries: 3
 
   # ============================================
+  # CLIP Server (Dedicated Visual Similarity Service)
+  # ============================================
+  # Singleton CLIP model server that serves all training workers
+  # - Pre-downloads CLIP model at build time (no runtime download)
+  # - Connects to Ray cluster and registers as detached actor
+  # - One instance serves all ray-worker containers
+  clip-server:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.clip-server
+    image: rollout-clip-server
+    container_name: clip-server
+    hostname: clip-server
+    shm_size: '2gb'
+    environment:
+      - RAY_ADDRESS=ray-head:6379
+      - RAY_NAMESPACE=w8rl
+    depends_on:
+      ray-head:
+        condition: service_healthy
+    networks:
+      - ray-w8-rl
+    healthcheck:
+      test: ["CMD", "python", "-c", "import ray; ray.init(address='ray-head:6379', namespace='w8rl'); ray.get_actor('clip_server', namespace='w8rl')"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 60s
+    profiles:
+      - standalone
+      - cluster
+
+  # ============================================
   # NodeManager Daemon
   # ============================================
   # Async Docker capacity manager for Ray workers (FastAPI + aiodocker)

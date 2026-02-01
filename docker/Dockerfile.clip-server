@@ -1,0 +1,136 @@
+# CLIP Server - Dedicated container for visual similarity computation
+#
+# This container:
+# 1. Pre-downloads the CLIP model at build time (no runtime download)
+# 2. Runs as a Ray worker connecting to the Ray cluster
+# 3. Serves CLIPServer actor to all training workers
+#
+# Build: docker compose -f docker-compose.ray.yml build clip-server
+# The model is baked into the image (~500MB layer)
+
+FROM rayproject/ray:2.44.1-py312
+
+LABEL maintainer="W8-RL Team"
+LABEL description="CLIP Server for visual similarity computation"
+
+# Install dependencies
+RUN pip install --no-cache-dir \
+    open_clip_torch==2.29.0 \
+    torch==2.5.1 \
+    torchvision==0.20.1 \
+    Pillow>=10.0.0
+
+# Pre-download CLIP model at build time
+# This bakes the model into the Docker image layer
+RUN python -c "
+import open_clip
+print('Downloading CLIP model: ViT-B-32 (openai)...')
+model, _, preprocess = open_clip.create_model_and_transforms('ViT-B-32', pretrained='openai')
+print('CLIP model downloaded and cached successfully!')
+print(f'Model parameters: {sum(p.numel() for p in model.parameters()):,}')
+"
+
+# Copy the CLIP server code
+WORKDIR /home/ray/app
+
+# Copy only what's needed for CLIP server
+COPY w8_rl/rewards/clip_server.py /home/ray/app/w8_rl/rewards/clip_server.py
+COPY w8_rl/__init__.py /home/ray/app/w8_rl/__init__.py
+COPY w8_rl/rewards/__init__.py /home/ray/app/w8_rl/rewards/__init__.py
+
+# Create the entrypoint script
+RUN cat > /home/ray/app/start_clip_server.py << 'EOF'
+#!/usr/bin/env python3
+"""
+CLIP Server entrypoint.
+
+Connects to Ray cluster and starts CLIPServer actor that serves all training workers.
+"""
+import os
+import sys
+import time
+import logging
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+)
+logger = logging.getLogger("clip-server")
+
+def main():
+    import ray
+
+    # Get Ray address from environment
+    ray_address = os.environ.get("RAY_ADDRESS", "ray-head:6379")
+
+    logger.info(f"Connecting to Ray cluster at {ray_address}...")
+
+    # Connect to existing Ray cluster
+    ray.init(
+        address=ray_address,
+        namespace="w8rl",  # Use consistent namespace
+        ignore_reinit_error=True,
+    )
+
+    logger.info("Connected to Ray cluster")
+    logger.info(f"Ray nodes: {ray.nodes()}")
+
+    # Import and start CLIPServer
+    from w8_rl.rewards.clip_server import CLIPServer
+
+    # Check if CLIPServer already exists
+    try:
+        existing = ray.get_actor("clip_server", namespace="w8rl")
+        logger.info("CLIPServer already exists, reusing...")
+        clip_server = existing
+    except ValueError:
+        logger.info("Creating new CLIPServer actor...")
+        clip_server = CLIPServer.options(
+            name="clip_server",
+            namespace="w8rl",
+            lifetime="detached",
+            num_cpus=1,
+        ).remote()
+
+        # Load the model
+        logger.info("Loading CLIP model...")
+        result = ray.get(clip_server.load_model.remote())
+        if result:
+            logger.info("CLIP model loaded successfully!")
+        else:
+            logger.error("Failed to load CLIP model!")
+            sys.exit(1)
+
+    # Get stats
+    stats = ray.get(clip_server.get_stats.remote())
+    logger.info(f"CLIPServer stats: {stats}")
+
+    # Keep the process running
+    logger.info("CLIPServer ready and serving requests...")
+    logger.info("Press Ctrl+C to stop")
+
+    try:
+        while True:
+            time.sleep(60)
+            # Periodic health check
+            try:
+                stats = ray.get(clip_server.get_stats.remote(), timeout=10)
+                logger.debug(f"Health check OK: {stats}")
+            except Exception as e:
+                logger.warning(f"Health check failed: {e}")
+    except KeyboardInterrupt:
+        logger.info("Shutting down...")
+
+if __name__ == "__main__":
+    main()
+EOF
+
+# Make executable
+RUN chmod +x /home/ray/app/start_clip_server.py
+
+# Health check - verify CLIP model loads
+HEALTHCHECK --interval=30s --timeout=30s --start-period=60s --retries=3 \
+    CMD python -c "import open_clip; open_clip.create_model_and_transforms('ViT-B-32', pretrained='openai')" || exit 1
+
+# Default command
+CMD ["python", "/home/ray/app/start_clip_server.py"]

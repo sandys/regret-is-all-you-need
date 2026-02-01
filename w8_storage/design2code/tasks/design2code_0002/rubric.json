@@ -1,0 +1,83 @@
+{
+  "task_id": "design2code_0002",
+  "task_type": "design2code",
+  "fact_groups": [
+    {
+      "name": "layout",
+      "facts": [
+        {
+          "id": "layout_01",
+          "description": "Overall layout matches the reference image, including the position of all major elements.",
+          "weight": 0.4
+        },
+        {
+          "id": "layout_02",
+          "description": "The relative size and spacing of elements match the reference image.",
+          "weight": 0.3
+        },
+        {
+          "id": "layout_03",
+          "description": "The responsive behavior, if present in the reference, is correctly implemented.",
+          "weight": 0.3
+        }
+      ]
+    },
+    {
+      "name": "content",
+      "facts": [
+        {
+          "id": "content_01",
+          "description": "All text content is present and matches the reference image exactly.",
+          "weight": 0.5
+        },
+        {
+          "id": "content_02",
+          "description": "All images are present and correctly placed.",
+          "weight": 0.5
+        }
+      ]
+    },
+    {
+      "name": "styling",
+      "facts": [
+        {
+          "id": "styling_01",
+          "description": "Font families, sizes, and weights match the reference image.",
+          "weight": 0.3
+        },
+        {
+          "id": "styling_02",
+          "description": "Colors (text, background, borders) match the reference image.",
+          "weight": 0.3
+        },
+        {
+          "id": "styling_03",
+          "description": "Spacing (padding, margin) matches the reference image.",
+          "weight": 0.2
+        },
+        {
+          "id": "styling_04",
+          "description": "Borders, shadows, and other visual effects match the reference image.",
+          "weight": 0.2
+        }
+      ]
+    },
+    {
+      "name": "interactive_elements",
+      "facts": [
+        {
+          "id": "interactive_01",
+          "description": "Hover states for interactive elements (if any) match the reference image.",
+          "weight": 0.5
+        },
+        {
+          "id": "interactive_02",
+          "description": "The cursor changes appropriately on interactive elements (if any).",
+          "weight": 0.5
+        }
+      ]
+    }
+  ],
+  "difficulty": 11,
+  "total_weight": 4.0
+}

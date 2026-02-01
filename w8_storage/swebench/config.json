@@ -1,0 +1,33 @@
+{
+  "name": "swebench",
+  "description": "SWE-bench benchmark - fix bugs in real-world Python repositories",
+
+  "training": {
+    "model": "Qwen/Qwen3-4B-Instruct-2507",
+    "max_tokens": 24576,
+    "group_size": 4,
+    "groups_per_batch": 2,
+    "learning_rate": 4e-5,
+    "lora_rank": 32,
+    "num_steps": 100,
+    "rollout_timeout": 300,
+    "max_concurrent": 4
+  },
+
+  "sampling": {
+    "hard_task_bias": 0.7,
+    "hard_threshold": 5,
+    "weighted_sampling": true
+  },
+
+  "difficulty": {
+    "easy": {"min": 1, "max": 4},
+    "medium": {"min": 5, "max": 7},
+    "hard": {"min": 8, "max": null}
+  },
+
+  "output": {
+    "dir": "output/swebench",
+    "save_every": 10
+  }
+}
