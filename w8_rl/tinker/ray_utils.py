@@ -100,13 +100,29 @@ def init_ray_if_needed(address: str | None = None, **kwargs: Any) -> None:
     Initialize Ray if not already initialized.
 
     Args:
-        address: Ray cluster address (e.g., "ray://ray-head:10001")
+        address: Ray cluster address. Special values:
+            - "local" or empty: Initialize in local mode (no cluster)
+            - "auto": Auto-detect from RAY_ADDRESS env var
+            - "ray://host:port": Ray client protocol
+            - "host:port": Direct gRPC connection
         **kwargs: Additional arguments passed to ray.init()
     """
     if not ray.is_initialized():
         init_kwargs = {"ignore_reinit_error": True}
-        if address:
-            init_kwargs["address"] = address
+
+        # Handle special address values
+        if address and address.lower() not in ("local", "none", ""):
+            if address.lower() == "auto":
+                # Let Ray auto-detect from environment
+                pass
+            else:
+                init_kwargs["address"] = address
+        # else: local mode - no address specified
+
         init_kwargs.update(kwargs)
         ray.init(**init_kwargs)
-        logger.info(f"Ray initialized with address={address}")
+
+        if address and address.lower() not in ("local", "none", ""):
+            logger.info(f"Ray initialized with address={address}")
+        else:
+            logger.info("Ray initialized in local mode")

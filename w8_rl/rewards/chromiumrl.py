@@ -1434,3 +1434,145 @@ async def load_grid_reward_rules(
     except Exception as e:
         logger.error(f"Failed to load grid reward rules: {e}")
         return False
+# CDPPool Integration
+# ============================================================================
+# These functions enable ChromiumRL signal collection via a shared CDPPool
+# instead of direct CDPClient access. Used by EnvActor in pool mode.
+
+
+async def collect_all_chromiumrl_signals_via_pool(
+    cdp_pool_handle,
+    session_id: str,
+    strict: bool = False,
+) -> Dict[str, Any]:
+    """
+    Collect all ChromiumRL signals via a shared CDPPool.
+
+    This is the CDPPool-compatible version of collect_all_chromiumrl_signals().
+    Instead of using a direct CDPClient, it routes all CDP commands through
+    the shared pool's send() method.
+
+    Args:
+        cdp_pool_handle: Ray actor handle to CDPPool
+        session_id: Session ID for routing to correct BrowserContext
+        strict: If True, raise exception on signal collection failures
+
+    Returns:
+        Dict containing all signal types (same format as collect_all_chromiumrl_signals)
+    """
+    import ray
+
+    errors = []
+    signals = {
+        "touch_traces": [],
+        "touch_total_events": 0,
+        "layout_elements": [],
+        "frame_metrics": {},
+        "cls_entries": [],
+        "total_cls": 0.0,
+        "cls_exceeds_threshold": False,
+        "compositor_layers": [],
+        "total_gpu_memory": 0,
+        "pending_texture_uploads": 0,
+    }
+
+    # Get frame ID
+    frame_id = None
+    try:
+        result = await ray.get(
+            cdp_pool_handle.send.remote("Page.getFrameTree", {}, session_id)
+        )
+        frame_tree = result.get("frameTree", {})
+        frame = frame_tree.get("frame", {})
+        frame_id = frame.get("id", "")
+        logger.debug(f"[ChromiumRL Pool] Got main frame ID: {frame_id}")
+    except Exception as e:
+        errors.append(f"Failed to get frame ID: {e}")
+        logger.error(f"[ChromiumRL Pool] ERROR getting frame ID: {e}")
+
+    # Collect touch traces
+    try:
+        result = await ray.get(
+            cdp_pool_handle.send.remote("ChromiumRL.getTouchTraces", {}, session_id)
+        )
+        signals["touch_traces"] = result.get("traces", [])
+        signals["touch_total_events"] = result.get("totalEvents", 0)
+        logger.info(
+            f"[ChromiumRL Pool] Touch traces: {len(signals['touch_traces'])} traces, "
+            f"{signals['touch_total_events']} events"
+        )
+    except Exception as e:
+        errors.append(f"Touch traces failed: {e}")
+        logger.debug(f"[ChromiumRL Pool] Touch traces not available: {e}")
+
+    # Collect layout timings
+    if frame_id:
+        try:
+            result = await ray.get(
+                cdp_pool_handle.send.remote(
+                    "ChromiumRL.getLayoutTimings",
+                    {"frameId": frame_id},
+                    session_id
+                )
+            )
+            signals["layout_elements"] = result.get("elements", [])
+            signals["frame_metrics"] = result.get("frameMetrics", {})
+            logger.info(
+                f"[ChromiumRL Pool] Layout timings: {len(signals['layout_elements'])} elements"
+            )
+        except Exception as e:
+            errors.append(f"Layout timings failed: {e}")
+            logger.debug(f"[ChromiumRL Pool] Layout timings not available: {e}")
+
+    # Collect CLS attribution
+    try:
+        result = await ray.get(
+            cdp_pool_handle.send.remote("ChromiumRL.getCLSAttribution", {}, session_id)
+        )
+        signals["cls_entries"] = result.get("entries", [])
+        signals["total_cls"] = result.get("totalCLS", 0.0)
+        signals["cls_exceeds_threshold"] = result.get("exceedsGoodThreshold", False)
+        logger.info(
+            f"[ChromiumRL Pool] CLS attribution: totalCLS={signals['total_cls']:.4f}"
+        )
+    except Exception as e:
+        errors.append(f"CLS attribution failed: {e}")
+        logger.debug(f"[ChromiumRL Pool] CLS attribution not available: {e}")
+
+    # Collect compositor layers
+    try:
+        result = await ray.get(
+            cdp_pool_handle.send.remote(
+                "ChromiumRL.getCompositorLayers",
+                {"includePaintInfo": True, "includeTransforms": False},
+                session_id
+            )
+        )
+        signals["compositor_layers"] = result.get("layers", [])
+        signals["total_gpu_memory"] = result.get("totalGPUMemory", 0)
+        signals["pending_texture_uploads"] = result.get("pendingTextureUploads", 0)
+        gpu_kb = signals["total_gpu_memory"] / 1024
+        logger.info(
+            f"[ChromiumRL Pool] Compositor layers: {len(signals['compositor_layers'])} layers, "
+            f"GPU={gpu_kb:.1f}KB"
+        )
+    except Exception as e:
+        errors.append(f"Compositor layers failed: {e}")
+        logger.debug(f"[ChromiumRL Pool] Compositor layers not available: {e}")
+
+    # Summary log
+    logger.info(
+        f"[ChromiumRL Pool] Signal collection complete: "
+        f"touch={len(signals['touch_traces'])}, "
+        f"layout={len(signals['layout_elements'])}, "
+        f"cls={len(signals['cls_entries'])}, "
+        f"compositor={len(signals['compositor_layers'])}"
+    )
+
+    # If strict mode and any errors, raise exception
+    if strict and errors:
+        error_msg = f"ChromiumRL signal collection failed: {'; '.join(errors)}"
+        logger.error(error_msg)
+        raise ChromiumRLSignalCollectionError(error_msg)
+
+    return signals

@@ -11,6 +11,13 @@ import logging
 import aiohttp
 from typing import Any, Dict, Optional, Callable
 
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import Any, Dict, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import AsyncIterator
+
 logger = logging.getLogger(__name__)
 
 
@@ -40,6 +47,7 @@ class CDPClient:
         reconnect_attempts: int = 3,
         use_browser_websocket: bool = False,
         target_filter: Optional[Callable[[Dict], bool]] = None,
+        use_browser_websocket: bool = True,
     ):
         self.ws_url = ws_url
         self.ws: Optional[aiohttp.ClientWebSocketResponse] = None
@@ -201,6 +209,83 @@ class CDPClient:
 
         except Exception as e:
             logger.warning(f"Tab cleanup failed: {e}")
+            return False
+
+    # ============================================
+    # BrowserContext Methods (for parallel rollouts)
+    # ============================================
+
+    async def create_browser_context(self) -> str:
+        """
+        Create isolated browser context (like incognito).
+
+        Each context has separate:
+        - Cookies
+        - localStorage / IndexedDB
+        - Cache storage
+        - Network socket pool (NetworkContext)
+
+        Returns:
+            browserContextId string
+        """
+        result = await self.send("Target.createBrowserContext", {
+            "disposeOnDetach": True,
+        })
+        context_id = result.get("browserContextId")
+        logger.info(f"Created BrowserContext: {context_id}")
+        return context_id
+
+    async def dispose_browser_context(self, context_id: str) -> bool:
+        """Dispose browser context and all its tabs."""
+        try:
+            await self.send("Target.disposeBrowserContext", {
+                "browserContextId": context_id,
+            })
+            logger.info(f"Disposed BrowserContext: {context_id}")
+            return True
+        except Exception as e:
+            logger.warning(f"Failed to dispose BrowserContext {context_id}: {e}")
+            return False
+
+    async def create_target_in_context(
+        self,
+        url: str,
+        context_id: str,
+    ) -> tuple[str, str]:
+        """
+        Create a new tab in a specific browser context.
+
+        Returns:
+            Tuple of (targetId, sessionId)
+        """
+        # Create target in context
+        result = await self.send("Target.createTarget", {
+            "url": url,
+            "browserContextId": context_id,
+        })
+        target_id = result.get("targetId")
+
+        # Attach to target to get sessionId for routing
+        attach_result = await self.send("Target.attachToTarget", {
+            "targetId": target_id,
+            "flatten": True,  # Required for sessionId routing
+        })
+        session_id = attach_result.get("sessionId")
+
+        # Enable required domains for this session
+        await self.send("Page.enable", session_id=session_id)
+        await self.send("DOM.enable", session_id=session_id)
+        await self.send("Runtime.enable", session_id=session_id)
+
+        return target_id, session_id
+
+    async def close_target(self, target_id: str) -> bool:
+        """Close a specific target/tab."""
+        try:
+            result = await self.send("Target.closeTarget", {"targetId": target_id})
+            return result.get("success", False)
+        except Exception as e:
+            logger.warning(f"Failed to close target {target_id}: {e}")
             return False
 
     async def connect(self):
@@ -1030,6 +1115,46 @@ class CDPClient:
             session_id=session_id,
         )
         return result
+    # ============================================
+    # RolloutContext for Parallel Rollouts
+    # ============================================
+
+    @asynccontextmanager
+    async def rollout_context(
+        self, url: str = "about:blank"
+    ) -> "AsyncIterator[RolloutContext]":
+        """
+        Context manager for isolated rollout.
+
+        Creates an isolated BrowserContext with its own tab, enabling parallel
+        rollouts without state pollution between them.
+
+        Usage:
+            async with cdp.rollout_context("http://task.example.com") as ctx:
+                await ctx.set_desktop_mode()
+                screenshot = await ctx.capture_screenshot()
+            # Automatically cleaned up
+
+        Args:
+            url: Initial URL to navigate to (default: about:blank)
+
+        Yields:
+            RolloutContext with isolated browser state
+        """
+        context_id = await self.create_browser_context()
+        target_id, session_id = await self.create_target_in_context(url, context_id)
+
+        ctx = RolloutContext(
+            context_id=context_id,
+            target_id=target_id,
+            session_id=session_id,
+            cdp=self,
+        )
+
+        try:
+            yield ctx
+        finally:
+            await ctx.close()
 
     async def __aenter__(self):
         await self.connect()
@@ -1037,3 +1162,64 @@ class CDPClient:
 
     async def __aexit__(self, *args):
         await self.close()
+
+
+@dataclass
+class RolloutContext:
+    """
+    Encapsulates an isolated rollout environment.
+
+    Each RolloutContext has its own BrowserContext (like incognito) with
+    separate cookies, localStorage, cache, and network sockets. This enables
+    parallel rollouts without state pollution.
+
+    Created via CDPClient.rollout_context() context manager:
+        async with cdp.rollout_context("http://task.example.com") as ctx:
+            await ctx.set_desktop_mode()
+            screenshot = await ctx.capture_screenshot()
+        # Automatically cleaned up
+    """
+
+    context_id: str
+    target_id: str
+    session_id: str
+    cdp: CDPClient
+
+    async def navigate(self, url: str, wait_time: float = 3.0) -> None:
+        """Navigate to URL in this context's tab."""
+        await self.cdp.navigate(url, wait_time, session_id=self.session_id)
+
+    async def capture_screenshot(self, format: str = "png") -> str:
+        """Capture screenshot from this context's tab."""
+        return await self.cdp.capture_screenshot(format, session_id=self.session_id)
+
+    async def evaluate(self, expression: str) -> Dict:
+        """Evaluate JavaScript in this context's tab."""
+        return await self.cdp.evaluate(expression, session_id=self.session_id)
+
+    async def set_desktop_mode(
+        self,
+        width: int = 1280,
+        height: int = 720,
+        device_scale_factor: float = 1.0,
+        mobile: bool = False,
+        user_agent: str = None,
+    ) -> None:
+        """Set desktop viewport in this context's tab."""
+        await self.cdp.set_desktop_mode(
+            width=width,
+            height=height,
+            device_scale_factor=device_scale_factor,
+            mobile=mobile,
+            user_agent=user_agent,
+            session_id=self.session_id,
+        )
+
+    async def get_document(self, depth: int = -1) -> Dict:
+        """Get DOM document from this context's tab."""
+        return await self.cdp.get_document(depth, session_id=self.session_id)
+
+    async def close(self) -> None:
+        """Close this context's tab and dispose the browser context."""
+        await self.cdp.close_target(self.target_id)
+        await self.cdp.dispose_browser_context(self.context_id)

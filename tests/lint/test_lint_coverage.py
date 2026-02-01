@@ -23,8 +23,11 @@ LINT_EQUIVALENTS = {
     # Tinker unit tests have lint equivalents
     "tests/tinker/test_dataset.py",
     "tests/tinker/test_renderer.py",
-    "tests/tinker/test_types.py",    "tests/docusaurus_lint/test_docusaurus_rules.py",
-
+    "tests/tinker/test_types.py",
+    "tests/tinker/test_hard_task_biasing.py",
+    "tests/docusaurus_lint/test_docusaurus_rules.py",
+    # Rewards unit tests
+    "tests/rewards/test_rubric_evaluator.py",
 }
 
 
@@ -50,8 +53,13 @@ RUNTIME_ONLY = {
     "tests/rollout/test_ray_integration.py",
     "tests/rollout/test_env_reset.py",
     "tests/rollout/test_cdp_isolation.py",
+    "tests/rollout/test_action_repetition.py",
     "tests/openhands/test_reward_collector.py",
     "tests/openhands/test_workspace_setup.py",
+    # CDP/Browser tests require Ray/Docker
+    "tests/test_cdp_browser_context.py",
+    "tests/test_cdp_pool.py",
+    "tests/test_clip_server.py",
 }
 
 

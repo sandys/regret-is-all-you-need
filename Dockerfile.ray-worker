@@ -76,6 +76,21 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --system open-clip-torch pytesseract wandb tensorboard
 
+# Pre-download tokenizer to bake into image (saves ~10s per run)
+RUN python -c "from transformers import AutoTokenizer; \
+    print('Downloading Qwen tokenizer...'); \
+    AutoTokenizer.from_pretrained('Qwen/Qwen3-4B-Instruct-2507'); \
+    print('Tokenizer cached successfully!')"
+
+# Pre-download CLIP model for ground truth evaluation (fixes permission errors)
+RUN python -c "import open_clip; \
+    print('Downloading CLIP model for ground truth...'); \
+    open_clip.create_model_and_transforms('ViT-B-32', pretrained='openai'); \
+    print('CLIP model cached successfully!')"
+
+# Fix permissions on huggingface cache so ray user can access it
+RUN chown -R ray:users /home/ray/.cache || chown -R ray /home/ray/.cache
+
 # Create microagents directory required by OpenHands
 RUN mkdir -p /home/ray/anaconda3/lib/python3.12/site-packages/microagents && \
     touch /home/ray/anaconda3/lib/python3.12/site-packages/microagents/.keep && \

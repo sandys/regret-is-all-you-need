@@ -146,7 +146,7 @@ Examples:
         "--policy",
         type=str,
         choices=["tinker", "stub"],
-        default="stub",
+        default="tinker",
         help="Policy backend: tinker (real API) or stub (mock for testing)",
     )
 

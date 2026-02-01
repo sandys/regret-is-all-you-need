@@ -301,11 +301,11 @@ if [[ "$USING_STUB" != "true" ]]; then
     log_info "Starting CLIP server (this may take a moment on first run)..."
     docker compose -f docker-compose.ray.yml --profile standalone up -d clip-server
 
-    # Wait for clip-server to be healthy
+    # Wait for clip-server to be healthy (use Ray client protocol for cross-container)
     log_info "Waiting for CLIP server to be ready..."
     for i in {1..60}; do
         if docker compose -f docker-compose.ray.yml --profile standalone exec -T clip-server \
-            python -c "import ray; ray.init(address='ray-head:6379', namespace='w8rl', ignore_reinit_error=True); ray.get_actor('clip_server', namespace='w8rl')" >/dev/null 2>&1; then
+            python -c "import ray; ray.init(address='ray://ray-head:10001', namespace='w8rl', ignore_reinit_error=True); ray.get_actor('clip_server', namespace='w8rl')" >/dev/null 2>&1; then
             log_info "CLIP server is ready"
             break
         fi

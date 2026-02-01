@@ -55,6 +55,12 @@ from ..rewards.design2code_eval import (
     compare_metrics,
     check_design2code_image,
 )
+from ..rewards.rubric_evaluator import (
+    RubricEvaluation,
+    RubricEvaluator,
+    compute_rubric_reward,
+)
+from ..rewards.rubric_generator import Rubric
 from ..browser.cdp_client import CDPClient, CDPConnectionError
 
 logger = logging.getLogger(__name__)
@@ -95,6 +101,9 @@ class RewardBundle:
     # Official Design2Code evaluation metrics (optional)
     design2code_official: Optional[Design2CodeMetrics] = None
 
+    # Rubric-based partial credit evaluation (SWE-bench dense reward signal)
+    rubric_evaluation: Optional[RubricEvaluation] = None
+
     # Task type
     is_design2code_task: bool = False
 
@@ -123,12 +132,27 @@ class RewardBundle:
         return self.test_result.fail_to_pass_rate
 
     @property
+    def rubric_partial_credit(self) -> float:
+        """Rubric partial credit score (0.0 - 1.0)."""
+        if self.rubric_evaluation is None:
+            return 0.0
+        return self.rubric_evaluation.partial_credit
+
+    @property
     def combined(self) -> float:
         """
         Weighted combination of all rewards.
 
-        For SWE-bench tasks:
-        - Test passed: 40% (PRIMARY - ground truth)
+        For SWE-bench tasks (with test results available):
+        - Test passed: 30% (PRIMARY - ground truth)
+        - Rubric partial credit: 15% (dense signal)
+        - Patch similarity: 15%
+        - Semantic: 15%
+        - ChromiumRL: 15%
+        - Visual: 10%
+
+        For SWE-bench tasks (no test results - execution-free):
+        - Rubric partial credit: 40% (primary signal when tests unavailable)
         - Patch similarity: 20%
         - Semantic: 15%
         - ChromiumRL: 15%
@@ -139,6 +163,10 @@ class RewardBundle:
         - Visual: 20%
         - Semantic: 20%
         - ChromiumRL: 20%
+
+        Research basis (SWE-RM, Dec 2025):
+        - Execution-free reward models can improve accuracy by +10%
+        - Rubric-based evaluation provides dense partial credit
         """
         if not self.is_valid():
             return 0.0
@@ -162,15 +190,29 @@ class RewardBundle:
             semantic_val = self.semantic.total if self.semantic else 0.0
             chromiumrl_val = self.chromiumrl.total if self.chromiumrl else 0.0
             patch_val = self.patch_similarity or 0.0
-            test_val = 1.0 if self.is_resolved else self.test_pass_rate
+            rubric_val = self.rubric_partial_credit
 
-            combined = (
-                0.10 * visual_val +
-                0.15 * semantic_val +
-                0.15 * chromiumrl_val +
-                0.20 * patch_val +
-                0.40 * test_val
-            )
+            # Adaptive weighting based on test availability
+            if self.test_result is not None:
+                # Tests available: full weighting with rubric as auxiliary signal
+                test_val = 1.0 if self.is_resolved else self.test_pass_rate
+                combined = (
+                    0.10 * visual_val +
+                    0.15 * semantic_val +
+                    0.15 * chromiumrl_val +
+                    0.15 * patch_val +
+                    0.15 * rubric_val +
+                    0.30 * test_val
+                )
+            else:
+                # Execution-free mode: rubric is primary signal
+                combined = (
+                    0.10 * visual_val +
+                    0.15 * semantic_val +
+                    0.15 * chromiumrl_val +
+                    0.20 * patch_val +
+                    0.40 * rubric_val
+                )
 
         return combined
 
@@ -326,6 +368,10 @@ class RewardBundle:
         if self.is_design2code_task and self.design2code_official:
             result["design2code_official"] = self.design2code_official.to_dict()
 
+        # Add rubric evaluation for SWE-bench tasks
+        if not self.is_design2code_task and self.rubric_evaluation:
+            result["rewards"]["rubric"] = self.rubric_evaluation.to_dict()
+
         return result
 
     def print_report(self) -> str:
@@ -415,6 +461,20 @@ class RewardBundle:
             else:
                 lines.append("[FAIL] Patch Similarity:        MISSING")
 
+            # Rubric evaluation (partial credit)
+            if self.rubric_evaluation is not None:
+                if self.rubric_evaluation.error:
+                    lines.append(f"[WARN] Rubric Evaluation:       ERROR - {self.rubric_evaluation.error}")
+                else:
+                    n_satisfied = sum(1 for f in self.rubric_evaluation.fact_evaluations if f.satisfied)
+                    n_total = len(self.rubric_evaluation.fact_evaluations)
+                    lines.append(f"[OK] Rubric Evaluation:")
+                    lines.append(f"      facts satisfied:       {n_satisfied}/{n_total}")
+                    lines.append(f"      partial_credit:        {self.rubric_evaluation.partial_credit:.4f}")
+                    lines.append(f"      is_complete:           {self.rubric_evaluation.is_complete}")
+            else:
+                lines.append("[N/A] Rubric Evaluation:        (not computed)")
+
             # Test
             if self.test_result is not None:
                 status = "TRUE" if self.test_result.is_resolved else "FALSE"
@@ -458,6 +518,7 @@ class RewardCollector:
         android_container_name: str = "android-world",
         emulator_warmup_seconds: int = 60,
         skip_visual: bool = False,
+        enable_rubric_eval: bool = True,
     ):
         """
         Initialize reward collector.
@@ -468,12 +529,14 @@ class RewardCollector:
             android_container_name: Name of Android emulator container
             emulator_warmup_seconds: Time to wait after emulator restart
             skip_visual: Skip visual/semantic/chromiumrl rewards (no Android needed)
+            enable_rubric_eval: Enable rubric-based partial credit evaluation
         """
         self.cdp_url = cdp_url
         self.docker_network = docker_network
         self.android_container_name = android_container_name
         self.emulator_warmup_seconds = emulator_warmup_seconds
         self.skip_visual = skip_visual
+        self.enable_rubric_eval = enable_rubric_eval
 
         # Docker client
         self.docker_client = docker.from_env()
@@ -481,9 +544,13 @@ class RewardCollector:
         # CDP client (initialized lazily)
         self._cdp: Optional[CDPClient] = None
 
+        # Rubric evaluator (initialized lazily)
+        self._rubric_evaluator: Optional[RubricEvaluator] = None
+
         logger.info(
             f"RewardCollector initialized: cdp={cdp_url}, "
-            f"android={android_container_name}, skip_visual={skip_visual}"
+            f"android={android_container_name}, skip_visual={skip_visual}, "
+            f"rubric_eval={enable_rubric_eval}"
         )
 
     async def collect(
@@ -501,9 +568,10 @@ class RewardCollector:
         attempt: int = 1,
         temperature: float = 0.0,
         test_patch: Optional[str] = None,
+        rubric: Optional[Rubric] = None,
     ) -> RewardBundle:
         """
-        Collect all 5 rewards for a patch.
+        Collect all rewards for a patch.
 
         CRITICAL: This method restarts the Android emulator (MANDATORY per CLAUDE.md).
 
@@ -521,9 +589,10 @@ class RewardCollector:
             temperature: LLM temperature used (for logging)
             test_patch: SWE-bench test patch that adds FAIL_TO_PASS test cases.
                        CRITICAL: Without this, tests don't exist and will falsely pass!
+            rubric: Optional Rubric for partial credit evaluation
 
         Returns:
-            RewardBundle with all 5 rewards
+            RewardBundle with all rewards including rubric partial credit
         """
         start_time = time.time()
         bundle = RewardBundle(
@@ -549,7 +618,7 @@ class RewardCollector:
             self._log_test_details(bundle.test_result, instance_id, attempt)
 
             # 2. Compute patch similarity (doesn't need emulator)
-            logger.info("Step 2/5: Computing patch similarity...")
+            logger.info("Step 2/6: Computing patch similarity...")
             bundle.patch_similarity = await self._collect_patch_reward(
                 agent_patch=patch,
                 gold_patch=gold_patch,
@@ -557,21 +626,36 @@ class RewardCollector:
                 attempt=attempt,
             )
 
-            # 3-5. Visual rewards (skip if --skip-visual)
+            # 3. Rubric evaluation (doesn't need emulator)
+            if self.enable_rubric_eval and rubric is not None:
+                logger.info("Step 3/6: Evaluating rubric partial credit...")
+                bundle.rubric_evaluation = await self._collect_rubric_reward(
+                    rubric=rubric,
+                    agent_patch=patch,
+                    problem_statement=problem_statement,
+                    test_output=bundle.test_result.raw_output if bundle.test_result else None,
+                )
+                logger.info(
+                    f"Rubric partial credit: {bundle.rubric_partial_credit:.4f}"
+                )
+            else:
+                logger.info("Step 3/6: Skipping rubric evaluation (not enabled or no rubric)")
+
+            # 4-6. Visual rewards (skip if --skip-visual)
             if self.skip_visual:
-                logger.info("Step 3/5: Skipping Android emulator restart (--skip-visual)")
-                logger.info("Step 4/5: Skipping visual rewards (--skip-visual)")
-                logger.info("Step 5/5: Skipping ChromiumRL (--skip-visual)")
+                logger.info("Step 4/6: Skipping Android emulator restart (--skip-visual)")
+                logger.info("Step 5/6: Skipping visual rewards (--skip-visual)")
+                logger.info("Step 6/6: Skipping ChromiumRL (--skip-visual)")
                 # Leave visual rewards as None to indicate "not applicable"
                 # NEVER use placeholder values like 0.0 - per CLAUDE.md rules
                 # bundle.visual, bundle.semantic, bundle.chromiumrl remain None
             else:
-                # 3. Restart Android emulator (MANDATORY per CLAUDE.md)
-                logger.info("Step 3/5: Restarting Android emulator...")
+                # 4. Restart Android emulator (MANDATORY per CLAUDE.md)
+                logger.info("Step 4/6: Restarting Android emulator...")
                 await self._restart_android_emulator()
 
-                # 4. Setup CDP and task container, collect visual/semantic/chromiumrl
-                logger.info("Step 4/5: Setting up CDP and task container...")
+                # 5. Setup CDP and task container, collect visual/semantic/chromiumrl
+                logger.info("Step 5/6: Setting up CDP and task container...")
                 visual, semantic, chromiumrl = await self._collect_visual_rewards(
                     instance_id=instance_id,
                     patch=patch,
@@ -710,6 +794,58 @@ class RewardCollector:
         except Exception as e:
             patch_logger.error(f"Patch similarity computation failed: {e}")
             return 0.0
+
+    async def _collect_rubric_reward(
+        self,
+        rubric: Rubric,
+        agent_patch: str,
+        problem_statement: str,
+        test_output: str | None = None,
+    ) -> RubricEvaluation:
+        """
+        Evaluate rubric facts against agent's patch.
+
+        Uses LLM-based evaluation to provide partial credit.
+
+        Args:
+            rubric: Rubric with facts to evaluate
+            agent_patch: Git diff of agent's patch
+            problem_statement: Task description
+            test_output: Optional test execution output
+
+        Returns:
+            RubricEvaluation with fact-by-fact results
+        """
+        # Lazy initialize evaluator
+        if self._rubric_evaluator is None:
+            self._rubric_evaluator = RubricEvaluator()
+
+        try:
+            evaluation = await self._rubric_evaluator.evaluate_facts(
+                rubric=rubric,
+                agent_patch=agent_patch,
+                problem_statement=problem_statement,
+                test_output=test_output,
+            )
+
+            # Log detailed rubric evaluation
+            logger.info("=" * 80)
+            logger.info(f"RUBRIC EVALUATION REPORT - {rubric.task_id}")
+            logger.info("=" * 80)
+            for fact_eval in evaluation.fact_evaluations:
+                status = "OK" if fact_eval.satisfied else "FAIL"
+                logger.info(
+                    f"[{status}] {fact_eval.fact_id}: {fact_eval.reasoning} "
+                    f"(confidence: {fact_eval.confidence:.2f})"
+                )
+            logger.info(f"Partial credit: {evaluation.partial_credit:.4f}")
+            logger.info("=" * 80)
+
+            return evaluation
+
+        except Exception as e:
+            logger.error(f"Rubric evaluation failed: {e}")
+            return RubricEvaluation(task_id=rubric.task_id, error=str(e))
 
     async def _collect_visual_rewards(
         self,

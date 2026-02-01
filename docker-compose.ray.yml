@@ -69,6 +69,9 @@ services:
       - WANDB_API_KEY=${WANDB_API_KEY:-}
       - CDP_URL=${CDP_URL:-ws://android-sidecar-0:9224}
       - ANDROID_CONTAINER=${ANDROID_CONTAINER:-android-sidecar-0}
+      - TINKER_API_KEY=${TINKER_API_KEY}
+      - CDP_URL=ws://android-sidecar-0:9224
+      - ANDROID_CONTAINER=android-sidecar-0
       # Host project directory for sibling container volume mounts
       - HOST_PROJECT_DIR=${PWD}
     # NOTE: Ray head does NOT depend on android-sidecar-0
@@ -229,6 +232,7 @@ services:
       - DOCKER_BUILDKIT=1
       - PYTHONPATH=/home/ray/app
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
+      - TINKER_API_KEY=${TINKER_API_KEY}
       # Host project directory for sibling container mounts
       - HOST_PROJECT_DIR=${PWD}
     networks:
@@ -268,6 +272,7 @@ services:
       - DOCKER_BUILDKIT=1
       - PYTHONPATH=/home/ray/app
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
+      - TINKER_API_KEY=${TINKER_API_KEY}
       # Host project directory for sibling container mounts
       - HOST_PROJECT_DIR=${PWD}
     networks:
@@ -342,7 +347,7 @@ services:
       - CDP_PORT=9224
       - CDP_SOCKET_NAME=wootzapp_world_devtools
       - EMULATOR_SNAPSHOT_ENABLE=${EMULATOR_SNAPSHOT_ENABLE:-1}
-      - EMULATOR_SNAPSHOT_NAME=${EMULATOR_SNAPSHOT_NAME:-w8rl_clean}
+      - EMULATOR_SNAPSHOT_NAME=${EMULATOR_SNAPSHOT_NAME:-w8rl_golden}
       - EMULATOR_REHYDRATE_AVD=${EMULATOR_REHYDRATE_AVD:-1}
       - EMULATOR_WIPE_DATA=${EMULATOR_WIPE_DATA:-0}
       - ANDROID_AVD_HOME=/root/.android/avd

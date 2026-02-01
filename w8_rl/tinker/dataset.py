@@ -7,7 +7,7 @@ Provides batch creation and GRPO group management for Design2Code tasks.
 import logging
 import random
 import uuid
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Optional
 
 from w8_rl.tinker.env_adapter import TinkerEnvAdapter
 from w8_rl.tinker.renderer import W8RLRenderer
@@ -28,19 +28,23 @@ class W8RLEnvGroupBuilder:
     for the same task.
 
     Key design decisions:
-    1. Each adapter wraps its own EnvActor (no pooling)
-    2. EnvActors are created fresh per env (not reused)
-    3. Unique actor names include UUID to avoid collisions
-    4. This differs from SkyRL which reuses EnvActors via reset_external()
+    1. Each adapter wraps its own EnvActor
+    2. When cdp_pool_handle is provided, EnvActors share a CDPPool
+       instead of creating individual CDPClients (fixes connection contention)
+    3. When clip_server_handle is provided, EnvActors share a CLIPServer
+       instead of loading CLIP model per actor (fixes 80s overhead per batch)
+    4. Unique actor names include UUID to avoid collisions
     """
 
     def __init__(
         self,
         task_id: str,
-        task_payload: Dict[str, Any],
+        task_payload: dict[str, Any],
         renderer: W8RLRenderer,
         group_size: int = 4,
         max_tokens: int = 2048,
+        cdp_pool_handle: Optional["ray.actor.ActorHandle"] = None,
+        clip_server_handle: Optional["ray.actor.ActorHandle"] = None,
     ):
         """
         Initialize the builder.
@@ -51,14 +55,18 @@ class W8RLEnvGroupBuilder:
             renderer: Shared W8RLRenderer for token conversion
             group_size: Number of environments to create (GRPO K)
             max_tokens: Max tokens for action generation
+            cdp_pool_handle: Optional shared CDPPool for BrowserContext isolation
+            clip_server_handle: Optional shared CLIPServer for CLIP similarity
         """
         self.task_id = task_id
         self.task_payload = task_payload
         self.renderer = renderer
         self.group_size = group_size
         self.max_tokens = max_tokens
+        self._cdp_pool_handle = cdp_pool_handle
+        self._clip_server_handle = clip_server_handle
 
-    def make_envs(self) -> List[TinkerEnvAdapter]:
+    def make_envs(self) -> list[TinkerEnvAdapter]:
         """
         Create group_size independent environments for same task.
 
@@ -91,6 +99,11 @@ class W8RLEnvGroupBuilder:
         IMPORTANT: Must use EnvActor (Ray actor), NOT EnvActorBase.
         EnvActorBase is not a Ray actor and will crash if .remote() is called.
 
+        When cdp_pool_handle is provided:
+        - EnvActor uses BrowserContext isolation via the pool
+        - Much faster init (~2s vs 25-57s)
+        - No connection contention between actors
+
         Returns:
             Ray actor handle for EnvActor
         """
@@ -100,6 +113,11 @@ class W8RLEnvGroupBuilder:
         from w8_rl.rollout.config import RolloutConfig
         import os
 
+        import ray
+
+        from w8_rl.rollout.config import RolloutConfig
+        from w8_rl.rollout.env_actor import EnvActor
+
         # Include UUID to avoid naming collisions in GRPO groups
         actor_name = f"tinker-env-{self.task_id}-{uuid.uuid4().hex[:8]}"
 
@@ -107,6 +125,11 @@ class W8RLEnvGroupBuilder:
         config = RolloutConfig()
         config.cdp_url = os.environ.get("CDP_URL", config.cdp_url)
         config.adb_host = os.environ.get("ADB_HOST", config.adb_host)
+
+        # Skip ADB reset if environment says so (for when ADB isn't available)
+        skip_adb = os.environ.get("SKIP_ADB_RESET", "").lower() in ("1", "true", "yes")
+        if skip_adb:
+            config.skip_adb_reset = True
 
         # Unique env_id to avoid collisions in screenshots/metrics
         env_id = uuid.uuid4().int & 0x7FFFFFFF
@@ -128,7 +151,7 @@ class W8RLEnvGroupBuilder:
         ray.get(actor.boot.remote())
         return actor
 
-    def compute_group_rewards(self, trajectories: List[Trajectory]) -> List[float]:
+    def compute_group_rewards(self, trajectories: list[Trajectory]) -> list[float]:
         """
         Compute final rewards for GRPO ranking.
 
@@ -147,7 +170,7 @@ class W8RLEnvGroupBuilder:
             rewards.append(total)
         return rewards
 
-    def logging_tags(self) -> List[str]:
+    def logging_tags(self) -> list[str]:
         """
         Get logging tags for this group.
 
@@ -163,17 +186,38 @@ class W8RLRLDataset:
 
     Yields batches of EnvGroupBuilders for training iterations.
     Each batch contains multiple tasks, each with multiple rollouts (GRPO).
+
+    Supports shared resource mode via cdp_pool_handle and clip_server_handle:
+    - CDPPool: Single WebSocket + BrowserContext isolation (fixes contention)
+    - CLIPServer: Single CLIP model serving all actors (fixes 80s overhead)
+
+    Supports difficulty-based filtering:
+    - min_difficulty: Minimum fact count to include
+    - max_difficulty: Maximum fact count to include
+    - Uses rubric.json difficulty field (generated by generate_rubrics.py)
+
+    Supports hard task biasing (WebGym research):
+    - hard_task_bias: Fraction of hard tasks per batch (default 0.7)
+    - hard_threshold: Difficulty threshold for "hard" classification (default 5)
+    - weighted_sampling: Enable difficulty-weighted sampling (default True)
     """
 
     def __init__(
         self,
-        tasks: List[Dict[str, Any]],
+        tasks: list[dict[str, Any]],
         renderer: W8RLRenderer,
         group_size: int = 4,
         batch_size: int = 8,
         max_tokens: int = 2048,
         shuffle: bool = True,
-        seed: Optional[int] = None,
+        seed: int | None = None,
+        cdp_pool_handle: Optional["ray.actor.ActorHandle"] = None,
+        clip_server_handle: Optional["ray.actor.ActorHandle"] = None,
+        min_difficulty: int | None = None,
+        max_difficulty: int | None = None,
+        hard_task_bias: float = 0.7,
+        hard_threshold: int = 5,
+        weighted_sampling: bool = True,
     ):
         """
         Initialize the dataset.
@@ -184,28 +228,106 @@ class W8RLRLDataset:
             group_size: GRPO K (environments per task)
             batch_size: Tasks per batch
             max_tokens: Max tokens for action generation
-            shuffle: Whether to shuffle tasks
+            shuffle: Whether to shuffle tasks (recommended: True for uniform sampling)
             seed: Random seed for shuffling
+            cdp_pool_handle: Optional shared CDPPool for BrowserContext isolation
+            clip_server_handle: Optional shared CLIPServer for CLIP similarity
+            min_difficulty: Minimum difficulty (fact count) to include
+            max_difficulty: Maximum difficulty (fact count) to include
+            hard_task_bias: Fraction of hard tasks per batch (0.0-1.0, default 0.7)
+                           Based on WebGym research showing 70% hard, 30% easy outperforms uniform
+            hard_threshold: Difficulty threshold for "hard" classification (default 5)
+            weighted_sampling: Enable difficulty-weighted sampling (default True)
         """
         self.tasks = list(tasks)  # Copy to avoid modifying original
         self.renderer = renderer
         self.group_size = group_size
         self.batch_size = batch_size
         self.max_tokens = max_tokens
+        self._cdp_pool_handle = cdp_pool_handle
+        self._clip_server_handle = clip_server_handle
+        self.hard_task_bias = hard_task_bias
+        self.hard_threshold = hard_threshold
+        self.weighted_sampling = weighted_sampling
+        self._seed = seed
+        self._rng = random.Random(seed)
 
+        # Filter by difficulty if specified
+        original_count = len(self.tasks)
+        if min_difficulty is not None or max_difficulty is not None:
+            self.tasks = self._filter_by_difficulty(
+                self.tasks, min_difficulty, max_difficulty
+            )
+            logger.info(
+                f"W8RLRLDataset: Filtered {original_count} -> {len(self.tasks)} tasks "
+                f"(difficulty {min_difficulty or 0}-{max_difficulty or 'inf'})"
+            )
+
+        # Split tasks into easy and hard buckets for weighted sampling
+        self._easy_tasks: list[dict[str, Any]] = []
+        self._hard_tasks: list[dict[str, Any]] = []
+        for task in self.tasks:
+            difficulty = task.get("difficulty", 0)
+            if difficulty >= hard_threshold:
+                self._hard_tasks.append(task)
+            else:
+                self._easy_tasks.append(task)
+
+        # Shuffle buckets
         if shuffle:
-            if seed is not None:
-                random.seed(seed)
-            random.shuffle(self.tasks)
+            self._rng.shuffle(self._easy_tasks)
+            self._rng.shuffle(self._hard_tasks)
+            self._rng.shuffle(self.tasks)
 
+        pool_mode = "enabled" if cdp_pool_handle else "disabled"
+        clip_mode = "enabled" if clip_server_handle else "disabled"
+        sampling_mode = f"weighted ({hard_task_bias:.0%} hard)" if weighted_sampling else "uniform"
         logger.info(
-            f"W8RLRLDataset: {len(self.tasks)} tasks, "
-            f"batch_size={batch_size}, group_size={group_size}"
+            f"W8RLRLDataset: {len(self.tasks)} tasks "
+            f"({len(self._easy_tasks)} easy, {len(self._hard_tasks)} hard), "
+            f"batch_size={batch_size}, group_size={group_size}, "
+            f"sampling={sampling_mode}, "
+            f"cdp_pool={pool_mode}, clip_server={clip_mode}"
         )
 
-    def get_batch(self, i_batch: int) -> List[W8RLEnvGroupBuilder]:
+    @staticmethod
+    def _filter_by_difficulty(
+        tasks: list[dict[str, Any]],
+        min_difficulty: int | None,
+        max_difficulty: int | None,
+    ) -> list[dict[str, Any]]:
+        """
+        Filter tasks by difficulty (fact count from rubric).
+
+        Tasks without difficulty field are included (difficulty=0).
+
+        Args:
+            tasks: List of task payloads
+            min_difficulty: Minimum difficulty to include (inclusive)
+            max_difficulty: Maximum difficulty to include (inclusive)
+
+        Returns:
+            Filtered list of tasks
+        """
+        filtered = []
+        for task in tasks:
+            difficulty = task.get("difficulty", 0)
+            if min_difficulty is not None and difficulty < min_difficulty:
+                continue
+            if max_difficulty is not None and difficulty > max_difficulty:
+                continue
+            filtered.append(task)
+        return filtered
+
+    def get_batch(self, i_batch: int) -> list[W8RLEnvGroupBuilder]:
         """
         Get batch of EnvGroupBuilders for iteration i_batch.
+
+        When weighted_sampling is enabled, uses hard task biasing:
+        - 70% of batch comes from hard tasks (difficulty >= hard_threshold)
+        - 30% of batch comes from easy tasks (difficulty < hard_threshold)
+
+        Based on WebGym research showing hard task biasing outperforms uniform sampling.
 
         Args:
             i_batch: Batch index (wraps around if needed)
@@ -216,16 +338,12 @@ class W8RLRLDataset:
         if not self.tasks:
             return []
 
-        # Compute batch indices with wraparound
-        start = (i_batch * self.batch_size) % len(self.tasks)
-        end = start + self.batch_size
-
-        # Handle wraparound
-        if end <= len(self.tasks):
-            batch_tasks = self.tasks[start:end]
+        if self.weighted_sampling and self._hard_tasks and self._easy_tasks:
+            # Weighted sampling: favor hard tasks
+            batch_tasks = self._get_batch_weighted(i_batch)
         else:
-            # Wrap around to beginning
-            batch_tasks = self.tasks[start:] + self.tasks[: end - len(self.tasks)]
+            # Uniform sampling (original behavior)
+            batch_tasks = self._get_batch_uniform(i_batch)
 
         builders = []
         for task in batch_tasks:
@@ -236,13 +354,63 @@ class W8RLRLDataset:
                 renderer=self.renderer,
                 group_size=self.group_size,
                 max_tokens=self.max_tokens,
+                cdp_pool_handle=self._cdp_pool_handle,
+                clip_server_handle=self._clip_server_handle,
             )
             builders.append(builder)
 
+        # Log difficulty distribution for monitoring
+        difficulties = [t.get("difficulty", 0) for t in batch_tasks]
+        n_hard = sum(1 for d in difficulties if d >= self.hard_threshold)
         logger.debug(
-            f"W8RLRLDataset: batch {i_batch}, {len(builders)} tasks"
+            f"W8RLRLDataset: batch {i_batch}, {len(builders)} tasks "
+            f"({n_hard} hard, {len(builders) - n_hard} easy)"
         )
         return builders
+
+    def _get_batch_uniform(self, i_batch: int) -> list[dict[str, Any]]:
+        """Get batch using uniform sampling (original behavior)."""
+        # Compute batch indices with wraparound
+        start = (i_batch * self.batch_size) % len(self.tasks)
+        end = start + self.batch_size
+
+        # Handle wraparound
+        if end <= len(self.tasks):
+            return self.tasks[start:end]
+        else:
+            # Wrap around to beginning
+            return self.tasks[start:] + self.tasks[: end - len(self.tasks)]
+
+    def _get_batch_weighted(self, i_batch: int) -> list[dict[str, Any]]:
+        """
+        Get batch using hard task biasing (WebGym research).
+
+        Samples hard_task_bias fraction from hard tasks, rest from easy tasks.
+        Falls back to available tasks if one bucket is exhausted.
+        """
+        batch_tasks = []
+
+        for _ in range(self.batch_size):
+            # Decide whether to sample hard or easy
+            if self._rng.random() < self.hard_task_bias:
+                # Sample from hard tasks
+                if self._hard_tasks:
+                    task = self._rng.choice(self._hard_tasks)
+                elif self._easy_tasks:
+                    task = self._rng.choice(self._easy_tasks)
+                else:
+                    continue
+            else:
+                # Sample from easy tasks
+                if self._easy_tasks:
+                    task = self._rng.choice(self._easy_tasks)
+                elif self._hard_tasks:
+                    task = self._rng.choice(self._hard_tasks)
+                else:
+                    continue
+            batch_tasks.append(task)
+
+        return batch_tasks
 
     def __len__(self) -> int:
         """Get number of batches in dataset."""
@@ -258,8 +426,8 @@ class W8RLRLDataset:
 
 def load_design2code_tasks(
     task_dir: str,
-    limit: Optional[int] = None,
-) -> List[Dict[str, Any]]:
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
     """
     Load Design2Code tasks from a directory.
 
@@ -313,6 +481,21 @@ def load_design2code_tasks(
             with open(metadata_path) as f:
                 metadata = json.load(f)
 
+        # Load rubric for difficulty and max_steps if present
+        rubric_path = subdir / "rubric.json"
+        rubric = {}
+        if rubric_path.exists():
+            try:
+                with open(rubric_path) as f:
+                    rubric = json.load(f)
+            except Exception as e:
+                logger.warning(f"Failed to load rubric from {rubric_path}: {e}")
+
+        # Determine difficulty and max_steps
+        # Priority: metadata > rubric > defaults
+        difficulty = metadata.get("difficulty", rubric.get("difficulty", 0))
+        max_steps = metadata.get("max_steps", rubric.get("max_steps", 1))
+
         # Build task payload
         task = {
             "task_type": "design2code",
@@ -327,7 +510,8 @@ def load_design2code_tasks(
             if (subdir / "reference.html").exists()
             else "",
             "task_dir": str(subdir),
-            "max_steps": 1,  # Design2Code is single-step
+            "difficulty": difficulty,
+            "max_steps": max_steps,
         }
         tasks.append(task)
 
@@ -366,11 +550,44 @@ def load_griddly_tasks(
     if not task_path.exists():
         raise FileNotFoundError(f"Task directory not found: {task_dir}")
         
+def load_swebench_tasks(
+    task_dir: str,
+    limit: int | None = None,
+    min_difficulty: int | None = None,
+    max_difficulty: int | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Load SWE-bench tasks from a directory.
+
+    Expected structure (created by prepare_swebench_tasks.py):
+    task_dir/
+    ├── django__django-10554/
+    │   ├── metadata.json
+    │   └── rubric.json
+    ├── django__django-10880/
+    │   └── ...
+    └── ...
+
+    Args:
+        task_dir: Path to tasks directory
+        limit: Max number of tasks to load (None = all)
+        min_difficulty: Minimum difficulty (fact count) to include
+        max_difficulty: Maximum difficulty (fact count) to include
+
+    Returns:
+        List of task payload dicts
+    """
+    import json
+    from pathlib import Path
+
+    task_path = Path(task_dir)
+    if not task_path.exists():
+        raise FileNotFoundError(f"Task directory not found: {task_dir}")
+
     tasks = []
     for subdir in sorted(task_path.iterdir()):
         if not subdir.is_dir():
             continue
-            
         instance_id = subdir.name
         
         # Check if it's a griddly task

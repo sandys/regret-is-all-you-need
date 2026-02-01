@@ -699,21 +699,24 @@ class TestCLIDefaultsMatch:
 
 
 class TestBrowserWebSocket:
-    """Tests for Fix B: CDPClient browser WebSocket mode for per_worker_tabs."""
+    """Tests for CDPClient browser WebSocket mode for BrowserContext isolation."""
 
-    def test_cdp_client_default_is_page_websocket(self):
-        """CDPClient defaults to page-level WebSocket (use_browser_websocket=False)."""
+    def test_cdp_client_default_is_browser_websocket(self):
+        """CDPClient defaults to browser-level WebSocket (use_browser_websocket=True).
+
+        This enables BrowserContext isolation for parallel rollouts.
+        """
         from w8_rl.browser.cdp_client import CDPClient
 
         cdp = CDPClient(ws_url="ws://test:9224")
-        assert cdp._use_browser_websocket is False
+        assert cdp._use_browser_websocket is True
 
-    def test_cdp_client_browser_websocket_can_be_enabled(self):
-        """CDPClient accepts use_browser_websocket=True."""
+    def test_cdp_client_page_websocket_can_be_enabled(self):
+        """CDPClient accepts use_browser_websocket=False for legacy single-tab mode."""
         from w8_rl.browser.cdp_client import CDPClient
 
-        cdp = CDPClient(ws_url="ws://test:9224", use_browser_websocket=True)
-        assert cdp._use_browser_websocket is True
+        cdp = CDPClient(ws_url="ws://test:9224", use_browser_websocket=False)
+        assert cdp._use_browser_websocket is False
 
     @pytest.mark.asyncio
     async def test_env_actor_uses_browser_websocket_for_per_worker_tabs(self):

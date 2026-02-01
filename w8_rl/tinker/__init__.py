@@ -35,56 +35,60 @@ Usage:
             # ... run rollouts with Tinker ...
 """
 
-from w8_rl.tinker.types import (
-    Action,
-    Logprobs,
-    Metrics,
-    Logs,
-    StopCondition,
-    StepResult,
-    TokensWithLogprobs,
-    Transition,
-    Trajectory,
-    TaskPayload,
+from w8_rl.tinker.compat import (
+    MockTinkerClient,
+    StubPolicy,
+    TinkerNotAvailableError,
+    create_model_input,
+    get_tinker_client,
+    load_tokenizer,
 )
 from w8_rl.tinker.config import (
-    TinkerConfig,
     DesignToCodeConfig,
+    TinkerConfig,
 )
-from w8_rl.tinker.ray_utils import (
-    await_ray,
-    await_ray_batch,
-    is_ray_initialized,
-    init_ray_if_needed,
-    DEFAULT_RAY_TIMEOUT_S,
-)
-from w8_rl.tinker.renderer import W8RLRenderer
-from w8_rl.tinker.env_adapter import TinkerEnvAdapter
 from w8_rl.tinker.dataset import (
     W8RLEnvGroupBuilder,
     W8RLRLDataset,
     load_design2code_tasks,
+<<<<<<< HEAD
     load_griddly_tasks,
+=======
+    load_swebench_tasks,
+>>>>>>> 8fcc686 (Fix clip-server Ray connection and real Tinker training)
 )
-from w8_rl.tinker.compat import (
-    TinkerNotAvailableError,
-    get_tinker_client,
-    load_tokenizer,
-    create_model_input,
-    StubPolicy,
-    MockTinkerClient,
+from w8_rl.tinker.env_adapter import TinkerEnvAdapter
+from w8_rl.tinker.ray_utils import (
+    DEFAULT_RAY_TIMEOUT_S,
+    await_ray,
+    await_ray_batch,
+    init_ray_if_needed,
+    is_ray_initialized,
 )
+from w8_rl.tinker.renderer import W8RLRenderer
 from w8_rl.tinker.training import (
-    TrainingDatum,
-    TrainingBatch,
-    TrajectoryWithAdvantage,
     AdamParams,
-    TinkerTrainingClient,
     MockTrainingClient,
-    compute_group_advantages,
-    compute_advantages_flat,
+    TinkerTrainingClient,
+    TrainingBatch,
+    TrainingDatum,
+    TrajectoryWithAdvantage,
     assemble_training_data,
+    compute_advantages_flat,
+    compute_group_advantages,
     compute_training_metrics,
+)
+from w8_rl.tinker.types import (
+    Action,
+    Logprobs,
+    Logs,
+    Metrics,
+    StepResult,
+    StopCondition,
+    TaskPayload,
+    TokensWithLogprobs,
+    Trajectory,
+    Transition,
 )
 
 __all__ = [
@@ -116,6 +120,7 @@ __all__ = [
     # Data loading
     "load_design2code_tasks",
     "load_griddly_tasks",
+    "load_swebench_tasks",
     # Compatibility
     "TinkerNotAvailableError",
     "get_tinker_client",
