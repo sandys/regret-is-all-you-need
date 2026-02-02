@@ -120,7 +120,8 @@ class TinkerEnvAdapter:
                 f"TinkerEnvAdapter {self._task_id} has no EnvActor"
             )
 
-        logger.info(f"TinkerEnvAdapter {self._task_id}: initializing episode")
+        task_type = self._task_payload.get("task_type", "unknown")
+        logger.info(f"TinkerEnvAdapter {self._task_id}: initializing, task_type={task_type}")
 
         # Call EnvActor via await_ray helper (avoids event-loop issues)
         obs_ref, epoch, step_id = await await_ray(

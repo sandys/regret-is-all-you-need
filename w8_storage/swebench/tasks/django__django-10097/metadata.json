@@ -26,5 +26,6 @@
   "curator_notes": "Added validators.tests.URLValidatorTests to original FAIL_TO_PASS suite. The original 438 tests are from SWE-bench, plus URLValidatorTests which tests the actual URLValidator fix.",
   "bug_type": null,
   "fix_complexity": null,
-  "max_steps": 30
+  "max_steps": 30,
+  "task_type": "swe-bench"
 }

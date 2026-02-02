@@ -169,6 +169,98 @@ echo $?  # Must be 0 before proceeding
 
 ---
 
+## CRITICAL: Use Timeouts on All Long-Running Commands
+
+**NEVER run Docker builds or training commands without explicit timeouts.**
+
+```bash
+# CORRECT - Always use timeout:
+timeout 300 docker compose -f docker-compose.ray.yml build ray-worker 2>&1
+
+# CORRECT - For training, use timeout with tee to capture logs:
+timeout 600 ./scripts/train.sh @swebench --num-steps 2 2>&1 | tee /tmp/training.log
+
+# WRONG - No timeout, can hang indefinitely:
+docker compose -f docker-compose.ray.yml build ray-worker
+./scripts/train.sh @swebench --num-steps 10
+```
+
+**Rule:** If a build/command runs longer than 5 minutes without visible progress, STOP and diagnose.
+
+---
+
+## CRITICAL: When Full Build Hangs, Use Incremental Patch
+
+**If `docker compose build` hangs on model downloads or network issues, use a patch Dockerfile.**
+
+The full build re-downloads CLIP models, tokenizers, and dependencies. If it hangs, don't wait - patch the code layer on top of the existing image:
+
+```bash
+# Create a patch Dockerfile:
+cat > /tmp/Dockerfile.patch << 'EOF'
+FROM rollout-ray-worker:latest
+COPY w8_rl/ /home/ray/app/w8_rl/
+EOF
+
+# Build in seconds (not minutes):
+timeout 60 docker build -f /tmp/Dockerfile.patch -t rollout-ray-worker:latest .
+```
+
+**When to use this:**
+- Full build stuck on step "Downloading CLIP model"
+- Full build stuck on "Downloading Qwen tokenizer"
+- Network issues causing pip/uv to timeout
+- Any build that hasn't progressed in 2+ minutes
+
+**Past Mistake (2026-02-02):** Waited 45+ minutes for builds that were stuck on CLIP download, when a 6-second patch build would have worked.
+
+---
+
+## CRITICAL: Pre-baked Assets Stay Baked - Never Re-download
+
+**The Docker image already contains baked-in models. NEVER trigger re-downloads.**
+
+These are PRE-BAKED in the image (do NOT re-download):
+- CLIP model (ViT-B-32 openai) - baked in Dockerfile step 16
+- Qwen tokenizer - baked in Dockerfile step 15
+- PyTorch CPU - baked in Dockerfile step 13
+- All pip dependencies - baked in Dockerfile step 12
+
+**If you see these downloading at runtime, something is WRONG:**
+```
+# BAD - These should NOT appear in logs:
+"Downloading CLIP model..."
+"Downloading Qwen tokenizer..."
+```
+
+**Fix:** Use the patch Dockerfile approach instead of `--no-cache` full rebuilds.
+
+---
+
+## CRITICAL: Monitor Build Progress - Diagnose Immediately
+
+**Check logs every 30 seconds during builds. Diagnose stuck builds immediately.**
+
+```bash
+# Watch build progress:
+tail -f /tmp/build.log
+
+# Check if output is growing:
+wc -l /tmp/build.log  # Run twice, 30s apart - if same, build is stuck
+
+# Check which step is stuck:
+grep -E "^#[0-9]+" /tmp/build.log | tail -5
+```
+
+**Signs of a stuck build:**
+- Same log line count after 30 seconds
+- No new output for 2+ minutes
+- Stuck on "Downloading..." without progress percentage
+
+**Action when stuck:** STOP immediately and use patch Dockerfile.
+
+---
+
 ## CRITICAL: Restart Emulator Between Tasks
 
 **The Android emulator MUST be restarted between every task.**

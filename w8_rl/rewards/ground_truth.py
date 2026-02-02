@@ -275,12 +275,9 @@ def compute_clip_similarity(
         logger.info(f"[Ground Truth] CLIP similarity: {score:.4f} (raw={similarity:.4f})")
         return score
 
-    except ImportError as e:
-        logger.warning(f"open_clip not available ({e}), CLIP similarity disabled")
-        return None  # Return None when unavailable - NEVER use placeholder values
     except Exception as e:
         logger.error(f"CLIP similarity failed: {e}")
-        return None  # Return None on error - caller must handle missing value
+        raise  # Fail fast - don't silently return None
 
 
 def compute_block_match(
@@ -412,12 +409,9 @@ def compute_text_match(
         # Sequence similarity
         return SequenceMatcher(None, ref_text, gen_text).ratio()
 
-    except ImportError:
-        logger.warning("pytesseract not available, text match disabled")
-        return None  # Return None when unavailable - NEVER use placeholder values
     except Exception as e:
         logger.error(f"Text match failed: {e}")
-        return None  # Return None on error - caller must handle missing value
+        raise  # Fail fast - don't silently return None
 
 
 def compute_color_match(

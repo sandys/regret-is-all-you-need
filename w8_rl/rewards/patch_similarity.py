@@ -105,40 +105,28 @@ def compute_patch_similarity(
         result.issues.append("No agent diff - no changes made")
         return result
 
-    try:
-        # Import swerl dynamically to handle missing dependency gracefully
-        import swerl.core.reward as swerl_reward
+    # Import swerl - MUST be available in Docker environment
+    import swerl.core.reward as swerl_reward
 
-        # Use Meta's calculate_reward_unidiff
-        # Takes lists of unified diff strings
-        reward, metadata = swerl_reward.calculate_reward_unidiff(
-            oracle_patches=[gold_patch],
-            pred_patches=[agent_diff]
-        )
+    # Use Meta's calculate_reward_unidiff
+    reward, metadata = swerl_reward.calculate_reward_unidiff(
+        oracle_patches=[gold_patch],
+        pred_patches=[agent_diff]
+    )
 
-        result.similarity = float(reward)
+    result.similarity = float(reward)
 
-        # Extract per-file similarities from metadata if available
-        if metadata and "similarities" in metadata:
-            for item in metadata["similarities"]:
-                path = item.get("path", "unknown")
-                sim = item.get("similarity", 0.0)
-                result.file_similarities[path] = float(sim)
+    # Extract per-file similarities from metadata if available
+    if metadata and "similarities" in metadata:
+        for item in metadata["similarities"]:
+            path = item.get("path", "unknown")
+            sim = item.get("similarity", 0.0)
+            result.file_similarities[path] = float(sim)
 
-        logger.debug(
-            f"Patch similarity: {result.similarity:.3f} "
-            f"(files: {len(result.gold_files)} gold, {len(result.agent_files)} agent)"
-        )
-
-    except ImportError as e:
-        result.issues.append(f"swerl not installed: {e}")
-        logger.warning(f"swerl library not available: {e}")
-        result.similarity = 0.0
-
-    except Exception as e:
-        result.issues.append(f"swerl error: {str(e)}")
-        logger.error(f"Error computing patch similarity: {e}")
-        result.similarity = 0.0
+    logger.debug(
+        f"Patch similarity: {result.similarity:.3f} "
+        f"(files: {len(result.gold_files)} gold, {len(result.agent_files)} agent)"
+    )
 
     return result
 

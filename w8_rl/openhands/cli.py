@@ -140,19 +140,10 @@ def load_swebench_dataset(
         logger.info(f"Loaded {len(instances)} instances")
         return instances
 
-    except ImportError:
-        logger.warning("datasets library not available, using mock data")
-        return [
-            {
-                "instance_id": f"mock_instance_{i}",
-                "problem_statement": f"Mock problem {i}",
-                "patch": "",
-                "FAIL_TO_PASS": "[]",
-                "PASS_TO_PASS": "[]",
-                "repo": "mock/repo",
-            }
-            for i in range(limit or 5)
-        ]
+    except ImportError as e:
+        raise ImportError(
+            "datasets library not available - install with: pip install datasets"
+        ) from e
 
 
 @click.group()
@@ -549,7 +540,8 @@ def validate_setup():
 
         print(f"  OK: OpenHands installed (version: {getattr(openhands, '__version__', 'N/A')})")
     except ImportError:
-        print("  WARN: OpenHands not installed (will use fallback)")
+        print("  FAIL: OpenHands not installed - required dependency")
+        errors.append("OpenHands")
 
     # Summary
     print("\n" + "=" * 60)

@@ -48,13 +48,14 @@ class LLMConfig:
     def _extract_project_from_credentials(self) -> Optional[str]:
         """Extract project_id from service account JSON file."""
         import json
-        try:
-            if self.credentials_path and Path(self.credentials_path).exists():
+        import logging
+        if self.credentials_path and Path(self.credentials_path).exists():
+            try:
                 with open(self.credentials_path) as f:
                     creds = json.load(f)
                     return creds.get("project_id")
-        except Exception:
-            pass
+            except Exception as e:
+                logging.getLogger(__name__).warning(f"Failed to read project_id from credentials: {e}")
         return None
 
 

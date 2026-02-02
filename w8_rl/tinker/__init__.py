@@ -51,11 +51,8 @@ from w8_rl.tinker.dataset import (
     W8RLEnvGroupBuilder,
     W8RLRLDataset,
     load_design2code_tasks,
-<<<<<<< HEAD
     load_griddly_tasks,
-=======
     load_swebench_tasks,
->>>>>>> 8fcc686 (Fix clip-server Ray connection and real Tinker training)
 )
 from w8_rl.tinker.env_adapter import TinkerEnvAdapter
 from w8_rl.tinker.ray_utils import (

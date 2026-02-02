@@ -101,12 +101,9 @@ class CLIPServerBase:
             logger.info("CLIPServer: model loaded successfully")
             return True
 
-        except ImportError as e:
-            logger.error(f"CLIPServer: open_clip not available: {e}")
-            return False
         except Exception as e:
             logger.error(f"CLIPServer: failed to load model: {e}")
-            return False
+            raise  # Fail fast - open_clip must be pre-installed
 
     def is_loaded(self) -> bool:
         """Check if model is loaded."""

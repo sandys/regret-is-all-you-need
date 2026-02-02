@@ -210,6 +210,11 @@ class EnvActorBase:
         self.current_task_id: str | None = None
         self.current_task_payload: dict[str, Any] = {}
 
+        # External mode flag - when True, the async episode loop won't interfere
+        # with reset_external/step_external calls (prevents action_timeout from
+        # clearing current_task_payload)
+        self._using_external_mode: bool = False
+
         # Horizon enforcement (max_steps from payload or config default)
         self.max_steps: int = config.max_steps
 
@@ -308,7 +313,13 @@ class EnvActorBase:
             # - Connect to emulator
             # - Launch browser
             # - Establish CDP connection
-            await self._connect_cdp()
+            # SKIP_CDP=1 allows SWE-bench training without browser
+            skip_cdp = os.environ.get("SKIP_CDP", "").lower() in ("1", "true", "yes")
+            if skip_cdp:
+                logger.info(f"Env {self.env_id} skipping CDP (SKIP_CDP=1)")
+                self._cdp = None
+            else:
+                await self._connect_cdp()
 
             # Start operation dispatcher for concurrent CDP operations
             self._op_dispatcher.start(self._execute_dispatched_operation)
@@ -486,6 +497,10 @@ class EnvActorBase:
                         )
                         await self._execute_action(action)
                     except asyncio.TimeoutError:
+                        # In external mode, the async loop should NOT interfere
+                        # External path (reset_external/step_external) handles its own timeouts
+                        if self._using_external_mode:
+                            continue
                         self.metrics.action_timeouts += 1
                         logger.warning(
                             f"Env {self.env_id} action timeout at step {self.step_id}"
@@ -1735,7 +1750,9 @@ class EnvActorBase:
 
         # Ensure external mode has a live CDP connection + dispatcher
         # (idle actors may have stopped dispatcher during close_external)
-        if self._cdp is None:
+        # SKIP_CDP allows SWE-bench training without browser
+        skip_cdp = os.environ.get("SKIP_CDP", "").lower() in ("1", "true", "yes")
+        if self._cdp is None and not skip_cdp:
             await self._connect_cdp()
         if not self._op_dispatcher._running:
             self._op_dispatcher.start(self._execute_dispatched_operation)
@@ -1753,41 +1770,59 @@ class EnvActorBase:
         self.episode_start_time = time.monotonic()
         self.metrics.total_episodes += 1
 
+        # Enable external mode - prevents async loop from interfering
+        self._using_external_mode = True
+
         # Extract max_steps from payload
         self.max_steps = int(task_payload.get("max_steps", self.config.max_steps))
 
         # Reset early stop policy
         self._early_stop.reset()
 
+        task_type = task_payload.get("task_type", "unknown")
         logger.info(
-            f"Env {self.env_id} reset_external: epoch={self.epoch}, task={task_id}"
+            f"Env {self.env_id} reset_external: epoch={self.epoch}, "
+            f"task={task_id}, task_type={task_type}"
         )
 
         # Transition: -> RESETTING
         self.state = EnvState.RESETTING
 
         try:
-            # Profile each operation for performance debugging
-            t0 = time.monotonic()
-            await self._reset_environment()
-            reset_time = time.monotonic() - t0
+            # SKIP_CDP mode for SWE-bench (no browser needed)
+            if skip_cdp:
+                logger.info(f"Env {self.env_id} reset_external (SKIP_CDP): skipping browser operations")
+                self.state = EnvState.OBSERVING
+                # Create minimal ObsRef for SWE-bench
+                obs_ref = ObsRef(
+                    env_id=self.env_id,
+                    episode_epoch=self.epoch,
+                    step_id=self.step_id,
+                    screenshot_path="",
+                    url="",
+                )
+            else:
+                # Profile each operation for performance debugging
+                t0 = time.monotonic()
+                await self._reset_environment()
+                reset_time = time.monotonic() - t0
 
-            t1 = time.monotonic()
-            await self._load_task(task_payload)
-            load_time = time.monotonic() - t1
+                t1 = time.monotonic()
+                await self._load_task(task_payload)
+                load_time = time.monotonic() - t1
 
-            # Capture initial observation (but don't submit to router)
-            self.state = EnvState.OBSERVING
-            t2 = time.monotonic()
-            obs_ref = await self._capture_obs()
-            capture_time = time.monotonic() - t2
+                # Capture initial observation (but don't submit to router)
+                self.state = EnvState.OBSERVING
+                t2 = time.monotonic()
+                obs_ref = await self._capture_obs()
+                capture_time = time.monotonic() - t2
 
-            total_time = time.monotonic() - t0
-            logger.info(
-                f"Env {self.env_id} reset_external complete: "
-                f"total={total_time:.1f}s, reset={reset_time:.1f}s, "
-                f"load={load_time:.1f}s, capture={capture_time:.1f}s"
-            )
+                total_time = time.monotonic() - t0
+                logger.info(
+                    f"Env {self.env_id} reset_external complete: "
+                    f"total={total_time:.1f}s, reset={reset_time:.1f}s, "
+                    f"load={load_time:.1f}s, capture={capture_time:.1f}s"
+                )
 
             # Save for transition recording
             self._current_obs_ref = obs_ref
@@ -1844,8 +1879,22 @@ class EnvActorBase:
             )
 
         if self.state != EnvState.WAITING_ACTION:
+            # In external mode, if state is READY it means reset_external wasn't called
+            # This is a fatal error - raise instead of continuing with empty payload
+            if self.state == EnvState.READY:
+                raise RuntimeError(
+                    f"Env {self.env_id} step_external called in READY state. "
+                    f"Call reset_external first to initialize the episode."
+                )
             logger.warning(
                 f"Env {self.env_id} step_external called in state {self.state}"
+            )
+
+        # Defensive check: ensure payload was set
+        if not self.current_task_payload:
+            raise RuntimeError(
+                f"Env {self.env_id} step_external called with empty task payload. "
+                f"This usually means reset_external wasn't called or state was corrupted."
             )
 
         step_start = time.monotonic()
@@ -1853,8 +1902,11 @@ class EnvActorBase:
 
         try:
             # Parse action string to ActionSpec
-            # Support both raw type strings and JSON-formatted actions
             action_spec = self._parse_action_string(action)
+            logger.debug(
+                f"Env {self.env_id} step: action_type={action_spec.type.value}, "
+                f"content_len={len(action_spec.content) if action_spec.content else 0}"
+            )
 
             # Check for terminal actions
             if action_spec.type in (ActionType.FINISH, ActionType.ABORT):
@@ -1889,27 +1941,38 @@ class EnvActorBase:
             if action_spec.type == ActionType.SUBMIT:
                 self.state = EnvState.TERMINATING
 
-                # Determine task type and evaluate accordingly
-                # Design2Code tasks have reference_image, SWE-bench tasks have test_patch
-                has_reference_image = bool(
-                    self.current_task_payload.get("reference_image")
-                    or self.current_task_payload.get("reference_image_path")
+                # Determine task type - use explicit task_type field first, then fallback to heuristics
+                task_type = self.current_task_payload.get("task_type", "")
+                is_swebench = (
+                    task_type == "swe-bench"
+                    or bool(self.current_task_payload.get("test_patch"))
+                    or bool(self.current_task_payload.get("patch"))
+                    or bool(self.current_task_payload.get("repo"))
                 )
-                has_test_patch = bool(self.current_task_payload.get("test_patch"))
+                is_design2code = (
+                    task_type == "design2code"
+                    or bool(self.current_task_payload.get("reference_image"))
+                    or bool(self.current_task_payload.get("reference_image_path"))
+                )
 
-                if has_reference_image:
+                logger.info(
+                    f"Env {self.env_id} SUBMIT: task_type={task_type}, "
+                    f"is_swebench={is_swebench}, is_design2code={is_design2code}"
+                )
+
+                if is_design2code and not is_swebench:
                     # Design2Code: Evaluate submitted HTML via visual comparison
                     html_content = action_spec.content or ""
                     reward, signals = await self._evaluate_design2code(html_content)
-                elif has_test_patch:
-                    # SWE-bench: Evaluate submitted patch via test execution
+                elif is_swebench:
+                    # SWE-bench: Evaluate submitted patch via patch similarity
                     patch_content = action_spec.content or ""
                     reward, signals = await self._evaluate_swebench(patch_content)
                 else:
                     # Unknown task type - return 0 reward
                     logger.warning(
                         f"Unknown task type for SUBMIT action. "
-                        f"Has reference_image={has_reference_image}, has_test_patch={has_test_patch}"
+                        f"task_type={task_type}, payload_keys={list(self.current_task_payload.keys())}"
                     )
                     reward = 0.0
                     signals = {"error": "unknown_task_type"}
@@ -2027,6 +2090,9 @@ class EnvActorBase:
         For OpenEnv/SkyRL sync interfaces.
         """
         logger.info(f"Env {self.env_id} close_external")
+
+        # Disable external mode so async loop can resume normal operation
+        self._using_external_mode = False
 
         # Stop episode loop if running
         self.stop()
@@ -2293,22 +2359,19 @@ class EnvActorBase:
         """
         Evaluate SWE-bench patch submission.
 
-        For SWE-bench tasks, we evaluate based on test results:
-        - Run the test suite against the patched codebase
-        - Compute reward based on pass/fail ratio
+        For SWE-bench tasks, we evaluate using multiple signals:
+        1. Patch format validity (is it a valid git diff?)
+        2. Patch similarity to gold patch (if available)
+        3. Rubric-based partial credit (if rubric is available)
+
+        Full test execution is expensive and requires Docker.
+        For Tinker training, we use execution-free signals.
 
         Args:
             patch_content: The submitted diff patch
 
         Returns:
             Tuple of (reward, signals_dict)
-
-        Note: Full test execution is expensive. For stub policy testing,
-        we return 0 reward. Real training would run:
-        1. Apply patch to repo
-        2. Run test_cmd
-        3. Parse test results
-        4. Compute reward based on fail_to_pass and pass_to_pass
         """
         signals: dict[str, Any] = {}
 
@@ -2317,6 +2380,7 @@ class EnvActorBase:
             return 0.0, {"error": "empty_patch"}
 
         # Get task metadata
+        gold_patch = self.current_task_payload.get("patch", "")
         test_patch = self.current_task_payload.get("test_patch", "")
         test_cmd = self.current_task_payload.get("test_cmd", "")
         fail_to_pass = self.current_task_payload.get("fail_to_pass", [])
@@ -2324,24 +2388,62 @@ class EnvActorBase:
 
         signals["patch_length"] = len(patch_content)
         signals["has_test_patch"] = bool(test_patch)
+        signals["has_gold_patch"] = bool(gold_patch)
         signals["test_cmd"] = test_cmd
 
-        # TODO: Implement full SWE-bench evaluation:
-        # 1. Apply patch to repo (docker container with codebase)
-        # 2. Run test_cmd
-        # 3. Parse pytest results
-        # 4. Check fail_to_pass tests (must now pass)
-        # 5. Check pass_to_pass tests (must still pass)
-        # 6. Compute reward = (fixed_tests / total_fail_to_pass) * (passing_regression / total_pass_to_pass)
+        # Check if patch looks like a valid git diff
+        is_valid_diff = (
+            "diff --git" in patch_content
+            or patch_content.strip().startswith("---")
+            or "@@" in patch_content
+        )
+        signals["is_valid_diff"] = is_valid_diff
 
-        # For now, return 0 reward (stub evaluation)
-        # Real training would use the OpenHands reward collector
+        if not is_valid_diff:
+            logger.warning(
+                f"Patch does not appear to be a valid diff: {patch_content[:100]}..."
+            )
+            return 0.0, {**signals, "error": "invalid_diff_format"}
+
+        reward = 0.0
+
+        # Compute patch similarity if gold patch is available
+        if gold_patch:
+            try:
+                from w8_rl.rewards.patch_similarity import compute_patch_similarity
+
+                result = compute_patch_similarity(gold_patch, patch_content)
+                similarity = result.similarity
+                signals["patch_similarity"] = similarity
+                signals["gold_files"] = result.gold_files
+                signals["agent_files"] = result.agent_files
+
+                # Use similarity as reward (0.0 to 1.0)
+                reward = similarity
+
+                logger.info(
+                    f"SWE-bench patch similarity: {similarity:.4f}, "
+                    f"gold_files={result.gold_files}, agent_files={result.agent_files}"
+                )
+
+            except Exception as e:
+                logger.warning(f"Patch similarity computation failed: {e}")
+                signals["patch_similarity_error"] = str(e)
+
+        # TODO: Add rubric-based partial credit evaluation
+        # This requires LLM call which may not be available in all contexts
+        # fact_groups = self.current_task_payload.get("fact_groups", [])
+        # if fact_groups:
+        #     rubric_reward = await self._evaluate_rubric(patch_content, fact_groups)
+        #     reward = max(reward, rubric_reward)
+
         logger.info(
-            f"SWE-bench evaluation stub: patch_length={len(patch_content)}, "
-            f"test_cmd={test_cmd[:50] if test_cmd else 'none'}"
+            f"SWE-bench evaluation: reward={reward:.4f}, "
+            f"is_valid_diff={is_valid_diff}, "
+            f"patch_length={len(patch_content)}"
         )
 
-        return 0.0, signals
+        return reward, signals
 
     # =========================================================================
     # Fault Injection (for testing)

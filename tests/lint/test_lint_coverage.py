@@ -25,6 +25,7 @@ LINT_EQUIVALENTS = {
     "tests/tinker/test_renderer.py",
     "tests/tinker/test_types.py",
     "tests/tinker/test_hard_task_biasing.py",
+    "tests/tinker/test_policy_config.py",
     "tests/docusaurus_lint/test_docusaurus_rules.py",
     # Rewards unit tests
     "tests/rewards/test_rubric_evaluator.py",

@@ -25,5 +25,6 @@
   "curator_notes": null,
   "bug_type": null,
   "fix_complexity": null,
-  "max_steps": 20
+  "max_steps": 20,
+  "task_type": "swe-bench"
 }

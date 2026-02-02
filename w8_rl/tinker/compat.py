@@ -206,7 +206,19 @@ class StubPolicy:
     Stub policy for testing without Tinker API.
 
     Returns random tokens for each sample() call.
+    Generates task-appropriate content (HTML for Design2Code, git diff for SWE-bench).
     """
+
+    # Mock git diff for SWE-bench testing
+    MOCK_GIT_DIFF = '''diff --git a/test.py b/test.py
+--- a/test.py
++++ b/test.py
+@@ -1,3 +1,4 @@
+ def hello():
+-    return "world"
++    # Fixed the bug
++    return "world!"
+'''
 
     def __init__(
         self,
@@ -231,6 +243,10 @@ class StubPolicy:
     ) -> List[dict]:
         """
         Generate stub responses.
+
+        Detects task type from prompt and generates appropriate content:
+        - Design2Code: HTML content
+        - SWE-bench: Git diff patch
 
         Args:
             prompts: List of model inputs
@@ -271,8 +287,106 @@ class StubPolicy:
                 "text": response_text,
             })
 
-        logger.debug(f"StubPolicy.sample() call #{self._call_count}, {len(prompts)} prompts")
+        logger.debug(
+            f"StubPolicy.sample() call #{self._call_count}, {len(prompts)} prompts"
+        )
         return results
+
+    def _extract_prompt_text(self, prompt: Any) -> str:
+        """
+        Extract text content from various prompt formats.
+
+        Handles:
+        - dict with 'messages' key (from W8RLRenderer)
+        - dict with 'tokens' key (tokenized prompt)
+        - tinker.ModelInput objects
+        - String prompts
+        """
+        if prompt is None:
+            return ""
+
+        # Dict format from W8RLRenderer
+        if isinstance(prompt, dict):
+            # Check for messages list
+            messages = prompt.get("messages", [])
+            if messages:
+                parts = []
+                for msg in messages:
+                    content = msg.get("content", "")
+                    if content:
+                        parts.append(str(content))
+                return " ".join(parts)
+
+            # Check for raw tokens that we can decode
+            tokens = prompt.get("tokens")
+            if tokens and self._tokenizer:
+                try:
+                    return self._tokenizer.decode(tokens, skip_special_tokens=True)
+                except Exception:
+                    pass
+
+        # Try accessing as tinker.ModelInput
+        if hasattr(prompt, "chunks"):
+            try:
+                for chunk in prompt.chunks:
+                    if hasattr(chunk, "tokens") and self._tokenizer:
+                        return self._tokenizer.decode(chunk.tokens, skip_special_tokens=True)
+            except Exception:
+                pass
+
+        # Fallback: stringify
+        return str(prompt)
+
+    def _detect_swebench_task(self, prompt_text: str) -> bool:
+        """
+        Detect if the prompt is for a SWE-bench task.
+
+        SWE-bench indicators:
+        - No reference image mentioned
+        - Bug/fix related keywords
+        - Repository paths
+        """
+        text_lower = prompt_text.lower()
+
+        # SWE-bench positive indicators
+        swebench_indicators = [
+            "fix the bug",
+            "patch",
+            "git diff",
+            "traceback",
+            "exception",
+            "error:",
+            "django",
+            "astropy",
+            "sympy",
+            "scikit",
+            "pytest",
+            "unittest",
+            "/testbed",
+            "fail_to_pass",
+        ]
+
+        # Design2Code positive indicators (higher priority)
+        design2code_indicators = [
+            "reference image",
+            "html/css",
+            "visual",
+            "generate html",
+            "webpage",
+            "design2code",
+        ]
+
+        # Check for Design2Code first (higher priority)
+        for indicator in design2code_indicators:
+            if indicator in text_lower:
+                return False
+
+        # Check for SWE-bench
+        for indicator in swebench_indicators:
+            if indicator in text_lower:
+                return True
+
+        return False
 
 
 class MockTinkerClient:

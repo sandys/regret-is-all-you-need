@@ -1,0 +1,58 @@
+{
+  "task_id": "astropy__astropy-12907",
+  "task_type": "swe-bench",
+  "fact_groups": [
+    {
+      "name": "Core Correctness",
+      "facts": [
+        {
+          "id": "core_1",
+          "description": "The `separability_matrix` function now correctly identifies separability for nested CompoundModels, as demonstrated in the original bug report.",
+          "weight": 0.4
+        },
+        {
+          "id": "core_2",
+          "description": "The provided tests in `astropy/modeling/tests/test_separable.py::test_separable[compound_model6-result6]` pass after the fix.",
+          "weight": 0.3
+        },
+        {
+          "id": "core_3",
+          "description": "The provided tests in `astropy/modeling/tests/test_separable.py::test_separable[compound_model9-result9]` pass after the fix.",
+          "weight": 0.3
+        }
+      ]
+    },
+    {
+      "name": "General Separability Behavior",
+      "facts": [
+        {
+          "id": "general_1",
+          "description": "The `separability_matrix` function continues to function correctly for non-nested CompoundModels. Existing tests related to simple CompoundModels should still pass.",
+          "weight": 0.5
+        },
+        {
+          "id": "general_2",
+          "description": "The fix does not introduce any regression in the `separability_matrix` function's ability to correctly identify separable and non-separable parameters in other model types (e.g., `Linear1D`, `Pix2Sky_TAN`).",
+          "weight": 0.5
+        }
+      ]
+    },
+    {
+      "name": "Code Quality and Maintainability",
+      "facts": [
+        {
+          "id": "quality_1",
+          "description": "The fix is implemented in a way that maintains the readability and maintainability of the `astropy.modeling` codebase. Code changes are clear and well-documented.",
+          "weight": 0.5
+        },
+        {
+          "id": "quality_2",
+          "description": "The fix adheres to Astropy's coding standards and guidelines.",
+          "weight": 0.5
+        }
+      ]
+    }
+  ],
+  "difficulty": 7,
+  "total_weight": 3.0
+}
