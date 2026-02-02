@@ -34,19 +34,28 @@ Before doing anything, read and understand these rules:
 
 ### Step 1: Prerequisites
 
-You need these files. Do not proceed without them.
+You need these files and configuration. Do not proceed without them.
 
 ```bash
-# GCP service account for Gemini API
+# 1. GCP service account for Gemini API
 ls secrets/gcp-service-account.json
 # If missing: cp /path/to/your-service-account.json secrets/gcp-service-account.json
 
-# WootzApp APK (ChromiumRL-enabled browser)
+# 2. WootzApp APK (ChromiumRL-enabled browser)
 ls android_world/docker_setup/apks/WootzApp-x86_64.apk
 # If missing: cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/
+
+# 3. Environment variables in .env file
+cat .env
+# Must contain:
+#   TINKER_API_KEY=tml-your-api-key-here
+#
+# Get your API key from: https://tinker.thinkingmachines.dev
+# Create .env file:
+#   echo "TINKER_API_KEY=tml-your-key" > .env
 ```
 
-**STOP if either file is missing.** Training will fail without them.
+**STOP if any of these are missing.** Training will fail without them.
 
 ### Step 2: Build the Docker Stack
 

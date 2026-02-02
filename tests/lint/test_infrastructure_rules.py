@@ -317,3 +317,258 @@ def test_no_conditional_dependency_imports():
                 )
 
     assert not violations, f"Conditional imports of critical dependencies:\n" + "\n".join(violations)
+
+
+def test_no_skip_cdp_patterns():
+    """Ensure CDP/ChromiumRL is NEVER skipped.
+
+    CDP/ChromiumRL is our core product. ALL tasks must use it.
+    NEVER add bypass flags like SKIP_CDP or suggest that any task type
+    "doesn't need browser".
+
+    Note: skip_adb is OK (uses CDP-only reset instead of ADB reboot)
+    Note: Preparation scripts (not training) may not need browser
+    """
+    violations = []
+
+    # Patterns that indicate CDP bypass attempts
+    # NOTE: skip_adb is OK (still uses CDP), only skip_cdp is forbidden
+    forbidden_patterns = [
+        (r"SKIP_CDP", "SKIP_CDP environment variable - CDP must never be skipped"),
+        (r"skip_cdp\s*=", "skip_cdp variable - CDP must never be skipped"),
+        (r"if.*skip_cdp", "conditional CDP skip - CDP must never be skipped"),
+        (r"skip.*_connect_cdp", "skipping CDP connection - forbidden"),
+    ]
+
+    # Files that are allowed to mention "no browser" (preparation scripts, not training)
+    allowed_no_browser_files = [
+        "prepare_swebench_tasks.py",  # Data preparation, not training
+    ]
+
+    for filepath in get_python_files(W8_RL_DIR, SCRIPTS_DIR):
+        if "test_" in filepath.name:
+            continue
+
+        source = filepath.read_text()
+
+        for pattern, reason in forbidden_patterns:
+            matches = list(re.finditer(pattern, source, re.IGNORECASE))
+            for match in matches:
+                # Get line number
+                line_num = source[:match.start()].count('\n') + 1
+                violations.append(f"{filepath}:{line_num}: {reason}")
+
+    assert not violations, (
+        f"CDP bypass patterns found (CDP/ChromiumRL is MANDATORY):\n" +
+        "\n".join(violations)
+    )
+
+
+def test_cdp_connection_is_unconditional():
+    """Ensure _connect_cdp is called unconditionally in EnvActor.boot().
+
+    The CDP connection must ALWAYS happen during boot. No conditional logic allowed.
+    """
+    env_actor = W8_RL_DIR / "rollout" / "env_actor.py"
+
+    if not env_actor.exists():
+        return
+
+    source = env_actor.read_text()
+
+    # Check that _connect_cdp is called in boot
+    if "await self._connect_cdp()" not in source:
+        raise AssertionError(
+            f"{env_actor}: _connect_cdp() must be called during boot"
+        )
+
+    # Check there's no conditional around _connect_cdp in boot
+    # Look for patterns like "if skip_cdp:" or "if not skip_cdp:" before _connect_cdp
+    boot_section_match = re.search(
+        r"async def boot\(.*?(?=async def |\Z)",
+        source,
+        re.DOTALL
+    )
+    if boot_section_match:
+        boot_section = boot_section_match.group(0)
+        # Check for skip patterns
+        if re.search(r"if.*skip.*cdp", boot_section, re.IGNORECASE):
+            raise AssertionError(
+                f"{env_actor}: Conditional CDP skip detected in boot() - "
+                f"CDP connection must be unconditional"
+            )
+
+
+# ============================================
+# Distributed Architecture Rules
+# ============================================
+# These tests enforce proper Ray cluster architecture.
+# Added 2026-02-02 after root cause analysis of training failures.
+
+
+DOCKER_COMPOSE_FILE = Path("docker-compose.ray.yml")
+
+
+def test_standalone_workers_use_ray_client_protocol():
+    """Ensure standalone workers use ray:// protocol, not GCS address.
+
+    Root cause: When running `docker compose run ray-worker`, training fails with:
+        ValueError: Can't find a `node_ip_address.json` file from /tmp/ray/session_*
+
+    The GCS address (ray-head:6379) only works if:
+    1. The container has done `ray start --address=...` to join the cluster
+    2. OR the container shares the /tmp/ray session directory with ray-head
+
+    A `docker compose run` creates a NEW container that doesn't meet either condition.
+    The ray:// prefix uses Ray Client Protocol which allows external containers
+    to connect without joining the cluster.
+
+    See: scripts/train.sh (line 337) for correct usage.
+    """
+    if not DOCKER_COMPOSE_FILE.exists():
+        return
+
+    import yaml
+    with open(DOCKER_COMPOSE_FILE) as f:
+        compose = yaml.safe_load(f)
+
+    services = compose.get("services", {})
+
+    # Services that are standalone workers (don't have "ray start --address=" in command)
+    # These MUST use ray:// protocol
+    standalone_workers = []
+    for name, config in services.items():
+        if not name.startswith("ray-worker"):
+            continue
+
+        command = config.get("command", "")
+        # If command includes "ray start --address=", this worker joins the cluster
+        # and can use GCS address. Otherwise it's standalone.
+        if "ray start" not in str(command):
+            standalone_workers.append(name)
+
+    violations = []
+    for worker in standalone_workers:
+        config = services[worker]
+        env_list = config.get("environment", [])
+
+        # Find RAY_ADDRESS setting
+        ray_address = None
+        for env in env_list:
+            if isinstance(env, str) and env.startswith("RAY_ADDRESS="):
+                ray_address = env.split("=", 1)[1]
+                break
+
+        if ray_address is None:
+            violations.append(
+                f"{worker}: No RAY_ADDRESS set - standalone workers must use ray://ray-head:10001"
+            )
+        elif not ray_address.startswith("ray://"):
+            violations.append(
+                f"{worker}: RAY_ADDRESS={ray_address} - standalone workers MUST use "
+                f"ray://ray-head:10001 (Ray client protocol), not GCS address"
+            )
+
+    assert not violations, (
+        "Standalone workers must use Ray client protocol (ray://):\n" +
+        "\n".join(violations) +
+        "\n\nFix: Change RAY_ADDRESS=ray-head:6379 to RAY_ADDRESS=ray://ray-head:10001"
+    )
+
+
+def test_training_never_runs_on_ray_head():
+    """Ensure training commands don't bypass distributed architecture.
+
+    Architecture rules:
+    1. ray-head is the COORDINATOR - not a worker node
+    2. Training MUST go through scripts/train.sh (uses ray-worker)
+    3. NEVER run training directly on ray-head
+
+    Running on ray-head defeats the purpose of distributed computing.
+    """
+    violations = []
+
+    # Check scripts for patterns that run training on ray-head
+    train_on_head_patterns = [
+        (r"exec\s+ray-head.*train", "exec ray-head train - training must use ray-worker"),
+        (r"docker.*ray-head.*train_tinker", "ray-head running train_tinker - use ray-worker"),
+        (r"docker.*ray-head.*python.*train", "ray-head running training script - use ray-worker"),
+    ]
+
+    for script in SCRIPTS_DIR.glob("*.sh"):
+        source = script.read_text()
+        for pattern, reason in train_on_head_patterns:
+            if re.search(pattern, source, re.IGNORECASE):
+                violations.append(f"{script}: {reason}")
+
+    # Check that train.sh specifically uses ray-worker (not ray-head)
+    train_script = SCRIPTS_DIR / "train.sh"
+    if train_script.exists():
+        source = train_script.read_text()
+
+        # Should have "run ray-worker" or "run --rm ray-worker" pattern
+        if "ray-worker" not in source:
+            violations.append(
+                f"{train_script}: train.sh should use ray-worker container, not found"
+            )
+
+        # Should NOT have "run ray-head" for training commands
+        if re.search(r"run\s+(?:--rm\s+)?ray-head\s+.*train", source):
+            violations.append(
+                f"{train_script}: train.sh runs training on ray-head - must use ray-worker"
+            )
+
+    assert not violations, (
+        "Training must run on ray-worker, not ray-head:\n" +
+        "\n".join(violations) +
+        "\n\nArchitecture: ray-head is coordinator only. Use scripts/train.sh for training."
+    )
+
+
+def test_cluster_workers_use_gcs_address():
+    """Ensure cluster workers (that join via ray start) use GCS address.
+
+    This is the OPPOSITE rule from standalone workers:
+    - Cluster workers that run `ray start --address=ray-head:6379` MUST use GCS address
+    - They share /tmp/ray session directory and join the cluster properly
+
+    This test ensures we don't accidentally change cluster workers to use ray:// protocol.
+    """
+    if not DOCKER_COMPOSE_FILE.exists():
+        return
+
+    import yaml
+    with open(DOCKER_COMPOSE_FILE) as f:
+        compose = yaml.safe_load(f)
+
+    services = compose.get("services", {})
+
+    # Services that join the cluster (have "ray start --address=" in command)
+    violations = []
+    for name, config in services.items():
+        if not name.startswith("ray-worker"):
+            continue
+
+        command = str(config.get("command", ""))
+        # If command includes "ray start --address=", this is a cluster worker
+        if "ray start" in command and "--address=" in command:
+            env_list = config.get("environment", [])
+
+            # Find RAY_ADDRESS setting
+            ray_address = None
+            for env in env_list:
+                if isinstance(env, str) and env.startswith("RAY_ADDRESS="):
+                    ray_address = env.split("=", 1)[1]
+                    break
+
+            # Cluster workers should use GCS address, not ray:// protocol
+            if ray_address and ray_address.startswith("ray://"):
+                violations.append(
+                    f"{name}: Cluster worker uses RAY_ADDRESS={ray_address} - "
+                    f"should use GCS address (ray-head:6379) since it joins the cluster"
+                )
+
+    assert not violations, (
+        "Cluster workers (that join via ray start) should use GCS address:\n" +
+        "\n".join(violations)
+    )

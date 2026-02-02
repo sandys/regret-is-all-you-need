@@ -309,17 +309,9 @@ class EnvActorBase:
             self._cdp_connected_gauge.set_default_tags(default_tags)
             self._cdp_disconnect_counter.set_default_tags(default_tags)
 
-            # In real implementation, this would:
-            # - Connect to emulator
-            # - Launch browser
-            # - Establish CDP connection
-            # SKIP_CDP=1 allows SWE-bench training without browser
-            skip_cdp = os.environ.get("SKIP_CDP", "").lower() in ("1", "true", "yes")
-            if skip_cdp:
-                logger.info(f"Env {self.env_id} skipping CDP (SKIP_CDP=1)")
-                self._cdp = None
-            else:
-                await self._connect_cdp()
+            # Connect to emulator, launch browser, establish CDP connection
+            # CDP/ChromiumRL is REQUIRED for all tasks - it's our core product
+            await self._connect_cdp()
 
             # Start operation dispatcher for concurrent CDP operations
             self._op_dispatcher.start(self._execute_dispatched_operation)
@@ -1750,9 +1742,9 @@ class EnvActorBase:
 
         # Ensure external mode has a live CDP connection + dispatcher
         # (idle actors may have stopped dispatcher during close_external)
-        # SKIP_CDP allows SWE-bench training without browser
-        skip_cdp = os.environ.get("SKIP_CDP", "").lower() in ("1", "true", "yes")
-        if self._cdp is None and not skip_cdp:
+        # Ensure external mode has a live CDP connection + dispatcher
+        # CDP/ChromiumRL is REQUIRED - it's our core product
+        if self._cdp is None:
             await self._connect_cdp()
         if not self._op_dispatcher._running:
             self._op_dispatcher.start(self._execute_dispatched_operation)
@@ -1789,40 +1781,27 @@ class EnvActorBase:
         self.state = EnvState.RESETTING
 
         try:
-            # SKIP_CDP mode for SWE-bench (no browser needed)
-            if skip_cdp:
-                logger.info(f"Env {self.env_id} reset_external (SKIP_CDP): skipping browser operations")
-                self.state = EnvState.OBSERVING
-                # Create minimal ObsRef for SWE-bench
-                obs_ref = ObsRef(
-                    env_id=self.env_id,
-                    episode_epoch=self.epoch,
-                    step_id=self.step_id,
-                    screenshot_path="",
-                    url="",
-                )
-            else:
-                # Profile each operation for performance debugging
-                t0 = time.monotonic()
-                await self._reset_environment()
-                reset_time = time.monotonic() - t0
+            # Profile each operation for performance debugging
+            t0 = time.monotonic()
+            await self._reset_environment()
+            reset_time = time.monotonic() - t0
 
-                t1 = time.monotonic()
-                await self._load_task(task_payload)
-                load_time = time.monotonic() - t1
+            t1 = time.monotonic()
+            await self._load_task(task_payload)
+            load_time = time.monotonic() - t1
 
-                # Capture initial observation (but don't submit to router)
-                self.state = EnvState.OBSERVING
-                t2 = time.monotonic()
-                obs_ref = await self._capture_obs()
-                capture_time = time.monotonic() - t2
+            # Capture initial observation (but don't submit to router)
+            self.state = EnvState.OBSERVING
+            t2 = time.monotonic()
+            obs_ref = await self._capture_obs()
+            capture_time = time.monotonic() - t2
 
-                total_time = time.monotonic() - t0
-                logger.info(
-                    f"Env {self.env_id} reset_external complete: "
-                    f"total={total_time:.1f}s, reset={reset_time:.1f}s, "
-                    f"load={load_time:.1f}s, capture={capture_time:.1f}s"
-                )
+            total_time = time.monotonic() - t0
+            logger.info(
+                f"Env {self.env_id} reset_external complete: "
+                f"total={total_time:.1f}s, reset={reset_time:.1f}s, "
+                f"load={load_time:.1f}s, capture={capture_time:.1f}s"
+            )
 
             # Save for transition recording
             self._current_obs_ref = obs_ref

@@ -216,6 +216,49 @@ timeout 60 docker build -f /tmp/Dockerfile.patch -t rollout-ray-worker:latest .
 
 ---
 
+## CRITICAL: CDP/ChromiumRL is MANDATORY - Never Skip It
+
+**CDP/ChromiumRL is our core product. NEVER suggest skipping it for any task type.**
+
+This is an absolute, non-negotiable requirement:
+- **NEVER** add `SKIP_CDP` or similar bypass flags
+- **NEVER** suggest that SWE-bench "doesn't need browser"
+- **NEVER** create code paths that skip CDP connection
+- **ALL** tasks (SWE-bench, Design2Code, etc.) MUST use CDP/ChromiumRL
+
+### Why This Is Critical
+
+1. **Business Model**: We sell CDP-based rewards. Without CDP, we have no product.
+2. **Consistency**: All tasks must go through the same CDP/ChromiumRL pipeline
+3. **Value Proposition**: Browser-based RL is what differentiates our approach
+4. **Data Quality**: Rewards from CDP are the ground truth
+
+### NEVER DO THIS
+
+```python
+# WRONG - NEVER skip CDP for any task type
+if task_type == "swe-bench":
+    skip_cdp = True  # ABSOLUTELY FORBIDDEN
+
+# WRONG - NEVER add bypass flags
+SKIP_CDP = os.environ.get("SKIP_CDP")  # ABSOLUTELY FORBIDDEN
+
+# WRONG - NEVER suggest CDP is optional
+# "SWE-bench doesn't need browser"  # THIS IS A LIE
+```
+
+### Correct Approach
+
+ALL tasks must:
+1. Connect to CDP via `_connect_cdp()`
+2. Use ChromiumRL for reward signals
+3. Capture screenshots for observation
+4. Run through the full browser-based pipeline
+
+**Past Mistake (2026-02-02):** Suggested adding `SKIP_CDP=1` for SWE-bench training, claiming "we don't need browser." This undermines our core business.
+
+---
+
 ## CRITICAL: Pre-baked Assets Stay Baked - Never Re-download
 
 **The Docker image already contains baked-in models. NEVER trigger re-downloads.**
@@ -557,6 +600,50 @@ The `run_all_tasks.sh` script automatically:
 
 ---
 
+## CRITICAL: Use train.sh for Training - Never Bypass It
+
+**Training must ALWAYS go through scripts/train.sh.**
+
+This is mandatory for distributed architecture:
+- **NEVER** run training directly on ray-head
+- **NEVER** use `docker exec ray-head python ... train_tinker.py`
+- **ALWAYS** use `./scripts/train.sh @swebench ...`
+
+### Why This Matters
+
+1. **ray-head is the coordinator** - not a worker node
+2. **train.sh sets correct RAY_ADDRESS** - uses `ray://ray-head:10001` (Ray client protocol)
+3. **Running on ray-head defeats the purpose** - breaks distributed scaling
+4. **Standalone workers need ray:// protocol** - GCS address only works for cluster-joined containers
+
+### Ray Address Protocols
+
+```bash
+# For standalone workers (docker compose run ray-worker)
+RAY_ADDRESS=ray://ray-head:10001   # Ray client protocol - CORRECT
+
+# For cluster workers (ray start --address=ray-head:6379)
+RAY_ADDRESS=ray-head:6379          # GCS address - only for joined nodes
+```
+
+### The Difference
+
+- **GCS address (ray-head:6379)**: Requires the container to either:
+  1. Have run `ray start --address=...` to join the cluster, OR
+  2. Share /tmp/ray session directory with ray-head
+- **Ray client protocol (ray://ray-head:10001)**: Allows external containers to connect without joining
+
+### Past Mistake (2026-02-02)
+
+Training failed with:
+```
+ValueError: Can't find a `node_ip_address.json` file from /tmp/ray/session_*
+```
+
+Root cause: `docker compose run ray-worker` creates a NEW container that doesn't meet GCS requirements. The fix is to use `ray://` protocol for standalone workers.
+
+---
+
 ## Entry Points
 
 ```bash
@@ -566,19 +653,20 @@ The `run_all_tasks.sh` script automatically:
 # Run single task (automatically starts Ray head)
 ./scripts/run_all_tasks.sh --task django__django-10914
 
+# Training (ALWAYS use train.sh)
+./scripts/train.sh @swebench --policy stub --num-steps 1
+
 # Manual Ray startup (for debugging or running individual commands)
 docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head
 docker compose -f docker-compose.ray.yml --profile standalone up -d android-world
 
-# Then run commands with RAY_ADDRESS set
+# Then run commands (RAY_ADDRESS is already set correctly in docker-compose.ray.yml)
 docker compose -f docker-compose.ray.yml --profile standalone run \
-  -e RAY_ADDRESS=ray-head:6379 \
   ray-worker \
   w8-rl execute --task django__django-10914
 
 # Interactive debugging (with Ray connection)
 docker compose -f docker-compose.ray.yml --profile standalone run \
-  -e RAY_ADDRESS=ray-head:6379 \
   ray-worker bash
 ```
 

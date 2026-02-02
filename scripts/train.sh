@@ -282,6 +282,53 @@ if echo "${REMAINING_ARGS[*]:-}" | grep -q "\-\-policy stub"; then
     USING_STUB=true
 fi
 
+# === TINKER PREFLIGHT CHECK ===
+# Verify Tinker API is accessible before starting infrastructure
+if [[ "$USING_STUB" != "true" ]]; then
+    log_info "Checking Tinker API availability..."
+
+    # Check for API key
+    if [[ -z "${TINKER_API_KEY:-}" ]]; then
+        # Try loading from .env
+        if [[ -f "${PROJECT_ROOT}/.env" ]]; then
+            # shellcheck disable=SC1091
+            set -a; source "${PROJECT_ROOT}/.env" 2>/dev/null; set +a
+        fi
+    fi
+
+    if [[ -z "${TINKER_API_KEY:-}" ]]; then
+        log_error "TINKER_API_KEY not set. Add it to .env file:"
+        log_error "  echo 'TINKER_API_KEY=tml-your-key-here' >> .env"
+        exit 1
+    fi
+
+    # Make a simple API call to check availability
+    # This uses the session endpoint which is lightweight
+    TINKER_CHECK=$(curl -s -w "%{http_code}" -o /tmp/tinker_check.json \
+        -H "x-api-key: ${TINKER_API_KEY}" \
+        -H "Content-Type: application/json" \
+        -X POST \
+        "https://tinker.thinkingmachines.dev/services/tinker-prod/api/v1/session_heartbeat" \
+        -d '{"session_id": "preflight-check"}' \
+        --connect-timeout 10 \
+        --max-time 15 2>/dev/null || echo "000")
+
+    if [[ "$TINKER_CHECK" == "000" ]]; then
+        log_error "Cannot reach Tinker API. Check your internet connection."
+        exit 1
+    elif [[ "$TINKER_CHECK" == "401" ]] || [[ "$TINKER_CHECK" == "403" ]]; then
+        log_error "Invalid TINKER_API_KEY. Check your API key in .env"
+        exit 1
+    elif [[ "$TINKER_CHECK" == "200" ]] || [[ "$TINKER_CHECK" == "404" ]]; then
+        # 200 = success, 404 = session not found (expected for preflight)
+        log_info "Tinker API is accessible"
+    else
+        log_warn "Tinker API returned status $TINKER_CHECK - proceeding anyway"
+    fi
+
+    rm -f /tmp/tinker_check.json
+fi
+
 # Start Ray infrastructure
 log_info "Starting Ray head..."
 docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head
