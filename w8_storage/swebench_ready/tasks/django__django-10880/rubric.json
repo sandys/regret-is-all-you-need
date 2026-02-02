@@ -1,0 +1,53 @@
+{
+  "task_id": "django__django-10880",
+  "task_type": "swe-bench",
+  "fact_groups": [
+    {
+      "name": "Query Syntax Correctness",
+      "facts": [
+        {
+          "id": "syntax_fixed",
+          "description": "The generated SQL query for Count annotation with Case condition and distinct=True no longer produces a syntax error on Django 2.2+ with any supported database backend.",
+          "weight": 0.7
+        },
+        {
+          "id": "whitespace_present",
+          "description": "The fix correctly adds the missing whitespace (or resolves the missing whitespace issue) in the generated SQL query between `DISTINCT` and `CASE`.",
+          "weight": 0.3
+        }
+      ]
+    },
+    {
+      "name": "Functional Correctness",
+      "facts": [
+        {
+          "id": "test_pass",
+          "description": "The test `test_count_distinct_expression` in `aggregation.tests.AggregateTestCase` passes after applying the fix without modifications to the test itself.",
+          "weight": 0.8
+        },
+        {
+          "id": "correct_count",
+          "description": "The query returns the correct count based on the distinct values and the CASE condition. The results are not affected by the previously existing syntax error, meaning the data is now processed correctly.",
+          "weight": 0.2
+        }
+      ]
+    },
+    {
+      "name": "Regression Avoidance",
+      "facts": [
+        {
+          "id": "no_regression",
+          "description": "The fix does not introduce any new syntax errors or functional regressions in other aggregation queries, especially those involving distinct counts or CASE conditions.",
+          "weight": 0.5
+        },
+        {
+          "id": "supported_backends",
+          "description": "The fix is verified to work across all officially supported Django database backends (e.g., PostgreSQL, MySQL, SQLite, Oracle) for versions supported by Django 2.2+.",
+          "weight": 0.5
+        }
+      ]
+    }
+  ],
+  "difficulty": 6,
+  "total_weight": 3.0
+}

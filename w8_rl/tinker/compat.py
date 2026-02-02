@@ -35,23 +35,43 @@ class TinkerSamplingAdapter:
     ) -> List[dict]:
         """
         Synchronous sampling wrapper returning token lists.
+
+        Uses batched submission: all requests are submitted first (non-blocking),
+        then all results are collected. This avoids missing Tinker's ~10-second
+        clock cycles when the API queue is busy.
+
+        Without batching, sequential submission causes 4+ hour training runs due to
+        cumulative queue wait times (avg 6 min/retry × 315 retries observed).
         """
         import tinker
 
-        results: List[dict] = []
         params = tinker.SamplingParams(max_tokens=max_tokens, stop=stop_sequences)
+
+        # Phase 1: Submit ALL requests first (non-blocking)
+        # This ensures all requests enter the queue before any blocking waits
+        futures = []
         for prompt in prompts:
             future = self._client.sample(
                 prompt=prompt,
                 num_samples=1,
                 sampling_params=params,
             )
+            futures.append(future)
+
+        logger.debug(f"Submitted {len(futures)} sample requests to Tinker queue")
+
+        # Phase 2: Collect all results (blocking)
+        # Total wait time is now max(individual_waits) instead of sum(individual_waits)
+        results: List[dict] = []
+        for i, future in enumerate(futures):
             response = future.result()
             seq = response.sequences[0]
             results.append({
                 "tokens": seq.tokens,
                 "logprobs": seq.logprobs,
             })
+            logger.debug(f"Collected sample result {i + 1}/{len(futures)}")
+
         return results
 
     async def sample_async(

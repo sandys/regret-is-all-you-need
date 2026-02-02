@@ -600,24 +600,52 @@ async def run_training(args: argparse.Namespace) -> None:
             init_tasks = [env.initial_observation() for env in envs]
             init_results = await asyncio.gather(*init_tasks, return_exceptions=True)
 
-            # Run episodes for each environment
+            # Phase 1: Collect all valid observations for batched sampling
+            valid_envs: list[tuple[int, Any, Any, Any]] = []  # (idx, env, obs, stop_condition)
             for i, (env, init_result) in enumerate(zip(envs, init_results)):
                 if isinstance(init_result, Exception):
                     logger.error(f"Task {builder.task_id} env {i}: init failed: {init_result}")
                     continue
-
                 obs, stop_condition = init_result
+                valid_envs.append((i, env, obs, stop_condition))
 
-                # Sample action from policy (returns dict with tokens, logprobs, text)
-                samples = policy.sample([obs], max_tokens=args.max_tokens)
-                tokens = samples[0].get("tokens", [])
-                logprobs = samples[0].get("logprobs", [])
+            if not valid_envs:
+                logger.warning(f"Task {builder.task_id}: all envs failed to initialize")
+                continue
 
-                # Step environment
+            # Phase 2: BATCHED SAMPLING - call policy.sample() ONCE with all observations
+            # This avoids sequential Tinker API queue delays (6+ min/retry × N envs)
+            all_observations = [obs for _, _, obs, _ in valid_envs]
+            logger.debug(f"Task {builder.task_id}: batched sampling {len(all_observations)} observations")
+
+            samples = policy.sample(all_observations, max_tokens=args.max_tokens)
+
+            # Phase 3: Step all environments in parallel
+            async def step_env(env_data: tuple, sample: dict) -> tuple:
+                """Step a single environment with its sampled action."""
+                idx, env, obs, _ = env_data
+                tokens = sample.get("tokens", [])
+                logprobs = sample.get("logprobs", [])
                 step_result = await env.step(tokens)
+                return idx, env, obs, tokens, logprobs, step_result
+
+            step_tasks = [
+                step_env(env_data, sample)
+                for env_data, sample in zip(valid_envs, samples)
+            ]
+            step_results = await asyncio.gather(*step_tasks, return_exceptions=True)
+
+            # Phase 4: Process results and close environments
+            close_tasks = []
+            for result in step_results:
+                if isinstance(result, Exception):
+                    logger.error(f"Task {builder.task_id}: step failed: {result}")
+                    continue
+
+                idx, env, obs, tokens, logprobs, step_result = result
 
                 logger.debug(
-                    f"Task {builder.task_id} env {i}: "
+                    f"Task {builder.task_id} env {idx}: "
                     f"reward={step_result.reward:.4f}, done={step_result.episode_done}"
                 )
 
@@ -636,7 +664,11 @@ async def run_training(args: argparse.Namespace) -> None:
                 trajectories.append(trajectory)
                 task_ids.append(builder.task_id)
 
-                await env.close()
+                close_tasks.append(env.close())
+
+            # Close all environments in parallel
+            if close_tasks:
+                await asyncio.gather(*close_tasks, return_exceptions=True)
 
         logger.info(f"Collected {len(trajectories)} trajectories from {len(builders)} tasks")
 
