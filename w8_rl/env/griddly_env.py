@@ -21,7 +21,7 @@ from w8_rl.rewards.chromiumrl import (
 class GriddlyEnv:
     """Environment for Griddly maze game using CDP."""
 
-    def __init__(self, task_id: str, cdp_url: Optional[str] = None, task_dir: Optional[str] = None):
+    def __init__(self, task_id: str, cdp_url: Optional[str] = None, task_dir: Optional[str] = None, level: int = 0):
         self.task_id = task_id
         self.task_dir = task_dir
         self.android_container = os.environ.get("ANDROID_CONTAINER", "android-world")
@@ -77,7 +77,8 @@ class GriddlyEnv:
         self.grid_reward_enabled = False
         
         # Multi-level progression tracking
-        self.current_level = 0
+        self.current_level = level
+        self.fixed_level = True  # Always lock to the assigned level in curriculum/training mode
         self.levels_completed = 0
         self.total_levels = 5  # Will be detected from YAML if available
 
@@ -86,7 +87,8 @@ class GriddlyEnv:
         print(f"[GriddlyEnv] Setting up task {self.task_id}")
 
         # Config is pushed by orchestration script, so we skip it here to avoid race conditions
-        # await asyncio.to_thread(self._push_game_config)
+        # But for multi-game training, we MUST push it here.
+        await asyncio.to_thread(self._push_game_config)
         
         # Initialize action parser from YAML
         if self.task_dir:
@@ -143,69 +145,96 @@ class GriddlyEnv:
                     )
 
     def _push_game_config(self):
-        """Push griddly.yaml to emulator (blocking call)."""
+        """Push griddly.yaml to emulator using exact docker exec flow."""
+        # Use task_dir if provided, else construct from task_id
         if self.task_dir:
             yaml_file = Path(self.task_dir) / "griddly.yaml"
         else:
-            yaml_file = Path(f"tasks/{self.task_id}/griddly.yaml")
+            # Inside container, tasks are at /home/ray/app/tasks
+            yaml_file = Path("/home/ray/app/tasks") / self.task_id / "griddly.yaml"
 
         if not yaml_file.exists():
             print(f"[GriddlyEnv] Warning: {yaml_file} not found, skipping push")
             return
 
-        # Copy to container
-        subprocess.run(
-            ["docker", "cp", str(yaml_file), f"{self.android_container}:/tmp/griddly.yaml"],
-            check=True,
-        )
-
-        # Create directory on emulator
+        # Use host script flow: docker exec <android_container> adb ...
+        # self.android_container defaults to 'android-world'
+        container = self.android_container
         dest_dir = "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly"
-        subprocess.run(
-            [
-                "docker",
-                "exec",
-                self.android_container,
-                "adb",
-                "-s",
-                "emulator-5554",
-                "shell",
-                "mkdir",
-                "-p",
-                dest_dir,
-            ],
-            check=True,
-        )
+        
+        try:
+            # 0. CLEAR APP DATA (Fresh Start)
+            print(f"[GriddlyEnv] Clearing app data for {container}...")
+            subprocess.run(
+                ["docker", "exec", container, "adb", "shell", "pm", "clear", "com.wootzapp.web"],
+                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+            
+            # 1. PUSH TO CONTAINER /tmp (Step 1 from run_all_tasks.sh)
+            # Note: Since we are in sibling containers, we use docker cp from HOST perspective if possible, 
+            # but since we are inside a container, we must use docker exec to write to the other container.
+            # Actually, 'docker cp' works between host and container. 
+            # To go container-to-sibling-container, we can use:
+            # cat file | docker exec -i container sh -c "cat > /tmp/griddly.yaml"
+            print(f"[GriddlyEnv] Pushing {self.task_id} config to {container} /tmp...")
+            with open(yaml_file, 'rb') as f:
+                subprocess.run(
+                    ["docker", "exec", "-i", container, "sh", "-c", "cat > /tmp/griddly.yaml"],
+                    input=f.read(),
+                    check=True
+                )
 
-        # Push to emulator
-        subprocess.run(
-            [
-                "docker",
-                "exec",
-                self.android_container,
-                "adb",
-                "-s",
-                "emulator-5554",
-                "push",
-                "/tmp/griddly.yaml",
-                f"{dest_dir}/griddly.yaml",
-            ],
-            check=True,
-        )
+            # 2. MKDIR on emulator (Step 2 from run_all_tasks.sh)
+            subprocess.run(
+                ["docker", "exec", container, "adb", "shell", "mkdir", "-p", dest_dir],
+                check=True, stdout=subprocess.DEVNULL
+            )
 
-        print(f"[GriddlyEnv] Pushed griddly.yaml to {dest_dir}")
+            # 3. PUSH from /tmp to emulator storage (Step 3 from run_all_tasks.sh)
+            subprocess.run(
+                ["docker", "exec", container, "adb", "push", "/tmp/griddly.yaml", f"{dest_dir}/griddly.yaml"],
+                check=True, stdout=subprocess.DEVNULL
+            )
+            
+            print(f"[GriddlyEnv] Successfully pushed config for {self.task_id} using docker flow")
+            
+        except Exception as e:
+            print(f"[GriddlyEnv] ERROR in docker config push: {e}")
 
     async def load_game(self, wait_time: float = 5.0):
-        """Load wootzapp://wootz-griddly using CDP navigate."""
+        """Load wootzapp://wootz-griddly and advance to requested level."""
         if self.cdp is None:
             raise RuntimeError("CDP client not initialized")
 
         print(f"[GriddlyEnv] Navigating to {self.game_url}")
 
-        # Navigate using CDP directly
+        # Navigate to base game (Level 0)
         await self.cdp.navigate(self.game_url, wait_time=wait_time)
-
         print("[GriddlyEnv] Game loaded (CDP navigate)")
+        
+        # Advance to requested level if needed
+        if self.current_level > 0:
+            print(f"[GriddlyEnv] Advancing to Level {self.current_level} (clicking Next Level {self.current_level} times)...")
+            
+            # Wait for initial load
+            await asyncio.sleep(2.0)
+            
+            for i in range(self.current_level):
+                print(f"[GriddlyEnv] Advancement {i+1}/{self.current_level}...")
+                success = await self.click_next_level()
+                if not success:
+                    print(f"[GriddlyEnv] ERROR: Failed to click Next Level button on advancement {i+1}")
+                    # Try one retry
+                    await asyncio.sleep(1.0)
+                    success = await self.click_next_level()
+                    if not success:
+                        print("[GriddlyEnv] FATAL: Could not advance level")
+                        break
+                
+                # Wait for level transition
+                await asyncio.sleep(2.0)
+            
+            print(f"[GriddlyEnv] Arrived at Level {self.current_level}")
 
     async def take_screenshot(self) -> str:
         """Take screenshot via CDP and return base64 data."""
@@ -295,6 +324,11 @@ class GriddlyEnv:
             "down": 47,   # KEYCODE_S (maps to down)
             "left": 29,   # KEYCODE_A (maps to left)
             "right": 32,  # KEYCODE_D (maps to right)
+            # Oriented mappings (often returned as strings of numbers)
+            "1": 29,      # KEYCODE_A (Rotate Left)
+            "2": 51,      # KEYCODE_W (Move Forward)
+            "3": 32,      # KEYCODE_D (Rotate Right)
+            "4": 47,      # KEYCODE_S (Move Backward)
         }
         
         # Use action parser to intelligently map the key if available
@@ -305,11 +339,11 @@ class GriddlyEnv:
                 print(f"[GriddlyEnv] Mapped action '{original_key}' -> '{key}'")
 
         # Validate and get keycode
-        key_lower = key.lower()
-        if key_lower not in keycode_map:
+        key_str = str(key).lower().strip()
+        if key_str not in keycode_map:
             raise ValueError(f"Invalid key: {key}. Must be one of {list(keycode_map.keys())}")
 
-        keycode = keycode_map[key_lower]
+        keycode = keycode_map[key_str]
 
         # Press key via ADB
         await asyncio.to_thread(
@@ -344,9 +378,14 @@ class GriddlyEnv:
                             b.textContent.toLowerCase().includes('next') ||
                             b.id === 'nextLevelButton'
                         );
+                        if (!nextLevelBtn) return { found: false, visible: false, text: '' };
                         return {
-                            found: !!nextLevelBtn,
-                            visible: nextLevelBtn && nextLevelBtn.offsetParent !== null
+                            found: true,
+                            visible: nextLevelBtn && nextLevelBtn.offsetParent !== null && !nextLevelBtn.disabled,
+                            text: nextLevelBtn.textContent.trim(),
+                            id: nextLevelBtn.id,
+                            className: nextLevelBtn.className,
+                            rect: nextLevelBtn.getBoundingClientRect()
                         };
                     })()
                 """,
@@ -355,6 +394,9 @@ class GriddlyEnv:
             
             if result and "result" in result and "value" in result["result"]:
                 data = result["result"]["value"]
+                if data.get("found"):
+                    print(f"[GriddlyEnv] DEBUG: Found button: '{data.get('text')}' (id={data.get('id')}, visible={data.get('visible')})")
+                
                 return data.get("found", False) and data.get("visible", False)
         except Exception as e:
             print(f"[GriddlyEnv] Error checking level complete: {e}")
@@ -405,8 +447,11 @@ class GriddlyEnv:
         # Wait a bit for game state to update
         await asyncio.sleep(0.1)
         
-        # Check if level is complete
-        level_complete = await self.check_level_complete()
+        # Wait a bit for game state to update
+        await asyncio.sleep(0.1)
+        
+        # Initialize level_complete
+        level_complete = False
         
         # Log game state after action (cleaner format)
         try:
@@ -423,23 +468,32 @@ class GriddlyEnv:
                     print(f"Grid State:")
                     print(visual_grid)
                     print("=" * 50)
+                elif agent_pos and visual_grid:
+                    # Goal might be hidden (PO) or reached. Don't auto-terminate.
+                    print(f"\n[GriddlyEnv] === Step {self.steps}: Action '{action}' ===")
+                    print(f"Level {self.current_level + 1} | Agent@({agent_pos[0]},{agent_pos[1]}) → Goal Unknown/Reached")
+                    # level_complete = True # DISABLED: specific user request to keep playing
                 else:
                     print(f"[GriddlyEnv] Step {self.steps}: Action='{action}' (grid parse failed)")
                     print(f"Raw game state: {game_state[:500]}...")
         except Exception as e:
             print(f"[GriddlyEnv] Step {self.steps}: Action='{action}' (error: {e})")
 
-        # If level complete, try to advance
+        # If level complete (Goal Reached), try to advance or just report done
         if level_complete:
-            print(f"\n🎉 [GriddlyEnv] Level {self.current_level + 1} Complete!")
-            if self.current_level + 1 < self.total_levels:
-                success = await self.click_next_level()
-                if success:
-                    print(f"[GriddlyEnv] Advanced to Level {self.current_level + 1}")
+            print(f"\n🎉 [GriddlyEnv] Level {self.current_level + 1} Complete (Goal Reached)!")
+            if not self.fixed_level:
+                # Only click next level if we are NOT locked to a specific level
+                if self.current_level + 1 < self.total_levels:
+                    success = await self.click_next_level()
+                    if success:
+                        print(f"[GriddlyEnv] Advanced to Level {self.current_level + 1}")
+                    else:
+                        print(f"[GriddlyEnv] Failed to advance to next level")
                 else:
-                    print(f"[GriddlyEnv] Failed to advance to next level")
+                    print(f"🏆 [GriddlyEnv] ALL {self.total_levels} LEVELS COMPLETED!")
             else:
-                print(f"🏆 [GriddlyEnv] ALL {self.total_levels} LEVELS COMPLETED!")
+                print(f"[GriddlyEnv] Level locking enabled (fixed_level={self.current_level}), not advancing.")
 
         # Only take screenshot if requested (to avoid overwhelming CDP)
         screenshot_b64 = None
@@ -448,7 +502,7 @@ class GriddlyEnv:
 
         return {
             "observation": screenshot_b64,
-            "done": level_complete and (self.current_level + 1 >= self.total_levels),  # Done when all levels complete
+            "done": level_complete,  # Done as soon as level is complete in locked mode
             "info": {
                 "steps": self.steps,
                 "action": action,

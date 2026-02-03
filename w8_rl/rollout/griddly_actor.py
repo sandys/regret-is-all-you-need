@@ -65,7 +65,8 @@ class GriddlyEnvActor:
             await self.env.cleanup()
 
         task_dir = task_payload.get("task_dir")
-        self.env = GriddlyEnv(task_id=self.task_id, cdp_url=self.config.cdp_url, task_dir=task_dir)
+        level = task_payload.get("level", 0)
+        self.env = GriddlyEnv(task_id=self.task_id, cdp_url=self.config.cdp_url, task_dir=task_dir, level=level)
 
         # Setup and Load
         await self.env.setup()
@@ -156,16 +157,15 @@ class GriddlyEnvActor:
         # Parse grid to get positions
         visual_grid, agent_pos, goal_pos, rows = self.env._parse_map_to_grid(game_state)
 
-        done = False
+        done = step_result["done"]
         reward = 0.0
 
         if agent_pos:
             is_goal = goal_pos is None  # Victory if goal disappears
             reward = await self.env.calculate_reward(agent_pos, is_goal)
-            # Disable auto-termination on missing goal to prevent premature stop in non-maze games
             # if is_goal:
-            #     done = True
-            #     reward += 10.0  # Victory bonus
+            #    done = True  # DISABLED: Keep playing for demo video
+            #    reward += 10.0  # Victory bonus
 
         # Check max steps
         if self.env.steps >= self.env.max_steps:

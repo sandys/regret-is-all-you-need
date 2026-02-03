@@ -156,6 +156,58 @@ while [[ $# -gt 0 ]]; do
             MAX_STEPS="$2"
             shift 2
             ;;
+        --curriculum)
+            CURRICULUM="$2"
+            shift 2
+            ;;
+        --iterations-per-stage)
+            ITERATIONS_PER_STAGE="$2"
+            shift 2
+            ;;
+        --max-levels)
+            MAX_LEVELS="$2"
+            shift 2
+            ;;
+        --group-size)
+            GROUP_SIZE="$2"
+            shift 2
+            ;;
+        --max-steps-increase)
+            MAX_STEPS_INCREASE="$2"
+            shift 2
+            ;;
+        --learning-rate)
+            LEARNING_RATE="$2"
+            shift 2
+            ;;
+        --lr-decay)
+            LR_DECAY="$2"
+            shift 2
+            ;;
+        --num-steps)
+            NUM_STEPS="$2"
+            shift 2
+            ;;
+        --output-dir)
+            OUTPUT_DIR="$2"
+            shift 2
+            ;;
+        --groups-per-batch)
+            GROUPS_PER_BATCH="$2"
+            shift 2
+            ;;
+        --max-tokens)
+            MAX_TOKENS="$2"
+            shift 2
+            ;;
+        --lora-rank)
+            LORA_RANK="$2"
+            shift 2
+            ;;
+        --shuffle-tasks)
+            SHUFFLE_TASKS="1"
+            shift
+            ;;
         *)
             echo "Unknown option: $1"
             echo "Usage: $0 [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild]"
@@ -742,13 +794,57 @@ run_tinker() {
     if [ -n "$TASKS" ]; then
         PY_ARGS="$PY_ARGS --task-id $TASKS"
         # Explicitly push the config for this task
-        push_griddly_config "$TASKS"
+        # push_griddly_config "$TASKS"
     fi
     if [ -n "$LIMIT" ]; then
         PY_ARGS="$PY_ARGS --limit $LIMIT"
     fi
     if [ -n "$POLICY" ]; then
         PY_ARGS="$PY_ARGS --policy $POLICY"
+    fi
+
+    # Curriculum & Hyperparameters
+    if [ -n "$CURRICULUM" ]; then
+        PY_ARGS="$PY_ARGS --curriculum $CURRICULUM"
+    fi
+    if [ -n "$ITERATIONS_PER_STAGE" ]; then
+        PY_ARGS="$PY_ARGS --iterations-per-stage $ITERATIONS_PER_STAGE"
+    fi
+    if [ -n "$MAX_LEVELS" ]; then
+        PY_ARGS="$PY_ARGS --max-levels $MAX_LEVELS"
+    fi
+    if [ -n "$GROUP_SIZE" ]; then
+        PY_ARGS="$PY_ARGS --group-size $GROUP_SIZE"
+    fi
+    if [ -n "$MAX_STEPS_INCREASE" ]; then
+        PY_ARGS="$PY_ARGS --max-steps-increase $MAX_STEPS_INCREASE"
+    fi
+    if [ -n "$LEARNING_RATE" ]; then
+        PY_ARGS="$PY_ARGS --learning-rate $LEARNING_RATE"
+    fi
+    if [ -n "$LR_DECAY" ]; then
+        PY_ARGS="$PY_ARGS --lr-decay $LR_DECAY"
+    fi
+    if [ -n "$NUM_STEPS" ]; then
+        PY_ARGS="$PY_ARGS --num-steps $NUM_STEPS"
+    fi
+    if [ -n "$OUTPUT_DIR" ]; then
+        PY_ARGS="$PY_ARGS --output-dir $OUTPUT_DIR"
+    fi
+    if [ -n "$GROUPS_PER_BATCH" ]; then
+        PY_ARGS="$PY_ARGS --groups-per-batch $GROUPS_PER_BATCH"
+    fi
+    if [ -n "$MAX_TOKENS" ]; then
+        PY_ARGS="$PY_ARGS --max-tokens $MAX_TOKENS"
+    fi
+    if [ -n "$LORA_RANK" ]; then
+        PY_ARGS="$PY_ARGS --lora-rank $LORA_RANK"
+    fi
+    if [ -n "$SHUFFLE_TASKS" ]; then
+        PY_ARGS="$PY_ARGS --shuffle-tasks"
+    fi
+    if [ -n "$MAX_STEPS" ]; then
+        PY_ARGS="$PY_ARGS --max-steps $MAX_STEPS"
     fi
 
     # Run inside ray-worker container

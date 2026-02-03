@@ -7,7 +7,7 @@ Analyzes game YAML to determine the correct control scheme:
 """
 
 import yaml
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Any
 from pathlib import Path
 import logging
 
@@ -268,17 +268,13 @@ class GriddlyActionParser:
         logger.info(f"Cardinal mapping: {mapping}")
         return mapping
     
-    def map_action(self, action: str) -> str:
-        """
-        Map an LLM-generated action to the correct game input.
-        
-        Args:
-            action: Raw action string (e.g., "w", "3", "left")
+    def map_action(self, action: Any) -> str:
+        """Map a logical action or key to the correct game key."""
+        if action is None:
+            return "w"
             
-        Returns:
-            Mapped action string suitable for the game
-        """
-        action = action.lower().strip()
+        # Ensure action is a string for case-insensitive lookup
+        action_str = str(action).lower().strip()
         
         # Direct mapping if available
         if action in self.action_map:

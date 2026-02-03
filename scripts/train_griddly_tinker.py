@@ -183,6 +183,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Enable verbose logging",
     )
+    parser.add_argument(
+        "--shuffle-tasks",
+        action="store_true",
+        help="Shuffle tasks before training",
+    )
 
     return parser.parse_args()
 
@@ -288,6 +293,7 @@ async def train_step(
     max_game_steps: int,
     learning_rate: float,
     rollout_timeout: float = 600.0,
+    level: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Execute one GRPO training step."""
     from w8_rl.tinker.training import (
@@ -301,6 +307,10 @@ async def train_step(
     trajectory_groups = []
     task_ids = []
     for builder in batch_builders:
+        # Inject level into task_payload so EnvActor (via reset_external) receives it
+        if level is not None:
+            builder.task_payload["level"] = level
+            
         trajectories = await run_group_rollouts(
             builder, policy, max_tokens, max_game_steps, rollout_timeout=rollout_timeout
         )
@@ -431,6 +441,7 @@ async def run_training(args: argparse.Namespace) -> None:
                 group_size=stage.group_size,
                 batch_size=args.groups_per_batch,
                 max_tokens=args.max_tokens,
+                shuffle=args.shuffle_tasks,
             )
             
             # Train for stage.iterations
@@ -445,7 +456,8 @@ async def run_training(args: argparse.Namespace) -> None:
                 try:
                     metrics = await train_step(
                         batch_builders, policy, training_client,
-                        args.max_tokens, stage.max_steps, stage.learning_rate  # Use stage hyperparams
+                        args.max_tokens, stage.max_steps, stage.learning_rate,  # Use stage hyperparams
+                        level=stage.level
                     )
                     
                     if metrics.get("skipped"):
