@@ -9,11 +9,11 @@
 # 4. Starts Android emulator once
 # 5. For each task:
 #    a. Resets emulator via ADB userspace reboot (~10-15s) - FAST!
-#    b. Runs the task in ray-worker container (connected to Ray head)
+#    b. Runs the task in griddly-ray-worker container (connected to Ray head)
 #    c. Falls back to container restart if userspace reboot fails
 # 6. Cleans up at the end
 #
-# IMPORTANT: Ray head is REQUIRED. The dashboard is available at http://localhost:8265
+# IMPORTANT: Ray head is REQUIRED. The dashboard is available at http://localhost:8275
 #
 # PERFORMANCE: Uses ADB userspace reboot between tasks instead of full container
 # restart. This reduces reset time from ~60s to ~10-15s per task.
@@ -263,7 +263,7 @@ configure_avd_mode() {
 }
 
 # Import an external snapshot file before starting the emulator
-# This requires the android-world container to be running briefly
+# This requires the griddly-android-world container to be running briefly
 import_external_snapshot() {
     local snapshot_path="$1"
 
@@ -275,13 +275,13 @@ import_external_snapshot() {
     log_info "Importing external snapshot from ${snapshot_path}..."
 
     # Start container briefly for import
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" up -d android-world
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" up -d griddly-android-world
 
     # Wait for container to be ready
     local elapsed=0
     local max_wait=60
     while [ $elapsed -lt $max_wait ]; do
-        if docker ps --filter "name=android-world" --filter "status=running" | grep -q android-world; then
+        if docker ps --filter "name=griddly-android-world" --filter "status=running" | grep -q griddly-android-world; then
             break
         fi
         sleep 2
@@ -303,13 +303,13 @@ import_external_snapshot() {
         export EMULATOR_SNAPSHOT_NAME="$imported_name"
     else
         log_error "Failed to import snapshot"
-        docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop android-world 2>/dev/null || true
+        docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop griddly-android-world 2>/dev/null || true
         return 1
     fi
 
     # Stop container - it will be started fresh with the imported snapshot
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop android-world 2>/dev/null || true
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f android-world 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop griddly-android-world 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f griddly-android-world 2>/dev/null || true
 
     return 0
 }
@@ -445,23 +445,23 @@ build_containers() {
         exit 1
     fi
 
-    log_success "Docker stack built (ray-head, ray-worker, android-world)"
+    log_success "Docker stack built (griddly-ray-head, griddly-ray-worker, griddly-android-world)"
 }
 
 # Start Ray head node - REQUIRED for distributed Ray
 start_ray_head() {
     log_info "Starting Ray head node..."
 
-    # Configure for standalone mode (using android-world)
-    export ANDROID_CONTAINER="android-world"
-    export CDP_URL="ws://android-world:9224"
+    # Configure for standalone mode (using griddly-android-world)
+    export ANDROID_CONTAINER="griddly-android-world"
+    export CDP_URL="ws://griddly-android-world:9234"
 
     # Remove any existing container first
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f ray-head 2>/dev/null || true
-    docker rm -f ray-head 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f griddly-ray-head 2>/dev/null || true
+    docker rm -f griddly-ray-head 2>/dev/null || true
 
     # Start Ray head
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" up -d ray-head
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" up -d griddly-ray-head
 
     # Wait for Ray head to be ready
     log_info "Waiting for Ray head to start..."
@@ -470,15 +470,15 @@ start_ray_head() {
 
     while [ $elapsed -lt $max_wait ]; do
         # Check if Ray is accepting connections on port 6379
-        if docker exec ray-head ray status 2>/dev/null | grep -q "Node status"; then
+        if docker exec griddly-ray-head ray status 2>/dev/null | grep -q "Node status"; then
             log_success "Ray head is ready"
 
             # Verify dashboard is accessible
             sleep 2
-            if curl -s http://localhost:8265/api/version > /dev/null 2>&1; then
-                log_success "Ray dashboard available at http://localhost:8265"
+            if curl -s http://localhost:8275/api/version > /dev/null 2>&1; then
+                log_success "Ray dashboard available at http://localhost:8275"
             else
-                log_warn "Ray dashboard not responding on :8265 (may need more time)"
+                log_warn "Ray dashboard not responding on :8275 (may need more time)"
             fi
             return 0
         fi
@@ -490,7 +490,7 @@ start_ray_head() {
     echo ""
 
     log_error "FATAL: Ray head failed to start within ${max_wait}s"
-    docker logs ray-head --tail 30
+    docker logs griddly-ray-head --tail 30
     exit 1
 }
 
@@ -498,10 +498,10 @@ start_ray_head() {
 check_ray_head() {
     log_info "Verifying Ray head is running..."
 
-    if ! docker ps --filter "name=ray-head" --filter "status=running" | grep -q ray-head; then
+    if ! docker ps --filter "name=griddly-ray-head" --filter "status=running" | grep -q griddly-ray-head; then
         log_error "FATAL: Ray head is not running"
         log_error "Ray is REQUIRED for this script. Start it with:"
-        log_error "  docker compose -f $COMPOSE_FILE --profile $PROFILE up -d ray-head"
+        log_error "  docker compose -f $COMPOSE_FILE --profile $PROFILE up -d griddly-ray-head"
         exit 1
     fi
 
@@ -522,8 +522,8 @@ verify_gemini_in_container() {
     # Instantiate the agent to validate credentials and model configuration
     # This catches errors that a simple import would miss
     local model_check=$(docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
-        -e RAY_ADDRESS=ray-head:6379 \
-        ray-worker \
+        -e RAY_ADDRESS=griddly-ray-head:6379 \
+        griddly-ray-worker \
         python3 -c "
 from w8_rl.openhands.agent import OpenHandsAgent
 agent = OpenHandsAgent()  # Validates credentials and model
@@ -552,12 +552,12 @@ cleanup() {
     log_info "Cleaning up..."
 
     # Stop Android emulator
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop android-world 2>/dev/null || true
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f android-world 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop griddly-android-world 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f griddly-android-world 2>/dev/null || true
 
     # Stop Ray head (comment out to keep Ray running between script runs)
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop ray-head 2>/dev/null || true
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f ray-head 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop griddly-ray-head 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f griddly-ray-head 2>/dev/null || true
 
     # Remove any leftover task containers
     docker ps -a --filter "label=w8-rl.role=task" -q | xargs -r docker rm -f 2>/dev/null || true
@@ -580,10 +580,10 @@ start_emulator() {
     configure_avd_mode
 
     # Remove any existing container first
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f android-world 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f griddly-android-world 2>/dev/null || true
 
     # Start fresh
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" up -d android-world
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" up -d griddly-android-world
 
     log_info "Waiting for emulator to start (${EMULATOR_STARTUP_WAIT}s initial wait)..."
     sleep 10  # Brief initial wait
@@ -593,7 +593,7 @@ start_emulator() {
     local healthy=false
 
     while [ $elapsed -lt $EMULATOR_HEALTH_TIMEOUT ]; do
-        local status=$(docker inspect --format='{{.State.Health.Status}}' android-world 2>/dev/null || echo "not_found")
+        local status=$(docker inspect --format='{{.State.Health.Status}}' griddly-android-world 2>/dev/null || echo "not_found")
 
         if [ "$status" = "healthy" ]; then
             healthy=true
@@ -614,7 +614,7 @@ start_emulator() {
 
         # Check for WootzApp package
         log_info "Checking if WootzApp package is installed..."
-        if docker exec android-world adb shell pm list packages | grep -q "com.wootzapp.web"; then
+        if docker exec griddly-android-world adb shell pm list packages | grep -q "com.wootzapp.web"; then
              log_success "WootzApp package (com.wootzapp.web) is installed."
         else
              log_warn "WootzApp package (com.wootzapp.web) is NOT installed."
@@ -627,7 +627,7 @@ start_emulator() {
         # Verify CDP is accessible AND it's WootzApp (not standard Chrome)
         local cdp_ok=false
         for i in {1..10}; do
-            local browser_info=$(docker exec android-world curl -s http://localhost:9224/json/version 2>/dev/null)
+            local browser_info=$(docker exec griddly-android-world curl -s http://localhost:9224/json/version 2>/dev/null)
             if [ -n "$browser_info" ]; then
                 # Check for WootzApp (Chrome/127.x) - WootzApp is based on Chrome 127
                 if echo "$browser_info" | grep -q "Chrome/127"; then
@@ -649,12 +649,12 @@ start_emulator() {
             return 0
         else
             log_error "CDP endpoint not responding or wrong browser"
-            log_error "Expected WootzApp (Chrome/127.x), check android-world container"
+            log_error "Expected WootzApp (Chrome/127.x), check griddly-android-world container"
             return 1
         fi
     else
         log_error "Emulator did not become healthy within ${EMULATOR_HEALTH_TIMEOUT}s"
-        docker logs android-world --tail 50
+        docker logs griddly-android-world --tail 50
         return 1
     fi
 }
@@ -673,16 +673,16 @@ stop_emulator() {
 reset_emulator() {
     log_info "Resetting Android emulator via userspace reboot..."
 
-    local adb_host="android-world:5555"
-    local cdp_host="android-world"
+    local adb_host="griddly-android-world:5555"
+    local cdp_host="griddly-android-world"
     local cdp_port="9224"
     local timeout_s=30
 
-    # Run userspace reboot from ray-worker container (which has ADB installed)
+    # Run userspace reboot from griddly-ray-worker container (which has ADB installed)
     local reset_result=$(docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
-        -e RAY_ADDRESS=ray-head:6379 \
+        -e RAY_ADDRESS=griddly-ray-head:6379 \
         --no-deps \
-        ray-worker \
+        griddly-ray-worker \
         python3 -c "
 import asyncio
 from w8_rl.rollout.env_reset import userspace_reset_environment
@@ -717,7 +717,7 @@ exit(0 if result else 1)
         sleep 5
 
         # Verify CDP is accessible
-        if docker exec android-world curl -s http://localhost:9224/json/version | grep -q "Chrome/127"; then
+        if docker exec griddly-android-world curl -s http://localhost:9224/json/version | grep -q "Chrome/127"; then
             log_success "CDP endpoint ready after reset"
             return 0
         else
@@ -780,12 +780,12 @@ run_task() {
     log_info "RUNNING TASK: $task_id"
     log_info "============================================================"
 
-    # Run in ray-worker container, connected to Ray head
+    # Run in griddly-ray-worker container, connected to Ray head
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
         --user root \
         -e DOCKER_BUILDKIT=1 \
-        -e RAY_ADDRESS=ray-head:6379 \
-        ray-worker \
+        -e RAY_ADDRESS=griddly-ray-head:6379 \
+        griddly-ray-worker \
         w8-rl execute --task "$task_id" $SKIP_VISUAL $DESIGN2CODE_OFFICIAL $MODEL --output /home/ray/app/output
 
     local exit_code=$?
@@ -816,11 +816,11 @@ run_openspiel() {
         log_success "OpenSpiel source cloned"
     fi
 
-    # Run inside ray-worker container
+    # Run inside griddly-ray-worker container
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
         --user root \
         -e PYTHONPATH="/home/ray/app:/home/ray/app/open_spiel" \
-        ray-worker \
+        griddly-ray-worker \
         bash -c "pip install open-spiel tensorflow && python3 /home/ray/app/scripts/play_griddly_openspiel.py"
 
     local exit_code=$?
@@ -907,14 +907,17 @@ run_tinker() {
         PY_ARGS="$PY_ARGS --max-steps $MAX_STEPS"
     fi
 
-    # Run inside ray-worker container
+    # Run inside griddly-ray-worker container
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
         --user root \
-        -e RAY_ADDRESS=ray://ray-head:10001 \
+        -e RAY_ADDRESS=ray://griddly-ray-head:10001 \
+        -e CDP_URL=http://griddly-android-world:9224 \
+        -e ANDROID_CONTAINER=griddly-android-world \
+        -e DOCKER_NETWORK=griddly-ray-w8-rl \
         -e TINKER_API_KEY="${TINKER_API_KEY}" \
         -e TINKER_MODEL="${TINKER_MODEL}" \
         -e PYTHONPATH="/home/ray/app" \
-        ray-worker \
+        griddly-ray-worker \
         python3 /home/ray/app/scripts/train_griddly_tinker.py $PY_ARGS
 
     local exit_code=$?

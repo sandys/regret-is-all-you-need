@@ -7,8 +7,7 @@ Provides batch creation and GRPO group management for Design2Code tasks.
 import logging
 import random
 import uuid
-from typing import TYPE_CHECKING, Any, Optional
-import Dataclasses, List, Dict
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from w8_rl.tinker.env_adapter import TinkerEnvAdapter
 from w8_rl.tinker.renderer import W8RLRenderer

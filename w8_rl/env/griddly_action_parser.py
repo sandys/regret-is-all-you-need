@@ -127,8 +127,8 @@ class GriddlyActionParser:
         Returns:
             True if oriented movement detected
         """
-        if action_name.lower() != 'move':
-            return False
+        # if action_name.lower() != 'move':
+        #     return False
         
         if not inputs:
             return False
@@ -172,22 +172,31 @@ class GriddlyActionParser:
         Returns:
             True if cardinal movement detected
         """
-        if action_name.lower() != 'move':
-            return False
+        # if action_name.lower() != 'move':
+        #     return False
         
         # If no inputs specified, assume cardinal (default WASD)
         if not inputs:
-            return True
+            return action_name.lower() == 'move'
         
         # Check for cardinal direction keywords
         cardinal_keywords = ['up', 'down', 'left', 'right', 'north', 'south', 'east', 'west']
         
+        # Check for VectorToDest usage (strong indicator)
+        has_vector_movement = False
+
         for input_id, input_data in inputs.items():
             desc = input_data.get('Description', '').lower()
             if any(keyword in desc for keyword in cardinal_keywords):
                 return True
-        
-        return False
+            
+            vector = input_data.get('VectorToDest')
+            if vector and isinstance(vector, list) and len(vector) == 2:
+                # Check for unit vectors [0,1], [0,-1], [1,0], [-1,0]
+                if all(val in [-1, 0, 1] for val in vector):
+                    has_vector_movement = True
+
+        return has_vector_movement
     
     def _build_oriented_map(self, inputs: Dict) -> Dict[str, str]:
         """
@@ -251,7 +260,9 @@ class GriddlyActionParser:
         # Try to detect specific direction mapping from YAML
         for input_id, input_data in inputs.items():
             desc = input_data.get('Description', '').lower()
+            vector = input_data.get('VectorToDest')
             
+            # 1. Check Description
             if 'up' in desc or 'north' in desc:
                 mapping['w'] = input_id
                 mapping['2'] = input_id
@@ -264,6 +275,23 @@ class GriddlyActionParser:
             elif 'right' in desc or 'east' in desc:
                 mapping['d'] = input_id
                 mapping['3'] = input_id
+            
+            # 2. Check VectorToDest [x, y]
+            # Standard Griddly: y increases downwards (0,1 is Down)
+            elif vector and isinstance(vector, list) and len(vector) == 2:
+                x, y = vector
+                if x == 0 and y == -1: # Up
+                    mapping['w'] = input_id
+                    mapping['2'] = input_id
+                elif x == 0 and y == 1: # Down
+                    mapping['s'] = input_id
+                    mapping['4'] = input_id
+                elif x == -1 and y == 0: # Left
+                    mapping['a'] = input_id
+                    mapping['1'] = input_id
+                elif x == 1 and y == 0: # Right
+                    mapping['d'] = input_id
+                    mapping['3'] = input_id
         
         logger.info(f"Cardinal mapping: {mapping}")
         return mapping

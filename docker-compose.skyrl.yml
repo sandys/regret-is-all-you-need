@@ -25,12 +25,12 @@ services:
   # ============================================
   # Ray Head Node
   # ============================================
-  ray-head:
+  griddly-ray-head:
     build:
       context: .
       dockerfile: Dockerfile.ray-worker
-    container_name: ray-head
-    hostname: ray-head
+    container_name: griddly-ray-head
+    hostname: griddly-ray-head
     command: >
       ray start --head
       --port=6379
@@ -42,7 +42,7 @@ services:
       - "6379:6379"      # Ray client port
       - "8265:8265"      # Ray dashboard
     environment:
-      - RAY_ADDRESS=ray-head:6379
+      - RAY_ADDRESS=griddly-ray-head:6379
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -50,7 +50,7 @@ services:
       - ./output:/home/ray/app/output
       - ./secrets:/home/ray/app/secrets:ro
     networks:
-      - skyrl-net
+      - griddly-skyrl-net
     deploy:
       resources:
         limits:
@@ -59,22 +59,22 @@ services:
   # ============================================
   # SkyRL Worker (Generator)
   # ============================================
-  skyrl-worker:
+  griddly-skyrl-worker:
     build:
       context: .
       dockerfile: Dockerfile.ray-worker
-    container_name: skyrl-worker
-    hostname: skyrl-worker
+    container_name: griddly-skyrl-worker
+    hostname: griddly-skyrl-worker
     # Don't start automatically - used for running commands
     profiles: ["worker"]
     stdin_open: true
     tty: true
     environment:
-      - RAY_ADDRESS=ray-head:6379
+      - RAY_ADDRESS=griddly-ray-head:6379
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - CDP_URL=http://android-world:9224
-      - DOCKER_NETWORK=skyrl-net
-      - ANDROID_CONTAINER=android-world
+      - CDP_URL=http://griddly-android-world:9224
+      - DOCKER_NETWORK=griddly-skyrl-net
+      - ANDROID_CONTAINER=griddly-android-world
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./tasks:/home/ray/app/tasks:ro
@@ -82,20 +82,20 @@ services:
       - ./secrets:/home/ray/app/secrets:ro
       - ./configs:/home/ray/app/configs:ro
     depends_on:
-      - ray-head
-      - android-world
+      - griddly-ray-head
+      - griddly-android-world
     networks:
-      - skyrl-net
+      - griddly-skyrl-net
 
   # ============================================
   # Android Emulator for ChromiumRL Rewards
   # ============================================
-  android-world:
+  griddly-android-world:
     build:
       context: ./android_world
       dockerfile: Dockerfile
-    container_name: android-world
-    hostname: android-world
+    container_name: griddly-android-world
+    hostname: griddly-android-world
     privileged: true
     devices:
       - /dev/kvm:/dev/kvm
@@ -107,7 +107,7 @@ services:
       - CDP_PORT=9224
       - CDP_SOCKET_NAME=wootzapp_world_devtools
     networks:
-      - skyrl-net
+      - griddly-skyrl-net
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9224/json/version"]
       interval: 30s
@@ -122,8 +122,8 @@ services:
           memory: 2G
 
 networks:
-  skyrl-net:
-    name: skyrl-net
+  griddly-skyrl-net:
+    name: griddly-skyrl-net
     driver: bridge
 
 

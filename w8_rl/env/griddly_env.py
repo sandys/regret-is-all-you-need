@@ -118,7 +118,7 @@ class GriddlyEnv:
 
         for attempt in range(max_retries):
             try:
-                self.cdp = CDPClient(ws_url=self.cdp_url)
+                self.cdp = CDPClient(ws_url=self.cdp_url, use_browser_websocket=False)
 
                 # Wait for CDP to be ready
                 ready = await self.cdp.wait_for_ready(timeout=30)
@@ -307,11 +307,59 @@ class GriddlyEnv:
             if first_goal:
                 goal_pos = (int(first_goal.group(1)), int(first_goal.group(2)))
 
+        # Fallback for RTS/Multi-unit games (e.g., Kill The King) where Agent/Goals aren't explicit
+        # We assume Player 1 is 'Agent' and Player 2 is 'Target'
+        if not agent_pos:
+            # Strategy: Look for specific units. 
+            # If numbers present (k1, w1), use them.
+            # If not (k, w), assume P1 is in top-left half, P2 in bottom-right.
+            candidates = []
+            for r, row in enumerate(rows):
+                for c, cell in enumerate(row):
+                    clean_cell = cell.strip()
+                    # Check for explicit P1
+                    if "1" in clean_cell and clean_cell not in ["1", "2", "3", "4"]: # Exclude pure numbers if any
+                        agent_pos = (c, r)
+                        break
+                    # Collect P1 candidates (k, w, a, h)
+                    if clean_cell in ["k", "w", "a", "h"]:
+                        candidates.append((c, r))
+                if agent_pos: break
+            
+            # If no explicit "1" found, pick top-most candidate
+            if not agent_pos and candidates:
+                agent_pos = candidates[0]
+
+        if not goal_pos:
+            candidates = []
+            for r, row in enumerate(rows):
+                for c, cell in enumerate(row):
+                    clean_cell = cell.strip()
+                    # Check for explicit P2
+                    if "2" in clean_cell and clean_cell not in ["1", "2", "3", "4"]:
+                        goal_pos = (c, r)
+                        break
+                     # Collect P2 candidates
+                    if clean_cell in ["k", "w", "a", "h"]:
+                        candidates.append((c, r))
+                if goal_pos: break
+            
+            # If no explicit "2" found, pick bottom-most candidate
+            if not goal_pos and candidates:
+                goal_pos = candidates[-1]
+                # Ensure it's not the same as agent (e.g. if only 1 unit exists)
+                if goal_pos == agent_pos and len(candidates) > 1:
+                    goal_pos = candidates[-1]
+                elif goal_pos == agent_pos:
+                    goal_pos = None # Only 1 unit, no goal?
+
         # Format as visual grid with row/col numbers
         grid_lines = []
-        grid_lines.append("   " + "".join(f"{i:2}" for i in range(len(rows[0]))))
+        # Use 3-char width for columns to handle "w1", "k2" etc.
+        grid_lines.append("   " + "".join(f"{i:>3}" for i in range(len(rows[0]))))
         for i, row in enumerate(rows):
-            row_display = "".join(f" {cell}" for cell in row)
+            # Pad cells to length 3
+            row_display = "".join(f"{cell:>3}" for cell in row)
             grid_lines.append(f"{i:2}{row_display}")
 
         visual_grid = "\n".join(grid_lines)
@@ -332,12 +380,20 @@ class GriddlyEnv:
             "left": 29,   # KEYCODE_A (maps to left)
             "right": 32,  # KEYCODE_D (maps to right)
             # Oriented mappings (often returned as strings of numbers)
-            "1": 29,      # KEYCODE_A (Rotate Left)
-            "2": 51,      # KEYCODE_W (Move Forward)
-            "3": 32,      # KEYCODE_D (Rotate Right)
-            "4": 47,      # KEYCODE_S (Move Backward)
+            # NOTE: These override numeric keys if they clash. 
+            # Ideally, we should use numeric keycodes for numbers if the game expects them.
+            # But many Griddly games map '1' to 'A'.
+            # "1": 29,      # KEYCODE_A (Rotate Left)
+            # "2": 51,      # KEYCODE_W (Move Forward)
+            # "3": 32,      # KEYCODE_D (Rotate Right)
+            # "4": 47,      # KEYCODE_S (Move Backward)
         }
         
+        # Add numeric key mappings (0-9 -> KEYCODE_0-KEYCODE_9)
+        # ADB Keycodes: 0=7, 1=8, ... 9=16
+        for i in range(10):
+            keycode_map[str(i)] = 7 + i
+
         # Use action parser to intelligently map the key if available
         original_key = key
         if self.action_parser:

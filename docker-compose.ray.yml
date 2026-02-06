@@ -25,12 +25,12 @@ services:
   # ============================================
   # Ray Head Node
   # ============================================
-  ray-head:
+  griddly-ray-head:
     build:
       context: .
       dockerfile: Dockerfile.ray-worker
-    container_name: ray-head
-    hostname: ray-head
+    container_name: griddly-ray-head
+    hostname: griddly-ray-head
     # Shared memory for Ray object store (critical for performance)
     shm_size: '4gb'
     # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
@@ -56,7 +56,7 @@ services:
       - ./output:/home/ray/app/output
       # Secrets
       - ./secrets:/home/ray/app/secrets:ro
-      - rollout-screenshots:/tmp/rollout/screenshots
+      - griddly-rollout-screenshots:/tmp/rollout/screenshots
       # Mount source code
       - ./w8_rl:/home/ray/app/w8_rl:ro
       - ./scripts:/home/ray/app/scripts:ro
@@ -71,9 +71,9 @@ services:
       - ANDROID_CONTAINER=${ANDROID_CONTAINER:-android-sidecar-0}
       - TINKER_API_KEY=${TINKER_API_KEY}
       # Use android-world for standalone mode (default), android-sidecar-0 for cluster mode
-      - CDP_URL=${CDP_URL:-ws://android-world:9224}
-      - ADB_HOST=${ADB_HOST:-android-world:5555}
-      - ANDROID_CONTAINER=${ANDROID_CONTAINER:-android-world}
+      - CDP_URL=${CDP_URL:-ws://griddly-android-world:9224}
+      - ADB_HOST=${ADB_HOST:-griddly-android-world:5555}
+      - ANDROID_CONTAINER=${ANDROID_CONTAINER:-griddly-android-world}
 
       # Host project directory for sibling container volume mounts
       - HOST_PROJECT_DIR=${PWD}
@@ -81,7 +81,7 @@ services:
     # In standalone mode, android-world is used instead (managed by run_all_tasks.sh)
     # In cluster mode, workers depend on their respective android sidecars
     networks:
-      - ray-w8-rl
+      - griddly-ray-w8-rl
     healthcheck:
       test: ["CMD", "ray", "status"]
       interval: 30s
@@ -95,25 +95,25 @@ services:
   # - Pre-downloads CLIP model at build time (no runtime download)
   # - Connects to Ray cluster and registers as detached actor
   # - One instance serves all ray-worker containers
-  clip-server:
+  griddly-clip-server:
     build:
       context: .
       dockerfile: docker/Dockerfile.clip-server
-    image: rollout-clip-server
-    container_name: clip-server
-    hostname: clip-server
+    image: griddly-rollout-clip-server
+    container_name: griddly-clip-server
+    hostname: griddly-clip-server
     shm_size: '2gb'
     environment:
       # MUST use Ray client protocol for cross-container connections
-      - RAY_ADDRESS=ray://ray-head:10001
+      - RAY_ADDRESS=ray://griddly-ray-head:10001
       - RAY_NAMESPACE=w8rl
     depends_on:
-      ray-head:
+      griddly-ray-head:
         condition: service_healthy
     networks:
-      - ray-w8-rl
+      - griddly-ray-w8-rl
     healthcheck:
-      test: ["CMD", "python", "-c", "import ray; ray.init(address='ray://ray-head:10001', namespace='w8rl'); ray.get_actor('clip_server', namespace='w8rl')"]
+      test: ["CMD", "python", "-c", "import ray; ray.init(address='ray://griddly-ray-head:10001', namespace='w8rl'); ray.get_actor('clip_server', namespace='w8rl')"]
       interval: 30s
       timeout: 15s
       retries: 5
@@ -127,12 +127,12 @@ services:
   # ============================================
   # Async Docker capacity manager for Ray workers (FastAPI + aiodocker)
   # Manages worker container lifecycle, health checks, and reconciliation
-  nodemanager:
+  griddly-nodemanager:
     build:
       context: .
       dockerfile: Dockerfile.ray-worker
-    container_name: nodemanager
-    hostname: nodemanager
+    container_name: griddly-nodemanager
+    hostname: griddly-nodemanager
     command: >
       bash -c "
         python -m w8_rl.nodemanager.api
@@ -147,15 +147,15 @@ services:
     environment:
       - NODEMANAGER_HOST=0.0.0.0
       - NODEMANAGER_PORT=8300
-      - DOCKER_NETWORK=ray-w8-rl
-      - RAY_HEAD_ADDRESS=ray-head:6379
+      - DOCKER_NETWORK=griddly-ray-w8-rl
+      - RAY_HEAD_ADDRESS=griddly-ray-head:6379
       - MAX_WORKERS=10
       - STATE_FILE=/home/ray/app/data/nodemanager/state.json
       - PYTHONPATH=/home/ray/app
     group_add:
       - "${DOCKER_GID:-118}"
     networks:
-      - ray-w8-rl
+      - griddly-ray-w8-rl
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8300/health"]
       interval: 30s
@@ -166,12 +166,12 @@ services:
   # Rollout Coordinator
   # ============================================
   # Orchestrates EnvMaster, TrainerActor, and spawns workers via placement groups
-  coordinator:
+  griddly-coordinator:
     build:
       context: .
       dockerfile: Dockerfile.ray-worker
-    container_name: coordinator
-    hostname: coordinator
+    container_name: griddly-coordinator
+    hostname: griddly-coordinator
     shm_size: '4gb'
     group_add:
       - "${DOCKER_GID:-118}"
@@ -181,23 +181,23 @@ services:
       - ./data:/home/ray/app/data
       - ./output:/home/ray/app/output
       - ./secrets:/home/ray/app/secrets:ro
-      - rollout-screenshots:/tmp/rollout/screenshots  # Shared screenshot storage
+      - griddly-rollout-screenshots:/tmp/rollout/screenshots  # Shared screenshot storage
     environment:
-      - RAY_ADDRESS=ray-head:6379
+      - RAY_ADDRESS=griddly-ray-head:6379
       - RAY_NAMESPACE=w8rl
-      - DOCKER_NETWORK=ray-w8-rl
+      - DOCKER_NETWORK=griddly-ray-w8-rl
       - DOCKER_BUILDKIT=1
       - PYTHONPATH=/home/ray/app
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
       - HOST_PROJECT_DIR=${PWD}
-      - NODEMANAGER_URL=http://nodemanager:8300
+      - NODEMANAGER_URL=http://griddly-nodemanager:8300
     depends_on:
-      ray-head:
+      griddly-ray-head:
         condition: service_healthy
-      nodemanager:
+      griddly-nodemanager:
         condition: service_healthy
     networks:
-      - ray-w8-rl
+      - griddly-ray-w8-rl
     profiles:
       - coordinator
 
@@ -205,13 +205,13 @@ services:
   # Ray Worker 0 + Android Sidecar
   # ============================================
   # Standalone worker for testing (run with: docker compose run ray-worker)
-  ray-worker:
+  griddly-ray-worker:
     build:
       context: .
       dockerfile: Dockerfile.ray-worker
-    image: rollout-ray-worker
-    container_name: ray-worker
-    hostname: ray-worker
+    image: griddly-rollout-ray-worker
+    container_name: griddly-ray-worker
+    hostname: griddly-ray-worker
     # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
     group_add:
       - "${DOCKER_GID:-118}"  # Docker socket GID on host (override with DOCKER_GID env var)
@@ -229,11 +229,11 @@ services:
       # MUST use Ray client protocol for standalone workers that don't join the cluster
       # GCS address (ray-head:6379) only works if container has done "ray start --address=..."
       # ray:// protocol allows external containers to connect without joining
-      - RAY_ADDRESS=ray://ray-head:10001
+      - RAY_ADDRESS=ray://griddly-ray-head:10001
       - RAY_NAMESPACE=w8rl
-      - CDP_URL=http://android-world:9224
-      - ANDROID_CONTAINER=android-world
-      - DOCKER_NETWORK=ray-w8-rl
+      - CDP_URL=http://griddly-android-world:9224
+      - ANDROID_CONTAINER=griddly-android-world
+      - DOCKER_NETWORK=griddly-ray-w8-rl
       - W8_RL_TASKS_DIR=/home/ray/app/tasks
       - DOCKER_BUILDKIT=1
       - PYTHONPATH=/home/ray/app
@@ -242,20 +242,20 @@ services:
       # Host project directory for sibling container mounts
       - HOST_PROJECT_DIR=${PWD}
     networks:
-      - ray-w8-rl
+      - griddly-ray-w8-rl
     profiles:
       - standalone
 
   # Standalone Tinker worker (inherits from ray-worker image)
   # Run with: docker compose run ray-worker-tinker
-  ray-worker-tinker:
+  griddly-ray-worker-tinker:
     build:
       context: .
       dockerfile: Dockerfile.ray-worker
       target: ray-worker-tinker
-    image: rollout-ray-worker-tinker
-    container_name: ray-worker-tinker
-    hostname: ray-worker-tinker
+    image: griddly-rollout-ray-worker-tinker
+    container_name: griddly-ray-worker-tinker
+    hostname: griddly-ray-worker-tinker
     # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
     group_add:
       - "${DOCKER_GID:-118}"  # Docker socket GID on host (override with DOCKER_GID env var)
@@ -270,11 +270,11 @@ services:
       - ./scripts:/home/ray/app/scripts:ro
     environment:
       # MUST use Ray client protocol for standalone workers that don't join the cluster
-      - RAY_ADDRESS=ray://ray-head:10001
+      - RAY_ADDRESS=ray://griddly-ray-head:10001
       - RAY_NAMESPACE=w8rl
-      - CDP_URL=http://android-world:9224
-      - ANDROID_CONTAINER=android-world
-      - DOCKER_NETWORK=ray-w8-rl
+      - CDP_URL=http://griddly-android-world:9224
+      - ANDROID_CONTAINER=griddly-android-world
+      - DOCKER_NETWORK=griddly-ray-w8-rl
       - W8_RL_TASKS_DIR=/home/ray/app/tasks
       - DOCKER_BUILDKIT=1
       - PYTHONPATH=/home/ray/app
@@ -283,16 +283,16 @@ services:
       # Host project directory for sibling container mounts
       - HOST_PROJECT_DIR=${PWD}
     networks:
-      - ray-w8-rl
+      - griddly-ray-w8-rl
     profiles:
       - standalone
 
-  ray-worker-0:
+  griddly-ray-worker-0:
     build:
       context: .
       dockerfile: Dockerfile.ray-worker
-    container_name: ray-worker-0
-    hostname: ray-worker-0
+    container_name: griddly-ray-worker-0
+    hostname: griddly-ray-worker-0
     shm_size: '4gb'
     # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
     group_add:
@@ -307,13 +307,13 @@ services:
       - ./data:/home/ray/app/data
       - ./checkpoints:/home/ray/app/checkpoints
       - ./secrets:/home/ray/app/secrets:ro
-      - rollout-screenshots:/tmp/rollout/screenshots  # Shared screenshot storage for locality
+      - griddly-rollout-screenshots:/tmp/rollout/screenshots  # Shared screenshot storage for locality
     environment:
-      - RAY_ADDRESS=ray-head:6379
+      - RAY_ADDRESS=griddly-ray-head:6379
       - RAY_NAMESPACE=w8rl
-      - CDP_URL=http://android-sidecar-0:9224
-      - ANDROID_CONTAINER=android-sidecar-0
-      - DOCKER_NETWORK=ray-w8-rl
+      - CDP_URL=http://griddly-android-sidecar-0:9224
+      - ANDROID_CONTAINER=griddly-android-sidecar-0
+      - DOCKER_NETWORK=griddly-ray-w8-rl
       - W8_RL_TASKS_DIR=/home/ray/app/tasks
       - DOCKER_BUILDKIT=1
       - PYTHONPATH=/home/ray/app
@@ -321,12 +321,12 @@ services:
       # Host project directory for sibling container volume mounts
       - HOST_PROJECT_DIR=${PWD}
     depends_on:
-      ray-head:
+      griddly-ray-head:
         condition: service_healthy
-      android-sidecar-0:
+      griddly-android-sidecar-0:
         condition: service_healthy
     networks:
-      - ray-w8-rl
+      - griddly-ray-w8-rl
     profiles:
       - cluster  # Only start with: docker compose --profile cluster up
 
@@ -334,12 +334,12 @@ services:
   # Android Emulator (shared base config)
   # ============================================
   # Used by both standalone (android-world) and cluster (android-sidecar-0) profiles
-  android-sidecar-0: &android-base
+  griddly-android-sidecar-0: &android-base
     build:
       context: ./android_world
       dockerfile: Dockerfile
-    container_name: android-sidecar-0
-    hostname: android-sidecar-0
+    container_name: griddly-android-sidecar-0
+    hostname: griddly-android-sidecar-0
     privileged: true
     devices:
       - /dev/kvm:/dev/kvm
@@ -366,10 +366,10 @@ services:
       # Emulator optimization flags (GPU mode for Quick Boot compatibility)
       - EMULATOR_EXTRA_FLAGS=${EMULATOR_EXTRA_FLAGS:--gpu swiftshader_indirect}
     networks:
-      - ray-w8-rl
+      - griddly-ray-w8-rl
     volumes:
-      - android-dot-android:/root/.android
-      - android-emulator:/root/android_emulator
+      - griddly-android-dot-android:/root/.android
+      - griddly-android-emulator:/root/android_emulator
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9224/json/version"]
       interval: 30s
@@ -382,61 +382,61 @@ services:
   # ============================================
   # Ray Worker 1 + Android Sidecar (scale up as needed)
   # ============================================
-  ray-worker-1:
+  griddly-ray-worker-1:
     build:
       context: .
       dockerfile: Dockerfile.ray-worker
-    container_name: ray-worker-1
-    hostname: ray-worker-1
+    container_name: griddly-ray-worker-1
+    hostname: griddly-ray-worker-1
     # Add docker group for socket access (detect with: stat -c '%g' /var/run/docker.sock)
     group_add:
       - "${DOCKER_GID:-118}"  # Docker socket GID on host (override with DOCKER_GID env var)
     command: >
       bash -c "
-        ray start --address=ray-head:6379 --block
+        ray start --address=griddly-ray-head:6379 --block
       "
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./data:/home/ray/app/data
       - ./checkpoints:/home/ray/app/checkpoints
       - ./secrets:/home/ray/app/secrets:ro
-      - rollout-screenshots:/tmp/rollout/screenshots  # Shared screenshot storage for locality
+      - griddly-rollout-screenshots:/tmp/rollout/screenshots  # Shared screenshot storage for locality
     environment:
-      - RAY_ADDRESS=ray-head:6379
+      - RAY_ADDRESS=griddly-ray-head:6379
       - RAY_NAMESPACE=w8rl
-      - CDP_URL=http://android-sidecar-1:9224
-      - ANDROID_CONTAINER=android-sidecar-1
+      - CDP_URL=http://griddly-android-sidecar-1:9224
+      - ANDROID_CONTAINER=griddly-android-sidecar-1
       - DOCKER_BUILDKIT=1
       - PYTHONPATH=/home/ray/app
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
     depends_on:
-      ray-head:
+      griddly-ray-head:
         condition: service_healthy
-      android-sidecar-1:
+      griddly-android-sidecar-1:
         condition: service_healthy
     networks:
-      - ray-w8-rl
+      - griddly-ray-w8-rl
     profiles:
       - multi-worker  # Only start with: docker compose --profile multi-worker up
 
-  android-sidecar-1:
+  griddly-android-sidecar-1:
     build:
       context: ./android_world
       dockerfile: Dockerfile
-    container_name: android-sidecar-1
-    hostname: android-sidecar-1
+    container_name: griddly-android-sidecar-1
+    hostname: griddly-android-sidecar-1
     privileged: true
     devices:
       - /dev/kvm:/dev/kvm
     ports:
       - "9225:9224"      # CDP port (different host port)
-      - "5555:5554"      # ADB port (different host port)
+      - "5556:5554"      # ADB port (different host port)
     environment:
       - BROWSER=wootzapp
       - CDP_PORT=9224
       - CDP_SOCKET_NAME=wootzapp_world_devtools
     networks:
-      - ray-w8-rl
+      - griddly-ray-w8-rl
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9224/json/version"]
       interval: 30s
@@ -449,14 +449,14 @@ services:
   # ============================================
   # Design2Code Ground Truth Evaluation
   # ============================================
-  design2code-eval:
+  griddly-design2code-eval:
     build:
       context: ./docker/design2code-eval
       dockerfile: Dockerfile
-    image: design2code-eval:latest
-    container_name: design2code-eval
+    image: griddly-design2code-eval:latest
+    container_name: griddly-design2code-eval
     networks:
-      - ray-w8-rl
+      - griddly-ray-w8-rl
     profiles:
       - eval  # Build with: docker compose --profile eval build design2code-eval
 
@@ -464,24 +464,24 @@ services:
   # Android Emulators for standalone testing
   # ============================================
   # Inherits from android-base, only overrides name and profile
-  android-world:
+  griddly-android-world:
     <<: *android-base
-    container_name: android-world
-    hostname: android-world
+    container_name: griddly-android-world
+    hostname: griddly-android-world
     profiles:
       - standalone
 
   # Second Android emulator for parallel rollouts with full isolation
-  android-world-1:
+  griddly-android-world-1:
     <<: *android-base
-    container_name: android-world-1
-    hostname: android-world-1
+    container_name: griddly-android-world-1
+    hostname: griddly-android-world-1
     ports:
       - "9225:9224"      # CDP port (different host port)
       - "5556:5554"      # ADB port (different host port)
     volumes:
-      - android-dot-android-1:/root/.android
-      - android-emulator-1:/root/android_emulator
+      - griddly-android-dot-android-1:/root/.android
+      - griddly-android-emulator-1:/root/android_emulator
     profiles:
       - standalone
       - multi-emulator
@@ -489,20 +489,20 @@ services:
 volumes:
   # Shared screenshot storage for InferenceRouter locality
   # All EnvActors write screenshots here; colocated InferenceRouter reads them
-  rollout-screenshots:
+  griddly-rollout-screenshots:
     driver: local
   # Persist AVD data and emulator state for quickboot snapshots
-  android-dot-android:
+  griddly-android-dot-android:
     driver: local
-  android-emulator:
+  griddly-android-emulator:
     driver: local
   # Second emulator volumes (for parallel isolation)
-  android-dot-android-1:
+  griddly-android-dot-android-1:
     driver: local
-  android-emulator-1:
+  griddly-android-emulator-1:
     driver: local
 
 networks:
-  ray-w8-rl:
-    name: ray-w8-rl
+  griddly-ray-w8-rl:
+    name: griddly-ray-w8-rl
     driver: bridge

@@ -25,8 +25,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.openhands
-    container_name: openhands-eval
-    hostname: openhands-eval
+    container_name: griddly-openhands-eval
+    hostname: griddly-openhands-eval
     # Add docker group for socket access (use host's docker GID)
     group_add:
       - "118"  # Docker socket GID on host (adjust if different)
@@ -45,16 +45,16 @@ services:
       # OpenHands will use Gemini
       - GOOGLE_APPLICATION_CREDENTIALS=/home/openhands/app/secrets/gcp-service-account.json
       # CDP URL for Android emulator (ChromiumRL rewards)
-      - CDP_URL=http://android-world:9224
+      - CDP_URL=http://griddly-android-world:9224
       # Android container name for restart between tasks
-      - ANDROID_CONTAINER=android-world
+      - ANDROID_CONTAINER=griddly-android-world
       # Docker network for task containers
-      - DOCKER_NETWORK=openhands-w8-rl
+      - DOCKER_NETWORK=griddly-openhands-w8-rl
     depends_on:
-      android-world:
+      griddly-android-world:
         condition: service_healthy
     networks:
-      - openhands-w8-rl
+      - griddly-openhands-w8-rl
     # Resource limits for intensive LLM calls
     deploy:
       resources:
@@ -64,12 +64,12 @@ services:
   # ============================================
   # Android Emulator for ChromiumRL Rewards
   # ============================================
-  android-world:
+  griddly-android-world:
     build:
       context: ./android_world
       dockerfile: Dockerfile
-    container_name: android-world
-    hostname: android-world
+    container_name: griddly-android-world
+    hostname: griddly-android-world
     privileged: true
     devices:
       - /dev/kvm:/dev/kvm
@@ -81,7 +81,7 @@ services:
       - CDP_PORT=9224
       - CDP_SOCKET_NAME=wootzapp_world_devtools
     networks:
-      - openhands-w8-rl
+      - griddly-openhands-w8-rl
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9224/json/version"]
       interval: 30s
@@ -90,6 +90,6 @@ services:
       start_period: 180s  # Android emulator needs time to boot
 
 networks:
-  openhands-w8-rl:
-    name: openhands-w8-rl
+  griddly-openhands-w8-rl:
+    name: griddly-openhands-w8-rl
     driver: bridge
