@@ -1,0 +1,8 @@
+{
+  "task_id": "cookmepasta_openai_20260517_134714_001_pasta_challenge",
+  "source": "openai",
+  "name": "Pasta Challenge",
+  "description": "Collect pasta, boil it, add tomato and tuna, unlock the door.",
+  "board": "wwwwwwwwwwwwww\nwA..p....b...w\nw..w.wwwww.oww\nwp...k...l..tw\nw..wwwwwwww..w\nw...o....t.b.w\nwwwwwwwwwwwwww",
+  "created_at": 1779018434
+}
