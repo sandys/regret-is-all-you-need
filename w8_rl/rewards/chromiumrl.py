@@ -15,9 +15,175 @@ These provide low-level browser signals for RL reward computation.
 
 import logging
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import yaml
+
 logger = logging.getLogger(__name__)
+
+_EMPTY_CHAR = "."
+
+
+def _as_list(value: Any) -> List[Any]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    return [value]
+
+
+def _iter_command_dicts(commands: Any):
+    """Yield command dicts recursively from GDY command lists."""
+    for command in _as_list(commands):
+        if not isinstance(command, dict):
+            continue
+        yield command
+        for nested_value in command.values():
+            if isinstance(nested_value, dict):
+                yield from _iter_command_dicts(nested_value.get("Commands", []))
+            elif isinstance(nested_value, list):
+                for item in nested_value:
+                    if isinstance(item, dict):
+                        yield from _iter_command_dicts(item.get("Commands", []))
+
+
+def _command_rewards(commands: Any) -> List[float]:
+    rewards = []
+    for command in _iter_command_dicts(commands):
+        if "reward" in command:
+            try:
+                rewards.append(float(command["reward"]))
+            except (TypeError, ValueError):
+                logger.warning("Ignoring non-numeric GDY reward value: %r", command["reward"])
+    return rewards
+
+
+def _command_change_targets(commands: Any) -> List[str]:
+    targets = []
+    for command in _iter_command_dicts(commands):
+        if "change_to" in command:
+            targets.extend(str(target) for target in _as_list(command["change_to"]))
+    return targets
+
+
+def _object_char_map(config: Dict[str, Any]) -> Dict[str, str]:
+    chars = {"_empty": _EMPTY_CHAR}
+    for obj in config.get("Objects", []) or []:
+        if not isinstance(obj, dict):
+            continue
+        name = obj.get("Name")
+        char = obj.get("MapCharacter")
+        if name and char is not None:
+            chars[str(name)] = str(char)[0]
+    return chars
+
+
+def _chars_for_objects(objects: Any, object_chars: Dict[str, str]) -> List[str]:
+    chars = []
+    for obj in _as_list(objects):
+        name = str(obj)
+        char = object_chars.get(name)
+        if char is not None:
+            chars.append(char)
+    return chars
+
+
+def extract_grid_reward_rules_from_yaml(yaml_path: str | Path) -> Dict[str, Any]:
+    """Extract ChromiumRL grid reward rules from a Griddly GDY/YAML file.
+
+    The browser reward domain accepts simple char-pair rules:
+    {subject, target, reward}. This helper derives those pairs from GDY
+    behaviours instead of relying on Python-side game-specific tables.
+    """
+    path = Path(yaml_path)
+    with path.open("r") as f:
+        config = yaml.safe_load(f) or {}
+
+    object_chars = _object_char_map(config)
+    rules_by_key: Dict[tuple[str, str, float], Dict[str, Any]] = {}
+    skipped_missing_chars: set[str] = set()
+
+    def add_rule(subject: str, target: str, reward: float, description: str) -> None:
+        if not subject or not target:
+            return
+        key = (subject[0], target[0], float(reward))
+        rules_by_key.setdefault(
+            key,
+            {
+                "subject": subject[0],
+                "target": target[0],
+                "reward": float(reward),
+                "description": description,
+            },
+        )
+
+    for action in config.get("Actions", []) or []:
+        if not isinstance(action, dict):
+            continue
+        action_name = str(action.get("Name", "action"))
+        for behaviour in action.get("Behaviours", []) or []:
+            if not isinstance(behaviour, dict):
+                continue
+
+            src = behaviour.get("Src", {}) or {}
+            dst = behaviour.get("Dst", {}) or {}
+            src_objects = _as_list(src.get("Object"))
+            dst_objects = _as_list(dst.get("Object"))
+            src_chars = _chars_for_objects(src_objects, object_chars)
+            dst_chars = _chars_for_objects(dst_objects, object_chars)
+            rewards = _command_rewards(src.get("Commands", [])) + _command_rewards(
+                dst.get("Commands", [])
+            )
+
+            if not rewards:
+                continue
+
+            missing = [
+                str(obj)
+                for obj in src_objects + dst_objects
+                if str(obj) not in object_chars and not str(obj).startswith("_")
+            ]
+            skipped_missing_chars.update(missing)
+
+            for reward in rewards:
+                for src_char in src_chars:
+                    for dst_char in dst_chars:
+                        add_rule(
+                            src_char,
+                            dst_char,
+                            reward,
+                            f"{action_name}: {src.get('Object')} -> {dst.get('Object')}",
+                        )
+
+                change_targets = _command_change_targets(src.get("Commands", []))
+                change_targets.extend(_command_change_targets(dst.get("Commands", [])))
+                change_chars = _chars_for_objects(change_targets, object_chars)
+                skipped_missing_chars.update(
+                    target for target in change_targets if target not in object_chars
+                )
+                for result_char in change_chars:
+                    for old_char in src_chars + dst_chars:
+                        add_rule(
+                            old_char,
+                            result_char,
+                            reward,
+                            f"{action_name}: {old_char} becomes {result_char}",
+                        )
+
+    if skipped_missing_chars:
+        logger.warning(
+            "Skipped reward rules for objects without MapCharacter in %s: %s",
+            path,
+            sorted(skipped_missing_chars),
+        )
+
+    rules = list(rules_by_key.values())
+    return {
+        "rules": rules,
+        "source": str(path),
+        "objectChars": object_chars,
+    }
 
 
 class ChromiumRLNotAvailableError(Exception):
@@ -1252,166 +1418,17 @@ async def load_grid_reward_rules(
     """
     import json
     
-    # Predefined game rules (extracted from YAML reward values)
-    game_rules = {
-        # Zelda games - collect keys, avoid spiders
-        "zelda": {
-            "rules": [
-                {"subject": "A", "target": "+", "reward": 1.0, "description": "Avatar collects key"},
-                {"subject": "A", "target": "g", "reward": 1.0, "description": "Avatar reaches goal"},
-                {"subject": "A", "target": "3", "reward": -1.0, "description": "Avatar killed by spider"},
-                {"subject": "3", "target": "A", "reward": -1.0, "description": "Spider attacks avatar"},
-            ]
-        },
-        "zelda_sequential": {
-            "rules": [
-                {"subject": "A", "target": "+", "reward": 1.0, "description": "Collect key"},
-                {"subject": "A", "target": "g", "reward": 1.0, "description": "Unlock goal with key"},
-                {"subject": "A", "target": "3", "reward": -1.0, "description": "Killed by spider"},
-                {"subject": "3", "target": "A", "reward": -1.0, "description": "Spider attacks"},
-            ]
-        },
-        "zelda_partially_observable": {
-            "rules": [
-                {"subject": "A", "target": "+", "reward": 1.0, "description": "Collect key"},
-                {"subject": "A", "target": "g", "reward": 1.0, "description": "Reach goal"},
-                {"subject": "A", "target": "3", "reward": -1.0, "description": "Killed by spider"},
-            ]
-        },
-        
-        # Sokoban - push boxes into holes
-        "sokoban": {
-            "rules": [
-                {"subject": "b", "target": "h", "reward": 1.0, "description": "Box pushed into hole"},
-            ]
-        },
-        
-        # ZenPuzzle - walk on all untouched tiles
-        "zenpuzzle": {
-            "rules": [
-                {"subject": "A", "target": "g", "reward": 1.0, "description": "Walk on untouched tile"},
-            ]
-        },
-        "zenpuzzle_partially_observable": {
-            "rules": [
-                {"subject": "A", "target": "g", "reward": 1.0, "description": "Walk on untouched tile"},
-            ]
-        },
-        
-        # Cook Me Pasta - crafting game
-        "cookmepasta": {
-            "rules": [
-                {"subject": "w", "target": "p", "reward": 4.0, "description": "Boiling water + raw pasta"},
-                {"subject": "p", "target": "w", "reward": 4.0, "description": "Raw pasta + boiling water"},
-                {"subject": "t", "target": "o", "reward": 4.0, "description": "Tomato + tuna sauce"},
-                {"subject": "o", "target": "t", "reward": 4.0, "description": "Tuna + tomato sauce"},
-                {"subject": "c", "target": "s", "reward": 17.0, "description": "Cooked pasta + sauce = meal"},
-                {"subject": "s", "target": "c", "reward": 17.0, "description": "Sauce + cooked pasta = meal"},
-            ]
-        },
-        
-        # Spider Nest - collect gems, avoid spiders
-        "spider_nest": {
-            "rules": [
-                {"subject": "A", "target": "g", "reward": 1.0, "description": "Collect gem"},
-                {"subject": "A", "target": "3", "reward": -1.0, "description": "Killed by spider"},
-                {"subject": "A", "target": "L", "reward": -1.0, "description": "Step in lava"},
-            ]
-        },
-        
-        # Labyrinth - reach exit, avoid traps
-        "labyrinth": {
-            "rules": [
-                {"subject": "A", "target": "x", "reward": 1.0, "description": "Reach exit"},
-                {"subject": "A", "target": "t", "reward": -1.0, "description": "Hit spike trap"},
-            ]
-        },
-        
-        # Bait - fill holes with boxes
-        "bait": {
-            "rules": [
-                {"subject": "b", "target": "h", "reward": 1.0, "description": "Box fills hole"},
-                {"subject": "A", "target": "h", "reward": -1.0, "description": "Avatar falls in hole"},
-                {"subject": "A", "target": "m", "reward": 1.0, "description": "Collect mushroom"},
-                {"subject": "A", "target": "g", "reward": 5.0, "description": "Unlock goal"},
-            ]
-        },
-        "bait_keys": {
-            "rules": [
-                {"subject": "b", "target": "h", "reward": 1.0, "description": "Box fills hole"},
-                {"subject": "A", "target": "h", "reward": -1.0, "description": "Fall in hole"},
-                {"subject": "A", "target": "m", "reward": 1.0, "description": "Collect mushroom"},
-                {"subject": "A", "target": "+", "reward": 1.0, "description": "Collect key"},
-                {"subject": "A", "target": "g", "reward": 5.0, "description": "Unlock goal"},
-            ]
-        },
-        
-        # Butterflies - catch butterflies, avoid spiders
-        "butterflies": {
-            "rules": [
-                {"subject": "c", "target": "b", "reward": 1.0, "description": "Catcher catches butterfly"},
-                {"subject": "s", "target": "c", "reward": -10.0, "description": "Spider kills catcher"},
-                {"subject": "s", "target": "b", "reward": -1.0, "description": "Spider eats butterfly"},
-            ]
-        },
-        
-        # Clusters - colored boxes on colored blocks
-        "clusters": {
-            "rules": [
-                {"subject": "B", "target": "b", "reward": 1.0, "description": "Blue box on blue block"},
-                {"subject": "R", "target": "r", "reward": 1.0, "description": "Red box on red block"},
-                {"subject": "G", "target": "g", "reward": 1.0, "description": "Green box on green block"},
-                {"subject": "A", "target": "s", "reward": -1.0, "description": "Hit spike"},
-            ]
-        },
-        
-        # Foragers - harvest potions
-        "foragers": {
-            "rules": [
-                {"subject": "h", "target": "p", "reward": 1.0, "description": "Harvester gathers potion"},
-            ]
-        },
-        
-        # Push Mania - avoid holes
-        "push_mania": {
-            "rules": [
-                {"subject": "p", "target": "h", "reward": -1.0, "description": "Pusher falls in hole"},
-            ]
-        },
-        
-        # MiniGrid variants - simple goal reaching
-        "minigrid_doggo": {
-            "rules": [
-                {"subject": "A", "target": "G", "reward": 1.0, "description": "Reach goal"},
-            ]
-        },
-        "minigrid_drunkdwarf": {
-            "rules": [
-                {"subject": "A", "target": "G", "reward": 1.0, "description": "Reach goal"},
-            ]
-        },
-        "minigrid_eyeball": {
-            "rules": [
-                {"subject": "A", "target": "G", "reward": 1.0, "description": "Reach goal"},
-            ]
-        },
-        "minigrid_spiders": {
-            "rules": [
-                {"subject": "A", "target": "G", "reward": 1.0, "description": "Reach goal"},
-                {"subject": "A", "target": "S", "reward": -1.0, "description": "Hit by spider"},
-            ]
-        },
-    }
-    
-    # Normalize game name (remove 'griddly_' prefix, replace underscores/hyphens)
+    # Rules must come from the task YAML or an explicit caller-provided dict.
+    # Keeping this dynamic prevents Python-side game semantics from drifting
+    # away from the GDY file loaded in the browser.
+    rules_dict = custom_rules or {"rules": []}
     normalized_name = game_name.lower().replace("griddly_", "").replace("-", "_")
-    
-    # Use custom rules if provided, otherwise use predefined
-    rules_dict = custom_rules if custom_rules else game_rules.get(normalized_name, {"rules": []})
-    
+
     if not rules_dict.get("rules"):
-        logger.warning(f"No rules defined for game: {game_name} (normalized: {normalized_name})")
-        logger.info(f"Available games: {list(game_rules.keys())}")
+        logger.warning(
+            f"No YAML-derived reward rules defined for game: {game_name} "
+            f"(normalized: {normalized_name})"
+        )
         return False
     
     try:
@@ -1672,166 +1689,17 @@ async def load_grid_reward_rules(
     """
     import json
     
-    # Predefined game rules (extracted from YAML reward values)
-    game_rules = {
-        # Zelda games - collect keys, avoid spiders
-        "zelda": {
-            "rules": [
-                {"subject": "A", "target": "+", "reward": 1.0, "description": "Avatar collects key"},
-                {"subject": "A", "target": "g", "reward": 1.0, "description": "Avatar reaches goal"},
-                {"subject": "A", "target": "3", "reward": -1.0, "description": "Avatar killed by spider"},
-                {"subject": "3", "target": "A", "reward": -1.0, "description": "Spider attacks avatar"},
-            ]
-        },
-        "zelda_sequential": {
-            "rules": [
-                {"subject": "A", "target": "+", "reward": 1.0, "description": "Collect key"},
-                {"subject": "A", "target": "g", "reward": 1.0, "description": "Unlock goal with key"},
-                {"subject": "A", "target": "3", "reward": -1.0, "description": "Killed by spider"},
-                {"subject": "3", "target": "A", "reward": -1.0, "description": "Spider attacks"},
-            ]
-        },
-        "zelda_partially_observable": {
-            "rules": [
-                {"subject": "A", "target": "+", "reward": 1.0, "description": "Collect key"},
-                {"subject": "A", "target": "g", "reward": 1.0, "description": "Reach goal"},
-                {"subject": "A", "target": "3", "reward": -1.0, "description": "Killed by spider"},
-            ]
-        },
-        
-        # Sokoban - push boxes into holes
-        "sokoban": {
-            "rules": [
-                {"subject": "b", "target": "h", "reward": 1.0, "description": "Box pushed into hole"},
-            ]
-        },
-        
-        # ZenPuzzle - walk on all untouched tiles
-        "zenpuzzle": {
-            "rules": [
-                {"subject": "A", "target": "g", "reward": 1.0, "description": "Walk on untouched tile"},
-            ]
-        },
-        "zenpuzzle_partially_observable": {
-            "rules": [
-                {"subject": "A", "target": "g", "reward": 1.0, "description": "Walk on untouched tile"},
-            ]
-        },
-        
-        # Cook Me Pasta - crafting game
-        "cookmepasta": {
-            "rules": [
-                {"subject": "w", "target": "p", "reward": 4.0, "description": "Boiling water + raw pasta"},
-                {"subject": "p", "target": "w", "reward": 4.0, "description": "Raw pasta + boiling water"},
-                {"subject": "t", "target": "o", "reward": 4.0, "description": "Tomato + tuna sauce"},
-                {"subject": "o", "target": "t", "reward": 4.0, "description": "Tuna + tomato sauce"},
-                {"subject": "c", "target": "s", "reward": 17.0, "description": "Cooked pasta + sauce = meal"},
-                {"subject": "s", "target": "c", "reward": 17.0, "description": "Sauce + cooked pasta = meal"},
-            ]
-        },
-        
-        # Spider Nest - collect gems, avoid spiders
-        "spider_nest": {
-            "rules": [
-                {"subject": "A", "target": "g", "reward": 1.0, "description": "Collect gem"},
-                {"subject": "A", "target": "3", "reward": -1.0, "description": "Killed by spider"},
-                {"subject": "A", "target": "L", "reward": -1.0, "description": "Step in lava"},
-            ]
-        },
-        
-        # Labyrinth - reach exit, avoid traps
-        "labyrinth": {
-            "rules": [
-                {"subject": "A", "target": "x", "reward": 1.0, "description": "Reach exit"},
-                {"subject": "A", "target": "t", "reward": -1.0, "description": "Hit spike trap"},
-            ]
-        },
-        
-        # Bait - fill holes with boxes
-        "bait": {
-            "rules": [
-                {"subject": "b", "target": "h", "reward": 1.0, "description": "Box fills hole"},
-                {"subject": "A", "target": "h", "reward": -1.0, "description": "Avatar falls in hole"},
-                {"subject": "A", "target": "m", "reward": 1.0, "description": "Collect mushroom"},
-                {"subject": "A", "target": "g", "reward": 5.0, "description": "Unlock goal"},
-            ]
-        },
-        "bait_keys": {
-            "rules": [
-                {"subject": "b", "target": "h", "reward": 1.0, "description": "Box fills hole"},
-                {"subject": "A", "target": "h", "reward": -1.0, "description": "Fall in hole"},
-                {"subject": "A", "target": "m", "reward": 1.0, "description": "Collect mushroom"},
-                {"subject": "A", "target": "+", "reward": 1.0, "description": "Collect key"},
-                {"subject": "A", "target": "g", "reward": 5.0, "description": "Unlock goal"},
-            ]
-        },
-        
-        # Butterflies - catch butterflies, avoid spiders
-        "butterflies": {
-            "rules": [
-                {"subject": "c", "target": "b", "reward": 1.0, "description": "Catcher catches butterfly"},
-                {"subject": "s", "target": "c", "reward": -10.0, "description": "Spider kills catcher"},
-                {"subject": "s", "target": "b", "reward": -1.0, "description": "Spider eats butterfly"},
-            ]
-        },
-        
-        # Clusters - colored boxes on colored blocks
-        "clusters": {
-            "rules": [
-                {"subject": "B", "target": "b", "reward": 1.0, "description": "Blue box on blue block"},
-                {"subject": "R", "target": "r", "reward": 1.0, "description": "Red box on red block"},
-                {"subject": "G", "target": "g", "reward": 1.0, "description": "Green box on green block"},
-                {"subject": "A", "target": "s", "reward": -1.0, "description": "Hit spike"},
-            ]
-        },
-        
-        # Foragers - harvest potions
-        "foragers": {
-            "rules": [
-                {"subject": "h", "target": "p", "reward": 1.0, "description": "Harvester gathers potion"},
-            ]
-        },
-        
-        # Push Mania - avoid holes
-        "push_mania": {
-            "rules": [
-                {"subject": "p", "target": "h", "reward": -1.0, "description": "Pusher falls in hole"},
-            ]
-        },
-        
-        # MiniGrid variants - simple goal reaching
-        "minigrid_doggo": {
-            "rules": [
-                {"subject": "A", "target": "G", "reward": 1.0, "description": "Reach goal"},
-            ]
-        },
-        "minigrid_drunkdwarf": {
-            "rules": [
-                {"subject": "A", "target": "G", "reward": 1.0, "description": "Reach goal"},
-            ]
-        },
-        "minigrid_eyeball": {
-            "rules": [
-                {"subject": "A", "target": "G", "reward": 1.0, "description": "Reach goal"},
-            ]
-        },
-        "minigrid_spiders": {
-            "rules": [
-                {"subject": "A", "target": "G", "reward": 1.0, "description": "Reach goal"},
-                {"subject": "A", "target": "S", "reward": -1.0, "description": "Hit by spider"},
-            ]
-        },
-    }
-    
-    # Normalize game name (remove 'griddly_' prefix, replace underscores/hyphens)
+    # Rules must come from the task YAML or an explicit caller-provided dict.
+    # Keeping this dynamic prevents Python-side game semantics from drifting
+    # away from the GDY file loaded in the browser.
+    rules_dict = custom_rules or {"rules": []}
     normalized_name = game_name.lower().replace("griddly_", "").replace("-", "_")
-    
-    # Use custom rules if provided, otherwise use predefined
-    rules_dict = custom_rules if custom_rules else game_rules.get(normalized_name, {"rules": []})
-    
+
     if not rules_dict.get("rules"):
-        logger.warning(f"No rules defined for game: {game_name} (normalized: {normalized_name})")
-        logger.info(f"Available games: {list(game_rules.keys())}")
+        logger.warning(
+            f"No YAML-derived reward rules defined for game: {game_name} "
+            f"(normalized: {normalized_name})"
+        )
         return False
     
     try:

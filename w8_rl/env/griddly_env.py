@@ -14,13 +14,7 @@ from w8_rl.env.griddly_action_parser import GriddlyActionParser
 from w8_rl.rewards.chromiumrl import (
     capture_grid_state,
     compute_grid_reward,
-    load_grid_reward_rules,
-)
-
-from w8_rl.env.griddly_action_parser import GriddlyActionParser
-from w8_rl.rewards.chromiumrl import (
-    capture_grid_state,
-    compute_grid_reward,
+    extract_grid_reward_rules_from_yaml,
     load_grid_reward_rules,
 )
 
@@ -32,11 +26,11 @@ class GriddlyEnv:
     def __init__(self, task_id: str, cdp_url: Optional[str] = None, task_dir: Optional[str] = None, level: int = 0):
         self.task_id = task_id
         self.task_dir = task_dir
-        self.android_container = os.environ.get("ANDROID_CONTAINER", "android-world")
+        self.android_container = os.environ.get("ANDROID_CONTAINER", "griddly-android-world")
 
-        # CDP URL - use android-world hostname for Docker network
+        # CDP URL - use the Android container hostname on the Docker network.
         if cdp_url is None:
-            cdp_url = os.environ.get("CDP_URL", "http://android-world:9224")
+            cdp_url = os.environ.get("CDP_URL", "http://griddly-android-world:9224")
         # Convert http to ws for WebSocket
         self.cdp_url = cdp_url.replace("http://", "ws://").replace("https://", "wss://")
 
@@ -177,19 +171,13 @@ class GriddlyEnv:
                 check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
             
-            # 1. PUSH TO CONTAINER /tmp (Step 1 from run_all_tasks.sh)
-            # Note: Since we are in sibling containers, we use docker cp from HOST perspective if possible, 
-            # but since we are inside a container, we must use docker exec to write to the other container.
-            # Actually, 'docker cp' works between host and container. 
-            # To go container-to-sibling-container, we can use:
-            # cat file | docker exec -i container sh -c "cat > /tmp/griddly.yaml"
+            # 1. Push to the Android container. docker cp streams the local file
+            # through the Docker API and does not depend on /tmp write ownership.
             print(f"[GriddlyEnv] Pushing {self.task_id} config to {container} /tmp...")
-            with open(yaml_file, 'rb') as f:
-                subprocess.run(
-                    ["docker", "exec", "-i", container, "sh", "-c", "cat > /tmp/griddly.yaml"],
-                    input=f.read(),
-                    check=True
-                )
+            subprocess.run(
+                ["docker", "cp", str(yaml_file), f"{container}:/tmp/griddly.yaml"],
+                check=True,
+            )
 
             # 2. MKDIR on emulator (Step 2 from run_all_tasks.sh)
             subprocess.run(
@@ -729,9 +717,15 @@ class GriddlyEnv:
             if self.use_grid_rewards:
                 try:
                     print(f"[GriddlyEnv] Loading grid reward rules for game: {self.game_name}")
+                    if self.task_dir:
+                        reward_yaml = Path(self.task_dir) / "griddly.yaml"
+                    else:
+                        reward_yaml = Path(f"tasks/{self.task_id}/griddly.yaml")
+                    reward_rules = extract_grid_reward_rules_from_yaml(reward_yaml)
                     success = await load_grid_reward_rules(
                         self.cdp,
                         game_name=self.game_name,
+                        custom_rules=reward_rules,
                     )
                     if success:
                         self.grid_reward_enabled = True

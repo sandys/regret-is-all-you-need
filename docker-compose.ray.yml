@@ -41,9 +41,9 @@ services:
         ray start --head --port=6379 --ray-client-server-port=10001 --dashboard-host=0.0.0.0 --dashboard-port=8265 --block
       "
     ports:
-      - "6379:6379"      # Ray GCS port
-      - "10001:10001"    # Ray client server port
-      - "8265:8265"      # Ray dashboard
+      - "${HOST_RAY_GCS_PORT:-6379}:6379"          # Ray GCS port
+      - "${HOST_RAY_CLIENT_PORT:-10001}:10001"     # Ray client server port
+      - "${HOST_RAY_DASHBOARD_PORT:-8265}:8265"    # Ray dashboard
     volumes:
       # Docker socket for spawning task containers
       - /var/run/docker.sock:/var/run/docker.sock
@@ -344,11 +344,11 @@ services:
     devices:
       - /dev/kvm:/dev/kvm
     ports:
-      - "9224:9224"      # CDP port  
-      - "4723:4723"      # Appium server port
-      - "5554:5554"      # ADB port (Console)
-      - "5555:5555"      # ADB port (Remote)
-      - "6080:6080"      # VNC port (novnc)
+      - "${HOST_CDP_PORT:-9224}:9224"                         # CDP port
+      - "${HOST_APPIUM_PORT:-4723}:4723"                       # Appium server port
+      - "${HOST_ANDROID_CONSOLE_PORT:-5554}:5554"              # ADB port (Console)
+      - "${HOST_ANDROID_ADB_PORT:-5555}:5555"                  # ADB port (Remote)
+      - "${HOST_VNC_PORT:-6080}:6080"                          # VNC port (novnc)
     environment:
       - BROWSER=wootzapp
       - WEB_VNC=${WEB_VNC:-false}

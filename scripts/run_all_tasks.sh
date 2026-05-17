@@ -35,6 +35,17 @@ EMULATOR_STARTUP_WAIT=120  # seconds to wait for emulator
 EMULATOR_HEALTH_TIMEOUT=180  # max seconds to wait for healthy
 SECRETS_FILE="secrets/gcp-service-account.json"
 
+# Host ports can be overridden when another local stack is already using the
+# default Android/Ray ports. Container-internal ports remain unchanged.
+export HOST_CDP_PORT="${HOST_CDP_PORT:-9224}"
+export HOST_APPIUM_PORT="${HOST_APPIUM_PORT:-4723}"
+export HOST_ANDROID_CONSOLE_PORT="${HOST_ANDROID_CONSOLE_PORT:-5554}"
+export HOST_ANDROID_ADB_PORT="${HOST_ANDROID_ADB_PORT:-5555}"
+export HOST_VNC_PORT="${HOST_VNC_PORT:-6080}"
+export HOST_RAY_GCS_PORT="${HOST_RAY_GCS_PORT:-6379}"
+export HOST_RAY_CLIENT_PORT="${HOST_RAY_CLIENT_PORT:-10001}"
+export HOST_RAY_DASHBOARD_PORT="${HOST_RAY_DASHBOARD_PORT:-8265}"
+
 # Enable BuildKit for faster Docker builds
 export DOCKER_BUILDKIT=1
 
@@ -129,10 +140,6 @@ while [[ $# -gt 0 ]]; do
             POLICY="$2"
             shift 2
             ;;
-<<<<<<< HEAD
-
-=======
->>>>>>> d9ea633 (griddly benchmark complete integration of griddly with tinker)
         --algo)
             ALGO="$2"
             shift 2
@@ -230,7 +237,7 @@ done
 
 if [ -n "$VISIBLE" ]; then
     export WEB_VNC=true
-    log_info "Visible mode enabled (VNC on port 6080)"
+    log_info "Visible mode enabled (VNC on host port ${HOST_VNC_PORT})"
 fi
 
 # Build scheduler args string (for future coordinator_main integration)
@@ -367,12 +374,16 @@ check_ports() {
     log_info "Checking required ports are available..."
 
     local ports=(
-        "5554:Android emulator ADB"
-        "5555:Android emulator console"
-        "9224:CDP (Chrome DevTools Protocol)"
-        "8265:Ray dashboard"
-        "6379:Ray head GCS"
+        "${HOST_ANDROID_CONSOLE_PORT}:Android emulator console"
+        "${HOST_ANDROID_ADB_PORT}:Android emulator ADB"
+        "${HOST_CDP_PORT}:CDP (Chrome DevTools Protocol)"
+        "${HOST_RAY_DASHBOARD_PORT}:Ray dashboard"
+        "${HOST_RAY_GCS_PORT}:Ray head GCS"
     )
+
+    if [ -n "$VISIBLE" ]; then
+        ports+=("${HOST_VNC_PORT}:noVNC")
+    fi
 
     local port_in_use=false
 
@@ -391,8 +402,8 @@ check_ports() {
         log_error ""
         log_error "FATAL: Required ports are in use. Common causes:"
         log_error "  1. Previous containers still running: docker compose -f $COMPOSE_FILE --profile $PROFILE down"
-        log_error "  2. Orphaned containers: docker rm -f \\
-$(docker ps -aq --filter 'name=android\|ray')"
+        log_error "  2. Orphaned Griddly containers: docker rm -f \\
+$(docker ps -aq --filter 'name=griddly-android' --filter 'name=griddly-ray')"
         log_error "  3. Other processes using these ports (check with: ss -tuln | grep <port>)"
         log_error ""
         exit 1
@@ -409,8 +420,11 @@ cleanup_stale_containers() {
     # Stop and remove any containers from this compose file
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" down --remove-orphans 2>/dev/null || true
 
-    # Remove any orphaned android/ray containers
-    local stale_containers=$(docker ps -aq --filter "name=android" --filter "name=ray" 2>/dev/null)
+    # Remove only orphaned Griddly android/ray containers.
+    local stale_containers=$(docker ps -aq \
+        --filter "name=griddly-android" \
+        --filter "name=griddly-ray" \
+        2>/dev/null)
     if [ -n "$stale_containers" ]; then
         log_warn "Found stale containers, removing..."
         echo "$stale_containers" | xargs -r docker rm -f 2>/dev/null || true
@@ -454,7 +468,7 @@ start_ray_head() {
 
     # Configure for standalone mode (using griddly-android-world)
     export ANDROID_CONTAINER="griddly-android-world"
-    export CDP_URL="ws://griddly-android-world:9234"
+    export CDP_URL="ws://griddly-android-world:9224"
 
     # Remove any existing container first
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f griddly-ray-head 2>/dev/null || true
@@ -475,10 +489,10 @@ start_ray_head() {
 
             # Verify dashboard is accessible
             sleep 2
-            if curl -s http://localhost:8275/api/version > /dev/null 2>&1; then
-                log_success "Ray dashboard available at http://localhost:8275"
+            if curl -s "http://localhost:${HOST_RAY_DASHBOARD_PORT}/api/version" > /dev/null 2>&1; then
+                log_success "Ray dashboard available at http://localhost:${HOST_RAY_DASHBOARD_PORT}"
             else
-                log_warn "Ray dashboard not responding on :8275 (may need more time)"
+                log_warn "Ray dashboard not responding on :${HOST_RAY_DASHBOARD_PORT} (may need more time)"
             fi
             return 0
         fi
@@ -506,7 +520,7 @@ check_ray_head() {
     fi
 
     # Verify Ray is accepting connections
-    if ! docker exec ray-head ray status 2>/dev/null | grep -q "Node status"; then
+    if ! docker exec griddly-ray-head ray status 2>/dev/null | grep -q "Node status"; then
         log_error "FATAL: Ray head is running but not accepting connections"
         exit 1
     fi
@@ -645,7 +659,7 @@ start_emulator() {
 
         if [ "$cdp_ok" = true ]; then
             log_info "Waiting for ADB device..."
-            docker exec android-world adb wait-for-device shell echo "Device ready"
+            docker exec griddly-android-world adb wait-for-device shell echo "Device ready"
             return 0
         else
             log_error "CDP endpoint not responding or wrong browser"
@@ -662,8 +676,8 @@ start_emulator() {
 # Stop Android emulator
 stop_emulator() {
     log_info "Stopping Android emulator..."
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop android-world 2>/dev/null || true
-    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f android-world 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop griddly-android-world 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f griddly-android-world 2>/dev/null || true
     log_success "Emulator stopped"
 }
 
@@ -742,6 +756,7 @@ exit(0 if result else 1)
 push_griddly_config() {
     local task_id="$1"
     local yaml_src="$PROJECT_DIR/tasks/$task_id/griddly.yaml"
+    local android_container="${ANDROID_CONTAINER:-griddly-android-world}"
     
     if [ ! -f "$yaml_src" ]; then
         log_warn "Griddly config not found at $yaml_src"
@@ -751,20 +766,20 @@ push_griddly_config() {
     log_info "Pushing Griddly config for $task_id..."
     
     # 1. Copy to container /tmp
-    if ! docker cp "$yaml_src" android-world:/tmp/griddly.yaml; then
-        log_error "Failed to copy config to android-world container"
+    if ! docker cp "$yaml_src" "$android_container:/tmp/griddly.yaml"; then
+        log_error "Failed to copy config to $android_container container"
         return 1
     fi
     
     # 2. ADB Push to app storage
     # Ensure dir exists
-    if ! docker exec android-world adb -s emulator-5554 shell mkdir -p "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly"; then
+    if ! docker exec "$android_container" adb -s emulator-5554 shell mkdir -p "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly"; then
         log_error "Failed to create griddly directory on device"
         return 1
     fi
     
     # Push file
-    if ! docker exec android-world adb -s emulator-5554 push /tmp/griddly.yaml "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly/."; then
+    if ! docker exec "$android_container" adb -s emulator-5554 push /tmp/griddly.yaml "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly/."; then
         log_error "Failed to push griddly.yaml to device"
         return 1
     fi
@@ -846,8 +861,8 @@ run_tinker() {
         export $(grep -v '^#' .env | xargs)
     fi
 
-    # Default Tinker model if not set
-    TINKER_MODEL="${TINKER_MODEL:-Qwen/Qwen2.5-7B-Instruct}"
+    # Default Tinker model if not set. This must be a model that supports sampling.
+    TINKER_MODEL="${TINKER_MODEL:-Qwen/Qwen3-4B-Instruct-2507}"
 
     # Build command args
     PY_ARGS="--task-dir tasks"
@@ -861,6 +876,11 @@ run_tinker() {
     fi
     if [ -n "$POLICY" ]; then
         PY_ARGS="$PY_ARGS --policy $POLICY"
+    fi
+    if [ -n "$MODEL" ]; then
+        PY_ARGS="$PY_ARGS $MODEL"
+    else
+        PY_ARGS="$PY_ARGS --model $TINKER_MODEL"
     fi
 
     # Curriculum & Hyperparameters
@@ -917,7 +937,7 @@ run_tinker() {
         -e TINKER_API_KEY="${TINKER_API_KEY}" \
         -e TINKER_MODEL="${TINKER_MODEL}" \
         -e PYTHONPATH="/home/ray/app" \
-        griddly-ray-worker \
+        griddly-ray-worker-tinker \
         python3 /home/ray/app/scripts/train_griddly_tinker.py $PY_ARGS
 
     local exit_code=$?
@@ -942,7 +962,11 @@ main() {
     # Pre-flight checks
     log_info "Step 0: Pre-flight checks..."
     check_docker
-    check_gemini_credentials
+    if [ -z "$TINKER" ]; then
+        check_gemini_credentials
+    else
+        log_info "Skipping Gemini credential check for Tinker/Stub Griddly mode"
+    fi
     cleanup_stale_containers
     check_ports
     echo ""
@@ -958,8 +982,10 @@ main() {
     echo ""
 
     # Step 2b: Verify Gemini is properly configured in container
-    verify_gemini_in_container
-    echo ""
+    if [ -z "$TINKER" ]; then
+        verify_gemini_in_container
+        echo ""
+    fi
 
     # Check for Tinker mode
     if [ -n "$TINKER" ]; then

@@ -304,9 +304,9 @@ class GriddlyActionParser:
         # Ensure action is a string for case-insensitive lookup
         action_str = str(action).lower().strip()
         
-        # Direct mapping if available
-        if action in self.action_map:
-            return self.action_map[action]
+        # Direct mapping if available.
+        if action_str in self.action_map:
+            return self.action_map[action_str]
         
         # Fallback: return as-is
         return action
