@@ -1,12 +1,13 @@
 # APKs Directory
 
-Place APK files in this directory to have them automatically installed when the Android emulator boots.
+Place APK files in this directory to have them automatically installed when the
+`griddly-android-world` emulator boots.
 
 ## Usage
 
-1. Copy your `.apk` files to this directory
-2. Rebuild the Docker image: `docker compose build android`
-3. Start the container: `docker compose up -d android`
+1. Copy `WootzApp.apk` and `WootzApp-x86_64.apk` into this directory.
+2. Rebuild the Android image.
+3. Recreate `griddly-android-world`.
 
 The `install-apks` s6 service will:
 - Wait for the emulator to fully boot
@@ -16,15 +17,18 @@ The `install-apks` s6 service will:
 ## Example
 
 ```bash
-# Download an APK
-wget -O docker_setup/apks/myapp.apk https://example.com/myapp.apk
+# Copy the Chromium/WootzApp build output.
+cp /data/kritagya/wootzapp-cdp/chromium/src/out/Release_x64/apks/WootzApp.apk \
+  android_world/docker_setup/apks/WootzApp.apk
+cp /data/kritagya/wootzapp-cdp/chromium/src/out/Release_x64/apks/WootzApp.apk \
+  android_world/docker_setup/apks/WootzApp-x86_64.apk
 
 # Rebuild and restart
-docker compose build android
-docker compose up -d android
+docker compose -f docker-compose.ray.yml --profile standalone build griddly-android-world
+docker compose -f docker-compose.ray.yml --profile standalone up -d --force-recreate griddly-android-world
 
 # Check installation logs
-docker logs android-world 2>&1 | grep install-apks
+docker logs griddly-android-world 2>&1 | grep install-apks
 ```
 
 ## Notes

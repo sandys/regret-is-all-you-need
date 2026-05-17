@@ -1,543 +1,1001 @@
-# W8-RL
+# W8-RL Griddly Runtime
 
-W8-RL is a Ray-distributed RL training framework for web agents. It uses ChromiumRL reward signals from WootzApp running in an Android emulator.
+This repository runs Griddly tasks through WootzApp/ChromiumRL inside an Android
+emulator, orchestrated with Docker Compose and Ray.
 
-**This README is the single source of truth.** Follow it exactly. Do not improvise.
+The current working path is Griddly-focused:
 
----
+```text
+task griddly.yaml
+  -> griddly-android-world running WootzApp
+  -> ChromiumRL CDP reward signals
+  -> Gemini eval or Tinker GRPO training
+```
 
-## CRITICAL RULES
+For generated CookMePasta levels:
 
-Before doing anything, read and understand these rules:
+```text
+OpenAI or human board
+  -> generated task folder
+  -> browser CDP validation
+  -> browser CDP oracle solve
+  -> Gemini eval through scripts/run_all_tasks.sh
+  -> browser CDP oracle replay
+  -> browser CDP learnability metrics
+  -> sorted score JSON
+```
 
-1. **EVERYTHING RUNS IN DOCKER.** Never run Python, tests, or scripts on the host.
-2. **SNAPSHOT EMULATOR IS MANDATORY.** You must create a golden snapshot before training.
-3. **REBUILD AFTER CODE CHANGES.** Always rebuild containers after modifying any code.
-4. **USE THE SCRIPTS.** Do not run `docker compose` commands directly.
-5. **NO FALLBACKS.** If something fails, fix it. Do not work around it.
+## Current Source Of Truth
 
----
+Use these entrypoints for the current Griddly workflow:
 
-## Table of Contents
+| Entry point | Status | Purpose |
+|-------------|--------|---------|
+| `scripts/run_all_tasks.sh` | Active | Main Docker/Ray/Android orchestrator for eval and Griddly Tinker training |
+| `python3 -m w8_rl.griddly.cookmepasta_cli ...` | Active | Generate, validate, and score generated CookMePasta tasks |
+| `scripts/train_griddly_tinker.py` | Internal | Runs inside `griddly-ray-worker-tinker`; called by `run_all_tasks.sh --tinker` |
+| `scripts/create_golden_snapshot.sh` | Active | Creates a reusable emulator quickboot snapshot for `griddly-android-world` |
+| `scripts/snapshot_manager.sh` | Active | Lists, validates, imports, and exports emulator snapshots |
+| `scripts/griddly_doctor.sh` | Active | Preflight check for APKs, secrets, env vars, Docker, compose, and optional CDP |
+| `scripts/griddly_runtime.sh` | Active | Convenience wrapper to start, stop, inspect, and tail the standalone runtime |
+| `docker-compose.ray.yml` | Active | Defines `griddly-*` services |
+| `skills/griddly-cookmepasta/` | Active docs | Detailed operator docs for generated CookMePasta pipeline |
+| `COOKMEPASTA_LEARNABILITY_FLOW.md` | Active docs | Exact 10 OpenAI + 5 human level learnability-scoring runbook |
 
-1. [Initial Setup](#initial-setup) - Do this ONCE when setting up the project
-2. [Before Every Training Session](#before-every-training-session) - Do this EVERY time
-3. [Running Training](#running-training) - The actual training commands
-4. [Verification Commands](#verification-commands) - How to check things are working
-5. [Troubleshooting](#troubleshooting) - When things go wrong
+## Quickstart From A Clean Checkout
 
----
+These commands are the shortest reliable path for a new operator. They assume:
 
-## Initial Setup
+- repo root is the current directory
+- Docker daemon is running
+- WootzApp APK and credentials have been copied into this repo
+- Gemini/GCP credentials are valid when running policy eval
+- OpenAI key is valid when generating OpenAI levels
 
-**Do this ONCE when you first set up the project.**
-
-### Step 1: Prerequisites
-
-You need these files and configuration. Do not proceed without them.
+### 1. Place Required Files
 
 ```bash
-# 1. GCP service account for Gemini API
-ls secrets/gcp-service-account.json
-# If missing: cp /path/to/your-service-account.json secrets/gcp-service-account.json
+cd /data/kritagya/griddly
 
-# 2. WootzApp APK (ChromiumRL-enabled browser)
+# Required for Android/WootzApp runtime.
 ls android_world/docker_setup/apks/WootzApp-x86_64.apk
-# If missing: cp /path/to/WootzApp-x86_64.apk android_world/docker_setup/apks/
 
-# 3. Environment variables in .env file
-cat .env
-# Must contain:
-#   TINKER_API_KEY=tml-your-api-key-here
-#
-# Get your API key from: https://tinker.thinkingmachines.dev
-# Create .env file:
-#   echo "TINKER_API_KEY=tml-your-key" > .env
+# Required for Gemini eval through Vertex/GCP.
+ls secrets/gcp-service-account.json
+
+# Required for env vars used by scripts.
+test -f .env
 ```
 
-**STOP if any of these are missing.** Training will fail without them.
-
-### Step 2: Build the Docker Stack
-
-Build all containers. This takes 5-10 minutes the first time.
+Minimal `.env`:
 
 ```bash
-# Load environment variables
-set -a; source .env; set +a
-
-# Build the full stack (ALL containers, not individual ones)
-DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
-  UV_HTTP_TIMEOUT=300 \
-  docker compose -f docker-compose.ray.yml --profile standalone build
+GOOGLE_APPLICATION_CREDENTIALS=/data/kritagya/griddly/secrets/gcp-service-account.json
+GCP_PROJECT_ID=<gcp-project>
+VERTEXAI_PROJECT=<gcp-project>
+VERTEXAI_LOCATION=<gcp-region>
+OPENAI_API_KEY=<openai-key>
+TINKER_API_KEY=<tinker-key>
+TINKER_MODEL=Qwen/Qwen3-4B-Instruct-2507
 ```
 
-**IMPORTANT:** Always build the FULL stack. Never build individual containers.
+`TINKER_API_KEY` is only required for real Tinker training. `OPENAI_API_KEY`
+is only required for OpenAI level generation.
 
-### Step 3: Create the Golden Snapshot
-
-**THIS IS MANDATORY.** The emulator uses snapshots to boot in ~7 seconds instead of 2+ minutes.
+### 2. Run Preflight
 
 ```bash
-# This script:
-# 1. Starts the emulator with clean state (wipes data)
-# 2. Waits for full Android boot (~60s)
-# 3. Installs WootzApp
-# 4. Disables unnecessary system apps
-# 5. Saves a validated snapshot
-./scripts/create_golden_snapshot.sh w8rl_golden
+./scripts/griddly_doctor.sh --require-openai
 ```
 
-**Expected output:**
-```
-=== Creating Emulator Snapshot ===
-Snapshot name: w8rl_golden
-...
-Step 3: Waiting for emulator boot...
-Emulator boot complete after 55s
-Step 4: Waiting for APK installation...
-APK installation complete after 10s
-Step 5: Disabling unnecessary system apps...
-Step 6: Saving snapshot 'w8rl_golden'...
-  Validating snapshot...
-    ✓ ram.bin: 1070300671 bytes
-    ✓ snapshot.pb: 1084 bytes
-    ✓ hardware.ini: 4159 bytes
-=== Snapshot Created Successfully ===
-```
-
-**If APK installation fails:**
-```bash
-# Wait for system services and retry manually
-docker exec android-world adb install -r /android/apks/WootzApp-x86_64.apk
-```
-
-### Step 4: Validate the Snapshot
-
-Confirm the snapshot was created correctly:
+For training, also require Tinker:
 
 ```bash
-./scripts/snapshot_manager.sh validate w8rl_golden
+./scripts/griddly_doctor.sh --require-openai --require-tinker
 ```
 
-**Expected output:**
-```
-[INFO] Validating snapshot 'w8rl_golden'...
-  ✓ ram.bin: 1070300671 bytes
-  ✓ snapshot.pb: 1084 bytes
-  ✓ hardware.ini: 4159 bytes
-[OK] Snapshot validation passed
-```
+Fix every `[ERROR]` before continuing. Warnings are allowed only when the
+warning is for a feature you are not using.
 
-### Step 5: Update docker-compose to Use Golden Snapshot
-
-Edit `docker-compose.ray.yml` and change the snapshot name:
-
-```yaml
-# Find this line:
-- EMULATOR_SNAPSHOT_NAME=${EMULATOR_SNAPSHOT_NAME:-w8rl_clean}
-
-# Change to:
-- EMULATOR_SNAPSHOT_NAME=${EMULATOR_SNAPSHOT_NAME:-w8rl_golden}
-```
-
-**Initial setup is complete.** You only need to do Steps 1-5 once.
-
----
-
-## Before Every Training Session
-
-**Do this EVERY time before running training.**
-
-### Step 1: Rebuild Containers (If Code Changed)
-
-If you modified ANY code in `w8_rl/`, you MUST rebuild:
+### 3. Build The Docker Stack
 
 ```bash
-DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
-  docker compose -f docker-compose.ray.yml --profile standalone build
+docker compose -f docker-compose.ray.yml --profile standalone build
 ```
 
-**Do not skip this.** Running stale code produces wrong results with no warning.
+This builds the Ray worker, Tinker worker, Android/WootzApp emulator image, and
+support services.
 
-### Step 2: Start the Stack
+### 4. Start A Visible Runtime
+
+Use alternate host ports to avoid conflicts with other local emulators:
 
 ```bash
-# Start Ray head and Android emulator
-docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head android-world
+HOST_CDP_PORT=49224 \
+HOST_APPIUM_PORT=14724 \
+HOST_ANDROID_CONSOLE_PORT=15556 \
+HOST_ANDROID_ADB_PORT=15557 \
+HOST_VNC_PORT=6081 \
+HOST_RAY_GCS_PORT=6389 \
+HOST_RAY_CLIENT_PORT=10011 \
+HOST_RAY_DASHBOARD_PORT=8275 \
+WEB_VNC=true \
+./scripts/griddly_runtime.sh start
 ```
 
-### Step 3: Wait for Healthy Status
+Open the visible browser at:
+
+```text
+http://localhost:6081
+```
+
+Verify WootzApp CDP:
 
 ```bash
-# Wait for both containers to be healthy
-docker compose -f docker-compose.ray.yml --profile standalone ps
+HOST_CDP_PORT=49224 ./scripts/griddly_runtime.sh doctor
 ```
 
-**Expected output:**
-```
-NAME            STATUS
-android-world   Up 30 seconds (healthy)
-ray-head        Up 30 seconds (healthy)
+Expected identity:
+
+```text
+Android-Package: com.wootzapp.web
+Browser: Chrome/127...
 ```
 
-**Do not proceed until both show `(healthy)`.** With the golden snapshot, this takes ~17 seconds.
+### 5. Run One Existing CookMePasta Eval
 
-### Step 4: Verify CDP Connection
+This is the simplest real Gemini eval path. It builds the stack if needed,
+starts Ray and Android, pushes `tasks/griddly_cookmepasta/griddly.yaml`, runs
+Gemini, and writes output under `output/`.
 
 ```bash
-curl -s http://localhost:9224/json/version | head -1
+HOST_CDP_PORT=49224 \
+HOST_APPIUM_PORT=14724 \
+HOST_ANDROID_CONSOLE_PORT=15556 \
+HOST_ANDROID_ADB_PORT=15557 \
+HOST_VNC_PORT=6081 \
+HOST_RAY_GCS_PORT=6389 \
+HOST_RAY_CLIENT_PORT=10011 \
+HOST_RAY_DASHBOARD_PORT=8275 \
+KEEP_STACK=1 \
+./scripts/run_all_tasks.sh \
+  --task griddly_cookmepasta \
+  --model gemini-2.5-pro \
+  --visible
 ```
 
-**Expected output:**
-```json
-{"Browser":"Chrome/...","Protocol-Version":"1.3",...}
-```
+`KEEP_STACK=1` keeps Ray and Android running after eval, which is useful for
+CDP scoring and debugging.
 
-**If this fails:** The emulator is not ready. Wait and retry.
-
----
-
-## Running Training
-
-### Design2Code Training
+### 6. Generate A Human Level
 
 ```bash
-./scripts/train.sh @design2code \
-    --model Qwen/Qwen3-4B-Instruct-2507 \
-    --num-steps 100 \
-    --group-size 4 \
-    --groups-per-batch 4 \
-    --learning-rate 4e-5 \
-    --lora-rank 32 \
-    --max-tokens 8192 \
-    --hard-task-bias 0.7 \
-    --output-dir output/design2code
+python3 -m w8_rl.griddly.cookmepasta_cli human \
+  --name easy_push_line \
+  --description "Short solvable CookMePasta board" \
+  --board 'wwwwwwwwwwwwww\nwA.pb.ot.....w\nw............w\nw............w\nw............w\nw............w\nwwwwwwwwwwwwww'
 ```
 
-### SWE-bench Training
+The command prints the created task id. Generated task folders are written to:
+
+```text
+tasks/cookmepasta_*
+```
+
+### 7. Generate OpenAI Levels
 
 ```bash
-./scripts/train.sh @swebench \
-    --model Qwen/Qwen3-4B-Instruct-2507 \
-    --num-steps 100 \
-    --group-size 4 \
-    --groups-per-batch 4 \
-    --learning-rate 4e-5 \
-    --lora-rank 32 \
-    --max-tokens 24576 \
-    --hard-task-bias 0.7 \
-    --output-dir output/swebench
+python3 -m w8_rl.griddly.cookmepasta_cli openai \
+  --count 3 \
+  --model "${OPENAI_MODEL:-gpt-4.1-mini}"
 ```
 
-### Sanity Check (Stub Policy)
-
-For testing the infrastructure without real training:
+List generated task ids:
 
 ```bash
-./scripts/train.sh @design2code \
-    --policy stub \
-    --num-steps 2 \
-    --limit 2 \
-    --group-size 2 \
-    --groups-per-batch 1
+python3 - <<'PY'
+import json
+from pathlib import Path
+data = json.loads(Path("generated_tasks/cookmepasta/latest_generation.json").read_text())
+for item in data["accepted"]:
+    print(item["task_id"])
+if data["rejected"]:
+    print(f"rejected={len(data['rejected'])}")
+PY
 ```
 
-**Expected output includes:**
-```
-=== Training Step 1/2 ===
-...
-reward/mean: 0.65
-...
-=== Training Step 2/2 ===
-...
-Training complete!
-```
+### 8. Score Generated Levels
 
-### Training Parameters
+The score command does this for each task:
 
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `--model` | `Qwen/Qwen3-4B-Instruct-2507` | Base model for training |
-| `--num-steps` | `100` | Number of training steps |
-| `--group-size` | `4` | Rollouts per task (GRPO K) |
-| `--groups-per-batch` | `4` | Tasks per training step |
-| `--learning-rate` | `4e-5` | Adam learning rate |
-| `--lora-rank` | `32` | LoRA rank |
-| `--max-tokens` | `8192` | Max generation tokens |
-| `--hard-task-bias` | `0.7` | Fraction of hard tasks (0.0-1.0) |
-| `--hard-threshold` | `5` | Difficulty >= this = "hard" |
-| `--limit` | None | Limit number of tasks |
-| `--policy` | `tinker` | Policy type (`tinker` or `stub`) |
-| `--output-dir` | `output/<benchmark>` | Where to save results |
+1. validates the grid through browser CDP
+2. asks browser CDP for an oracle plan
+3. runs Gemini eval through `scripts/run_all_tasks.sh`
+4. replays the oracle through browser CDP to get oracle reward
+5. computes policy ratio and learnability through browser CDP
+6. writes sorted JSON
 
----
-
-## Verification Commands
-
-### Check Container Status
+Run scoring:
 
 ```bash
-docker compose -f docker-compose.ray.yml --profile standalone ps
+OUT="generated_tasks/cookmepasta/full_pipeline_scores_$(date +%Y%m%d_%H%M%S).json"
+
+HOST_CDP_PORT=49224 \
+HOST_APPIUM_PORT=14724 \
+HOST_ANDROID_CONSOLE_PORT=15556 \
+HOST_ANDROID_ADB_PORT=15557 \
+HOST_VNC_PORT=6081 \
+HOST_RAY_GCS_PORT=6389 \
+HOST_RAY_CLIENT_PORT=10011 \
+HOST_RAY_DASHBOARD_PORT=8275 \
+VISIBLE=1 \
+WEB_VNC=true \
+KEEP_STACK=1 \
+python3 -m w8_rl.griddly.cookmepasta_cli score \
+  --task-id <generated_task_id> \
+  --model gemini-2.5-pro \
+  --cdp-url ws://localhost:49224 \
+  --output-json "$OUT"
+
+cp "$OUT" generated_tasks/cookmepasta/latest_scores.json
 ```
 
-### Check CDP Connection
+Inspect scores:
 
 ```bash
-curl -s http://localhost:9224/json/version
+cat generated_tasks/cookmepasta/latest_scores.json | python3 -m json.tool
 ```
 
-### Check Ray Dashboard
+Important fields:
+
+| Field | Meaning |
+|-------|---------|
+| `discarded` | `true` when validation/oracle failed and policy eval was skipped |
+| `oracle_reward` | Browser CDP reward from oracle replay |
+| `policy_reward` | Gemini policy reward parsed from eval output |
+| `policy_ratio` | `policy_reward / oracle_reward`, clipped to `[0, 1]` |
+| `learnability` | `4 * policy_ratio * (1 - policy_ratio)` |
+
+### 9. Run Tests
 
 ```bash
-curl -s http://localhost:8265/api/version
+python3 -m pytest \
+  tests/griddly/test_cookmepasta_levels.py \
+  tests/lint/test_griddly_cookmepasta_artifacts.py \
+  tests/lint/test_lint_coverage.py \
+  -q
 ```
 
-### List Available Snapshots
+Docker version:
+
+```bash
+docker compose -f docker-compose.ray.yml --profile standalone run --rm --no-deps -T \
+  --user root \
+  griddly-ray-worker \
+  python3 -m pytest \
+    tests/griddly/test_cookmepasta_levels.py \
+    tests/lint/test_griddly_cookmepasta_artifacts.py \
+    tests/lint/test_lint_coverage.py \
+    -q
+```
+
+### 10. Stop Runtime
+
+```bash
+docker compose -f docker-compose.ray.yml --profile standalone down --remove-orphans
+```
+
+## Current Services
+
+The standalone runtime uses:
+
+| Service | Container | Role |
+|---------|-----------|------|
+| `griddly-ray-head` | `griddly-ray-head` | Ray head and dashboard |
+| `griddly-ray-worker` | `griddly-ray-worker` | Eval worker for `w8-rl execute` |
+| `griddly-ray-worker-tinker` | `griddly-ray-worker-tinker` | Tinker/GRPO training worker |
+| `griddly-android-world` | `griddly-android-world` | Android emulator + WootzApp + CDP |
+| `griddly-android-world-1` | `griddly-android-world-1` | Optional second Android emulator |
+| `griddly-clip-server` | `griddly-clip-server` | Optional CLIP server, not required for basic Griddly eval |
+
+Default ports:
+
+| Port | Meaning |
+|------|---------|
+| `9224` | CDP |
+| `6080` | noVNC when `--visible` or `WEB_VNC=true` is used |
+| `8265` | Ray dashboard |
+| `6379` | Ray GCS |
+| `10001` | Ray client |
+
+When defaults collide, override host ports:
+
+```bash
+HOST_CDP_PORT=49224
+HOST_VNC_PORT=6081
+HOST_RAY_GCS_PORT=6389
+HOST_RAY_CLIENT_PORT=10011
+HOST_RAY_DASHBOARD_PORT=8275
+```
+
+## Prerequisites
+
+Required files:
+
+```bash
+ls android_world/docker_setup/apks/WootzApp-x86_64.apk
+ls secrets/gcp-service-account.json
+test -f .env
+```
+
+Common `.env` values:
+
+```bash
+GOOGLE_APPLICATION_CREDENTIALS=/data/kritagya/griddly/secrets/gcp-service-account.json
+GCP_PROJECT_ID=<gcp-project>
+VERTEXAI_PROJECT=<gcp-project>
+VERTEXAI_LOCATION=<gcp-region>
+OPENAI_API_KEY=<openai-key>
+TINKER_API_KEY=<tinker-key>
+TINKER_MODEL=Qwen/Qwen3-4B-Instruct-2507
+```
+
+Load env vars before direct commands:
+
+```bash
+set -a
+. ./.env
+set +a
+```
+
+## Browser Build Flow
+
+Use this when Chromium CDP code or WootzApp changes.
+
+Build the Android APK:
+
+```bash
+cd /data/kritagya/wootzapp-cdp/chromium/src
+autoninja -C out/Release_x64 chrome_public_apk
+```
+
+Copy the browser into the Android runtime image context:
+
+```bash
+cd /data/kritagya/griddly
+cp /data/kritagya/wootzapp-cdp/chromium/src/out/Release_x64/apks/WootzApp.apk \
+  android_world/docker_setup/apks/WootzApp.apk
+cp /data/kritagya/wootzapp-cdp/chromium/src/out/Release_x64/apks/WootzApp.apk \
+  android_world/docker_setup/apks/WootzApp-x86_64.apk
+sha256sum \
+  /data/kritagya/wootzapp-cdp/chromium/src/out/Release_x64/apks/WootzApp.apk \
+  android_world/docker_setup/apks/WootzApp.apk \
+  android_world/docker_setup/apks/WootzApp-x86_64.apk
+```
+
+All three hashes should match.
+
+## Docker And Emulator Flow
+
+For eval and training, build the full stack. This is what
+`scripts/run_all_tasks.sh` does internally before every eval/training run:
+
+```bash
+cd /data/kritagya/griddly
+set -a
+. ./.env
+set +a
+
+docker compose -f docker-compose.ray.yml --profile standalone build
+```
+
+After a browser/APK change, the minimum image that must rebuild is the Android
+emulator image:
+
+```bash
+docker compose -f docker-compose.ray.yml --profile standalone build griddly-android-world
+```
+
+For a full clean rebuild:
+
+```bash
+docker compose -f docker-compose.ray.yml --profile standalone build --no-cache
+```
+
+Start a headless standalone runtime:
+
+```bash
+docker compose -f docker-compose.ray.yml --profile standalone up -d \
+  griddly-ray-head griddly-android-world
+```
+
+Start a visible standalone runtime. This is the form to use when another
+emulator is already occupying default ports:
+
+```bash
+HOST_CDP_PORT=49224 \
+HOST_APPIUM_PORT=14724 \
+HOST_ANDROID_CONSOLE_PORT=15556 \
+HOST_ANDROID_ADB_PORT=15557 \
+HOST_VNC_PORT=6081 \
+HOST_RAY_GCS_PORT=6389 \
+HOST_RAY_CLIENT_PORT=10011 \
+HOST_RAY_DASHBOARD_PORT=8275 \
+WEB_VNC=true \
+./scripts/griddly_runtime.sh start
+```
+
+Stop the standalone runtime:
+
+```bash
+./scripts/griddly_runtime.sh stop
+```
+
+Verify:
+
+```bash
+curl -fsS http://localhost:49224/json/version | python3 -m json.tool
+HOST_CDP_PORT=49224 ./scripts/griddly_runtime.sh status
+```
+
+Expected CDP identity:
+
+```text
+Android-Package: com.wootzapp.web
+Browser: Chrome/127...
+```
+
+Visible browser:
+
+```text
+http://localhost:6081
+```
+
+The active local stack was tested with:
+
+```text
+CDP: http://localhost:49224
+noVNC: http://localhost:6081
+Ray dashboard: http://localhost:8275
+```
+
+CDP reported `Android-Package: com.wootzapp.web` and `Browser: Chrome/127...`.
+
+## Snapshot Flow
+
+The emulator uses AVD snapshots for faster boots. The default snapshot name in
+`docker-compose.ray.yml` is `w8rl_golden`.
+
+List available snapshots:
 
 ```bash
 ./scripts/snapshot_manager.sh list
 ```
 
-### Validate a Snapshot
+Validate a snapshot:
 
 ```bash
 ./scripts/snapshot_manager.sh validate w8rl_golden
 ```
 
-### Check Training Output
+Create or refresh a golden snapshot. This command wipes emulator data, starts
+`griddly-android-world`, waits for WootzApp to install, saves the snapshot, and
+then stops the container:
 
 ```bash
-cat output/design2code/training_summary.json
-```
-
----
-
-## Troubleshooting
-
-### Problem: Emulator takes >30 seconds to boot
-
-**Cause:** Snapshot not being used or corrupt.
-
-**Fix:**
-```bash
-# Validate the snapshot
-./scripts/snapshot_manager.sh validate w8rl_golden
-
-# If validation fails, recreate it
 ./scripts/create_golden_snapshot.sh w8rl_golden
 ```
 
-### Problem: CDP connection fails
+Export a snapshot:
 
-**Cause:** Emulator not ready or CDP bridge not started.
-
-**Fix:**
 ```bash
-# Check container status
-docker compose -f docker-compose.ray.yml --profile standalone ps
-
-# If not healthy, restart
-docker compose -f docker-compose.ray.yml --profile standalone restart android-world
-
-# Wait for healthy status (up to 30 seconds with snapshot)
-sleep 30
-curl http://localhost:9224/json/version
+mkdir -p snapshots
+./scripts/snapshot_manager.sh export w8rl_golden snapshots/w8rl_golden.tar.gz
 ```
 
-### Problem: APK installation fails during snapshot creation
+Import a snapshot into a running `griddly-android-world` container:
 
-**Cause:** Android services not fully started.
-
-**Fix:**
 ```bash
-# Wait for system to stabilize
-sleep 30
-
-# Install manually
-docker exec android-world adb install -r /android/apks/WootzApp-x86_64.apk
+./scripts/snapshot_manager.sh import snapshots/w8rl_golden.tar.gz w8rl_golden
 ```
 
-### Problem: Training hangs or times out
+Use a snapshot for eval/training:
 
-**Cause:** Stale containers or Ray connection issues.
-
-**Fix:**
 ```bash
-# Stop everything
-docker compose -f docker-compose.ray.yml --profile standalone down
+EMULATOR_SNAPSHOT_NAME=w8rl_golden \
+./scripts/run_all_tasks.sh \
+  --task griddly_cookmepasta \
+  --model gemini-2.5-pro \
+  --avd-rehydrate
+```
 
-# Rebuild
+Import an external snapshot as part of an eval/training run:
+
+```bash
+./scripts/run_all_tasks.sh \
+  --snapshot snapshots/w8rl_golden.tar.gz \
+  --task griddly_cookmepasta \
+  --model gemini-2.5-pro
+```
+
+Force a cold boot instead of using snapshots:
+
+```bash
+./scripts/run_all_tasks.sh \
+  --task griddly_cookmepasta \
+  --model gemini-2.5-pro \
+  --avd-cold-boot
+```
+
+## Eval Flow
+
+The main eval command is `scripts/run_all_tasks.sh`. It:
+
+1. checks Docker and Gemini credentials
+2. removes stale Griddly containers
+3. checks host ports
+4. builds the full Docker stack
+5. starts `griddly-ray-head`
+6. verifies Gemini in the worker container
+7. starts `griddly-android-world`
+8. pushes `tasks/<task_id>/griddly.yaml` when present
+9. runs `w8-rl execute --task <task_id>` in `griddly-ray-worker`
+10. cleans up unless `KEEP_STACK=1`
+
+Run one task with Gemini:
+
+```bash
+set -a
+. ./.env
+set +a
+
+KEEP_STACK=1 \
+./scripts/run_all_tasks.sh \
+  --task griddly_cookmepasta \
+  --model gemini-2.5-pro \
+  --visible
+```
+
+Run on alternate visible/CDP ports:
+
+```bash
+HOST_CDP_PORT=49224 \
+HOST_APPIUM_PORT=14724 \
+HOST_ANDROID_CONSOLE_PORT=15556 \
+HOST_ANDROID_ADB_PORT=15557 \
+HOST_VNC_PORT=6081 \
+HOST_RAY_GCS_PORT=6389 \
+HOST_RAY_CLIENT_PORT=10011 \
+HOST_RAY_DASHBOARD_PORT=8275 \
+KEEP_STACK=1 \
+./scripts/run_all_tasks.sh \
+  --task griddly_cookmepasta \
+  --model gemini-2.5-pro \
+  --visible
+```
+
+Visible URL for the command above:
+
+```text
+http://localhost:6081
+```
+
+Run a small batch:
+
+```bash
+./scripts/run_all_tasks.sh --limit 3 --model gemini-2.5-pro
+```
+
+Outputs are written under:
+
+```text
+output/<task_id>/<timestamp>/
+```
+
+## Generated CookMePasta Flow
+
+For the exact "10 OpenAI levels + 5 human levels + final learnability JSON"
+operator runbook, use:
+
+```text
+COOKMEPASTA_LEARNABILITY_FLOW.md
+```
+
+Detailed docs live in:
+
+```text
+skills/griddly-cookmepasta/
+```
+
+Generate OpenAI levels:
+
+```bash
+set -a
+. ./.env
+set +a
+
+python3 -m w8_rl.griddly.cookmepasta_cli openai \
+  --count 3 \
+  --model "${OPENAI_MODEL:-gpt-4.1-mini}"
+```
+
+Generate one human level:
+
+```bash
+python3 -m w8_rl.griddly.cookmepasta_cli human \
+  --name easy_push_line \
+  --description "Short solvable CookMePasta board" \
+  --board 'wwwwwwwwwwwwww\nwA.pb.ot.....w\nw............w\nw............w\nw............w\nw............w\nwwwwwwwwwwwwww'
+```
+
+Validate a generated task through browser CDP:
+
+```bash
+python3 -m w8_rl.griddly.cookmepasta_cli validate \
+  --task-dir tasks/<task_id> \
+  --cdp-url ws://localhost:49224
+```
+
+Score generated tasks with browser oracle plus Gemini policy eval:
+
+The score command expects a reachable browser CDP endpoint before it starts
+validation and oracle planning. If no stack is already running, start one first:
+
+```bash
+HOST_CDP_PORT=49224 \
+HOST_APPIUM_PORT=14724 \
+HOST_ANDROID_CONSOLE_PORT=15556 \
+HOST_ANDROID_ADB_PORT=15557 \
+HOST_VNC_PORT=6081 \
+HOST_RAY_GCS_PORT=6389 \
+HOST_RAY_CLIENT_PORT=10011 \
+HOST_RAY_DASHBOARD_PORT=8275 \
+WEB_VNC=true \
+docker compose -f docker-compose.ray.yml --profile standalone up -d --force-recreate \
+  griddly-ray-head griddly-android-world
+```
+
+```bash
+OUT="generated_tasks/cookmepasta/full_pipeline_scores_$(date +%Y%m%d_%H%M%S).json"
+
+HOST_CDP_PORT=49224 \
+HOST_APPIUM_PORT=14724 \
+HOST_ANDROID_CONSOLE_PORT=15556 \
+HOST_ANDROID_ADB_PORT=15557 \
+HOST_VNC_PORT=6081 \
+HOST_RAY_GCS_PORT=6389 \
+HOST_RAY_CLIENT_PORT=10011 \
+HOST_RAY_DASHBOARD_PORT=8275 \
+VISIBLE=1 \
+WEB_VNC=true \
+KEEP_STACK=1 \
+python3 -m w8_rl.griddly.cookmepasta_cli score \
+  --task-id <task_id_1> \
+  --task-id <task_id_2> \
+  --model gemini-2.5-pro \
+  --cdp-url ws://localhost:49224 \
+  --output-json "$OUT"
+
+cp "$OUT" generated_tasks/cookmepasta/latest_scores.json
+```
+
+Scoring order:
+
+```text
+ChromiumRL.validateGridLevel
+ChromiumRL.solveGridOracle
+scripts/run_all_tasks.sh --task <task_id> --model gemini-2.5-pro
+ChromiumRL.computeGridReward during oracle replay
+ChromiumRL.computeLevelMetrics for policy ratio and learnability
+```
+
+If browser oracle fails, the task is discarded before Gemini policy eval.
+
+Inspect latest scores:
+
+```bash
+cat generated_tasks/cookmepasta/latest_scores.json | python3 -m json.tool
+```
+
+## Training Flow
+
+The active Griddly training command is:
+
+```bash
+./scripts/run_all_tasks.sh --tinker ...
+```
+
+It:
+
+1. skips Gemini credential verification
+2. builds the full Docker stack
+3. starts `griddly-ray-head`
+4. starts `griddly-android-world`
+5. pushes task `griddly.yaml` when `--task` is set
+6. runs `scripts/train_griddly_tinker.py` inside `griddly-ray-worker-tinker`
+
+Smoke training with stub policy:
+
+```bash
+KEEP_STACK=1 \
+./scripts/run_all_tasks.sh \
+  --tinker \
+  --task griddly_cookmepasta \
+  --policy stub \
+  --num-steps 1 \
+  --group-size 1 \
+  --groups-per-batch 1 \
+  --max-steps 20 \
+  --output-dir output/griddly_train_stub \
+  --visible
+```
+
+Real Tinker training:
+
+```bash
+set -a
+. ./.env
+set +a
+
+./scripts/run_all_tasks.sh \
+  --tinker \
+  --task griddly_cookmepasta \
+  --model "${TINKER_MODEL:-Qwen/Qwen3-4B-Instruct-2507}" \
+  --num-steps 50 \
+  --group-size 2 \
+  --groups-per-batch 1 \
+  --learning-rate 4e-5 \
+  --lora-rank 32 \
+  --max-tokens 2048 \
+  --max-steps 40 \
+  --output-dir output/griddly_train
+```
+
+Curriculum training:
+
+```bash
+./scripts/run_all_tasks.sh \
+  --tinker \
+  --task griddly_cookmepasta \
+  --curriculum single_progressive \
+  --iterations-per-stage 5 \
+  --max-levels 5 \
+  --group-size 2 \
+  --groups-per-batch 1 \
+  --max-steps 20 \
+  --max-steps-increase 10 \
+  --output-dir output/griddly_curriculum
+```
+
+Random curriculum baseline:
+
+```bash
+./scripts/run_all_tasks.sh \
+  --tinker \
+  --curriculum random \
+  --limit 5 \
+  --num-steps 50 \
+  --output-dir output/griddly_random_baseline
+```
+
+Training outputs:
+
+```text
+output/griddly_train/metrics.jsonl
+output/griddly_train/curriculum_schedule.json
+```
+
+Watch metrics:
+
+```bash
+tail -f output/griddly_train/metrics.jsonl
+```
+
+## Verification Commands
+
+Run the full setup preflight:
+
+```bash
+./scripts/griddly_doctor.sh --require-openai
+```
+
+Run preflight against a live CDP endpoint:
+
+```bash
+./scripts/griddly_doctor.sh --check-cdp --cdp-url http://localhost:49224
+```
+
+Check active containers:
+
+```bash
+docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' | rg 'griddly|NAMES'
+```
+
+Check compose services:
+
+```bash
+./scripts/griddly_runtime.sh status
+```
+
+Check CDP:
+
+```bash
+curl -fsS http://localhost:9224/json/version | python3 -m json.tool
+```
+
+Check alternate CDP port:
+
+```bash
+curl -fsS http://localhost:49224/json/version | python3 -m json.tool
+```
+
+Check Ray:
+
+```bash
+docker exec griddly-ray-head ray status
+curl -fsS "http://localhost:${HOST_RAY_DASHBOARD_PORT:-8265}/api/version"
+```
+
+Check snapshots:
+
+```bash
+./scripts/snapshot_manager.sh list
+./scripts/snapshot_manager.sh validate w8rl_golden
+```
+
+Check script syntax and compose config:
+
+```bash
+bash -n \
+  scripts/run_all_tasks.sh \
+  scripts/snapshot_manager.sh \
+  scripts/create_golden_snapshot.sh
+
+docker compose -f docker-compose.ray.yml --profile standalone config --quiet
+docker compose -f docker-compose.ray.yml --profile standalone config --services
+```
+
+Check worker images without starting a real eval/training job:
+
+```bash
+docker compose -f docker-compose.ray.yml --profile standalone run --rm --no-deps -T \
+  --user root \
+  griddly-ray-worker \
+  python3 -c "import w8_rl; print('worker import ok')"
+
+docker compose -f docker-compose.ray.yml --profile standalone run --rm --no-deps -T \
+  --user root \
+  griddly-ray-worker-tinker \
+  python3 /home/ray/app/scripts/train_griddly_tinker.py --help
+```
+
+Run the focused CookMePasta generation/scoring tests in Docker:
+
+```bash
+docker compose -f docker-compose.ray.yml --profile standalone run --rm --no-deps -T \
+  --user root \
+  griddly-ray-worker \
+  python3 -m pytest \
+    tests/griddly/test_cookmepasta_levels.py \
+    tests/lint/test_griddly_cookmepasta_artifacts.py \
+    tests/lint/test_lint_coverage.py \
+    -q
+```
+
+Run a Python import smoke check on the host:
+
+```bash
+python3 -m py_compile \
+  w8_rl/browser/cdp_client.py \
+  w8_rl/griddly/cookmepasta_levels.py \
+  w8_rl/griddly/cookmepasta_cli.py \
+  w8_rl/rewards/chromiumrl.py
+```
+
+## Script Inventory
+
+| Script | Current role |
+|--------|--------------|
+| `scripts/griddly_doctor.sh` | Preflight checker for local setup, Docker, compose config, env vars, and optional CDP |
+| `scripts/griddly_runtime.sh` | Starts, stops, restarts, checks, and tails the standalone Griddly runtime |
+| `scripts/run_all_tasks.sh` | Primary active eval/training orchestrator |
+| `scripts/run_griddly.sh` | Thin convenience wrapper around `run_all_tasks.sh --task` |
+| `scripts/train_griddly_tinker.py` | Internal Griddly GRPO trainer, run inside Docker by `run_all_tasks.sh --tinker` |
+| `scripts/create_golden_snapshot.sh` | Active snapshot creation helper for `griddly-android-world` |
+| `scripts/snapshot_manager.sh` | Active snapshot list/validate/import/export helper |
+| `scripts/play_griddly_openspiel.py` | Experimental OpenSpiel integration |
+| `scripts/validate_canary.py` | Canary diagnostics |
+| `scripts/validate_throughput.py` | Throughput diagnostics |
+| `scripts/run_lint.sh` | Docker lint helper using `griddly-ray-worker` |
+| `scripts/run_docusaurus_lint.sh` | Docker Docusaurus lint helper using `griddly-ray-worker` |
+| `scripts/train.sh` | Generic Tinker helper for non-Griddly task directories |
+| `scripts/run_design2code_tinker.sh` | Design2Code Tinker compatibility helper |
+| `scripts/run_design2code_openenv.sh` | Design2Code OpenEnv compatibility helper |
+
+## Troubleshooting
+
+### Port Already In Use
+
+Use alternate host ports:
+
+```bash
+HOST_CDP_PORT=49224 \
+HOST_VNC_PORT=6081 \
+HOST_RAY_GCS_PORT=6389 \
+HOST_RAY_CLIENT_PORT=10011 \
+HOST_RAY_DASHBOARD_PORT=8275 \
+./scripts/run_all_tasks.sh --task griddly_cookmepasta --model gemini-2.5-pro --visible
+```
+
+Or stop stale containers:
+
+```bash
+docker compose -f docker-compose.ray.yml --profile standalone down --remove-orphans
+docker ps -a --filter "name=griddly" -q | xargs -r docker rm -f
+```
+
+### CDP Does Not Respond
+
+Check logs:
+
+```bash
+docker logs griddly-android-world --tail 100
+```
+
+Restart the standalone runtime:
+
+```bash
+docker compose -f docker-compose.ray.yml --profile standalone down --remove-orphans
+./scripts/run_all_tasks.sh --task griddly_cookmepasta --model gemini-2.5-pro --visible
+```
+
+### noVNC Shows The Wrong Page
+
+Trust CDP readiness first:
+
+```bash
+curl -fsS http://localhost:49224/json/version | python3 -m json.tool
+```
+
+Then confirm the task YAML was pushed:
+
+```bash
+docker exec griddly-android-world adb -s emulator-5554 shell \
+  ls -l /storage/emulated/0/Android/data/com.wootzapp.web/files/griddly/
+```
+
+### Generated Task Has `oracle_planner_failed`
+
+The board is structurally valid but no browser oracle solution was found. This
+usually means intermediate products can be made but cannot be pushed together
+into the final meal `m`. Discard the level or regenerate it with more open floor
+and clearer push lines.
+
+### Docker Image Uses Old Browser
+
+Rebuild the APK, copy it into both APK names, rebuild Docker, then recreate the
+runtime:
+
+```bash
+cd /data/kritagya/wootzapp-cdp/chromium/src
+autoninja -C out/Release_x64 chrome_public_apk
+
+cd /data/kritagya/griddly
+cp /data/kritagya/wootzapp-cdp/chromium/src/out/Release_x64/apks/WootzApp.apk android_world/docker_setup/apks/WootzApp.apk
+cp /data/kritagya/wootzapp-cdp/chromium/src/out/Release_x64/apks/WootzApp.apk android_world/docker_setup/apks/WootzApp-x86_64.apk
 docker compose -f docker-compose.ray.yml --profile standalone build
-
-# Start fresh
-docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head android-world
-
-# Wait for healthy
-sleep 30
-
-# Retry training
-./scripts/train.sh @design2code --policy stub --num-steps 1
+docker compose -f docker-compose.ray.yml --profile standalone down --remove-orphans
 ```
 
-### Problem: "Container not running" errors
+## Reference Docs
 
-**Cause:** Containers not started.
-
-**Fix:**
-```bash
-docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head android-world
-```
-
-### Problem: Permission denied on docker.sock
-
-**Cause:** DOCKER_GID not set.
-
-**Fix:**
-```bash
-export DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)
-docker compose -f docker-compose.ray.yml --profile standalone build
-```
-
----
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                        Host Machine                         │
-│                                                             │
-│  ./scripts/train.sh  ─────────────────────────────────────┐ │
-│         │                                                 │ │
-│         ▼                                                 │ │
-│  ┌─────────────────────────────────────────────────────┐  │ │
-│  │              Docker Compose Stack                    │  │ │
-│  │                                                     │  │ │
-│  │  ┌─────────────┐    ┌─────────────────────────────┐ │  │ │
-│  │  │  ray-head   │    │       android-world         │ │  │ │
-│  │  │             │    │                             │ │  │ │
-│  │  │ Ray Cluster │    │  ┌─────────────────────┐   │ │  │ │
-│  │  │ Coordinator │    │  │  Android Emulator   │   │ │  │ │
-│  │  │             │    │  │  (Golden Snapshot)  │   │ │  │ │
-│  │  │  Dashboard  │    │  │         │           │   │ │  │ │
-│  │  │  :8265      │    │  │    ┌────┴────┐      │   │ │  │ │
-│  │  └─────────────┘    │  │    │ WootzApp │      │   │ │  │ │
-│  │                     │  │    │ (CDP)    │      │   │ │  │ │
-│  │                     │  │    └────┬────┘      │   │ │  │ │
-│  │                     │  └─────────│───────────┘   │ │  │ │
-│  │                     │            │               │ │  │ │
-│  │                     │     CDP Bridge (:9224)     │ │  │ │
-│  │                     └─────────────────────────────┘ │  │ │
-│  │                                                     │  │ │
-│  └─────────────────────────────────────────────────────┘  │ │
-│                                                           │ │
-└───────────────────────────────────────────────────────────┘ │
-```
-
-### Boot Time Breakdown
-
-With golden snapshot:
-- Container start: ~1s
-- Emulator snapshot load: ~6s
-- CDP bridge ready: ~10s
-- **Total: ~17s**
-
-Without snapshot (cold boot):
-- Container start: ~1s
-- Emulator cold boot: ~90-180s
-- CDP bridge ready: ~10s
-- **Total: 100-190s**
-
-**The golden snapshot provides a 6-10x speedup.**
-
----
-
-## Benchmark Structure
-
-```
-w8_storage/
-├── design2code/
-│   ├── policy.json      # LLM prompts and action format
-│   ├── config.json      # Training defaults
-│   └── tasks/           # Task directories
-│       ├── design2code_0000/
-│       │   ├── metadata.json
-│       │   ├── reference.png
-│       │   └── reference.html
-│       └── ...
-│
-└── swebench/
-    ├── policy.json
-    ├── config.json
-    └── tasks/
-        ├── django__django-10914/
-        │   ├── metadata.json
-        │   └── rubric.json
-        └── ...
-```
-
----
-
-## Reward Signals
-
-### Design2Code
-
-| Signal | Weight | Description |
-|--------|--------|-------------|
-| Ground truth | 40% | CLIP/SSIM/text match against reference |
-| Visual | 20% | Screenshot SSIM |
-| Semantic | 20% | Accessibility tree comparison |
-| ChromiumRL | 20% | Browser performance signals |
-
-### SWE-bench (with tests)
-
-| Signal | Weight | Description |
-|--------|--------|-------------|
-| Test pass rate | 30% | FAIL_TO_PASS execution |
-| Rubric | 15% | LLM fact evaluation |
-| Patch similarity | 15% | Comparison to gold patch |
-| Semantic | 15% | Accessibility tree |
-| ChromiumRL | 15% | Browser signals |
-| Visual | 10% | Screenshot SSIM |
-
----
-
-## Files Reference
-
-### Scripts
-
-| Script | Purpose |
-|--------|---------|
-| `scripts/train.sh` | Main training entry point |
-| `scripts/create_golden_snapshot.sh` | Create emulator snapshot |
-| `scripts/snapshot_manager.sh` | Manage snapshots (list/validate/export/import) |
-| `scripts/run_all_tasks.sh` | Run SWE-bench evaluation |
-
-### Core Code
-
-| File | Purpose |
+| Path | Purpose |
 |------|---------|
-| `w8_rl/tinker/dataset.py` | Task batching with hard task biasing |
-| `w8_rl/tinker/env_adapter.py` | Environment adapter for Tinker |
-| `w8_rl/openhands/reward_collector.py` | Reward signal collection |
-| `w8_rl/rewards/chromiumrl.py` | ChromiumRL signal extraction |
-
-### Docker
-
-| File | Purpose |
-|------|---------|
-| `docker-compose.ray.yml` | Main compose file |
-| `android_world/Dockerfile` | Emulator container |
-| `android_world/docker_setup/start_emu_headless.sh` | Emulator startup with snapshot support |
-
----
-
-## Do Not
-
-- Do not run Python scripts on the host machine
-- Do not skip the golden snapshot creation
-- Do not build individual containers (always build the full stack)
-- Do not proceed if containers are not healthy
-- Do not use cold boot for training (too slow)
-- Do not modify docker-compose commands in scripts
-- Do not add `--dry-run` to production training
-- Do not ignore validation failures
+| `tasks/README.md` | Task directory contract and validation commands |
+| `generated_tasks/cookmepasta/README.md` | Generated CookMePasta manifest and scoring output guide |
+| `skills/griddly-cookmepasta/README.md` | Human-facing generated CookMePasta guide |
+| `skills/griddly-cookmepasta/workflows.md` | Detailed command recipes |
+| `skills/griddly-cookmepasta/browser-oracle-and-rewards.md` | Browser CDP oracle/reward details |
+| `CURRICULUM_COMMANDS.md` | Older curriculum command notes |
+| `CURRICULUM_TRAINING.md` | Older curriculum training notes |
+| `TINKER.md` | Tinker design notes |
