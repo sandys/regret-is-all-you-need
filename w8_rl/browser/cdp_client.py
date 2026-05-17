@@ -1030,92 +1030,65 @@ class CDPClient:
         """Get compositor layer tree information."""
         return await self.send("ChromiumRL.getCompositorLayers")
 
-    async def chromium_rl_reset_reward(self, target_x: float, target_y: float):
-        """Resets the ChromiumRL reward state."""
-        return await self.send("ChromiumRL.resetReward", {"targetX": target_x, "targetY": target_y})
-
-    async def chromium_rl_compute_reward(
-        self, current_x: float, current_y: float, is_goal: bool
-    ) -> Dict:
-        """Computes the reward for the current step."""
-        return await self.send(
-            "ChromiumRL.computeReward",
-            {"currentX": current_x, "currentY": current_y, "isGoal": is_goal},
-        )
-
-    async def chromium_rl_capture_grid_state(
+    async def chromium_rl_validate_grid_level(
         self,
-        selector: str = "#game-state",
-        session_id: Optional[str] = None,
-    ) -> Dict:
-        """Capture grid state from DOM element (for Griddly games).
-        
-        Args:
-            selector: CSS selector for grid container (default: #game-state)
-            session_id: Optional session ID for tab targeting
-            
-        Returns:
-            Dict with keys: grid (array of strings), width, height, avatarChar, avatarPosition
-        """
-        result = await self.send(
-            "ChromiumRL.captureGridState",
-            {"selector": selector},
-            session_id=session_id,
-        )
-        return result
-
-    async def chromium_rl_compute_grid_reward(
-        self,
-        previous_grid: list,
-        current_grid: list,
-        yaml_rules: Optional[str] = None,
-        session_id: Optional[str] = None,
-    ) -> Dict:
-        """Compute reward based on grid state difference (for Griddly games).
-        
-        Args:
-            previous_grid: Previous grid state (array of strings)
-            current_grid: Current grid state (array of strings)
-            yaml_rules: Optional JSON-encoded reward rules
-            session_id: Optional session ID for tab targeting
-            
-        Returns:
-            Dict with keys: reward (number), info (object with breakdown)
-        """
-        params = {
-            "previousGrid": previous_grid,
-            "currentGrid": current_grid,
-        }
-        if yaml_rules:
-            params["yamlRules"] = yaml_rules
-            
-        result = await self.send(
-            "ChromiumRL.computeGridReward",
-            params,
-            session_id=session_id,
-        )
-        return result
-
-    async def chromium_rl_load_grid_reward_rules(
-        self,
+        level_grid: list,
         rules_json: str,
+        avatar_char: str = "A",
         session_id: Optional[str] = None,
     ) -> Dict:
-        """Load YAML-based reward rules for grid interactions.
-        
-        Args:
-            rules_json: JSON representation of YAML rules
-            session_id: Optional session ID for tab targeting
-            
-        Returns:
-            Dict with keys: ruleCount (int), success (bool)
-        """
-        result = await self.send(
-            "ChromiumRL.loadGridRewardRules",
-            {"rulesJson": rules_json},
+        """Validate a generated grid level inside the ChromiumRL browser domain."""
+        return await self.send(
+            "ChromiumRL.validateGridLevel",
+            {
+                "levelGrid": level_grid,
+                "rulesJson": rules_json,
+                "avatarChar": avatar_char,
+            },
             session_id=session_id,
         )
-        return result
+
+    async def chromium_rl_compute_level_metrics(
+        self,
+        oracle_reward: float,
+        policy_reward: float,
+        session_id: Optional[str] = None,
+    ) -> Dict:
+        """Compute normalized policy score and learnability inside ChromiumRL."""
+        return await self.send(
+            "ChromiumRL.computeLevelMetrics",
+            {
+                "oracleReward": oracle_reward,
+                "policyReward": policy_reward,
+            },
+            session_id=session_id,
+        )
+
+    async def chromium_rl_solve_grid_oracle(
+        self,
+        level_grid: list,
+        rules_json: str,
+        avatar_char: str = "A",
+        win_chars: str = "m",
+        traversable_chars: str = ".k",
+        blocking_chars: str = "wl",
+        max_steps: int = 100,
+        session_id: Optional[str] = None,
+    ) -> Dict:
+        """Solve a grid level inside ChromiumRL and return oracle actions."""
+        return await self.send(
+            "ChromiumRL.solveGridOracle",
+            {
+                "levelGrid": level_grid,
+                "rulesJson": rules_json,
+                "avatarChar": avatar_char,
+                "winChars": win_chars,
+                "traversableChars": traversable_chars,
+                "blockingChars": blocking_chars,
+                "maxSteps": max_steps,
+            },
+            session_id=session_id,
+        )
     # ============================================
     # RolloutContext for Parallel Rollouts
     # ============================================

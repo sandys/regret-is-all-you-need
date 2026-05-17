@@ -76,6 +76,7 @@ class GriddlyEnv:
         self.game_name = self.metadata.get("game_name", "zelda")  # For rule loading
         self.last_grid_state: Optional[list] = None  # Previous grid for diff
         self.grid_reward_enabled = False
+        self.grid_reward_pair_rewards: dict[tuple[str, str], float] = {}
         
         # Multi-level progression tracking
         self.current_level = level
@@ -159,7 +160,7 @@ class GriddlyEnv:
             return
 
         # Use host script flow: docker exec <android_container> adb ...
-        # self.android_container defaults to 'android-world'
+        # self.android_container defaults to 'griddly-android-world'
         container = self.android_container
         dest_dir = "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly"
         
@@ -353,6 +354,265 @@ class GriddlyEnv:
         visual_grid = "\n".join(grid_lines)
 
         return visual_grid, agent_pos, goal_pos, rows
+
+    def _metadata_chars(self, key: str, default: list[str]) -> set[str]:
+        value = self.metadata.get(key, default)
+        if isinstance(value, str):
+            return {value}
+        if not isinstance(value, list):
+            return set(default)
+        return {str(item) for item in value}
+
+    def _cell_label(self, cell: str) -> str:
+        char = str(cell).strip()
+        legend = self.metadata.get("legend", {})
+        label = legend.get(char)
+        return f"'{char}' ({label})" if label else f"'{char}'"
+
+    def _grid_has_any(self, rows: list, chars: set[str]) -> bool:
+        if not rows or not chars:
+            return False
+        return any(str(cell).strip() in chars for row in rows for cell in row)
+
+    def _object_positions_text(self, rows: list) -> str:
+        if not rows:
+            return "No grid objects detected."
+
+        skip_chars = self._metadata_chars("position_skip_chars", [".", "w", "A"])
+        positions = []
+        for row_index, row in enumerate(rows):
+            for col_index, cell in enumerate(row):
+                char = str(cell).strip()
+                if char and char not in skip_chars:
+                    positions.append(f"- {self._cell_label(char)} at column {col_index}, row {row_index}")
+
+        return "\n".join(positions) if positions else "No non-floor objects detected."
+
+    def _metadata_bullets(self, key: str) -> str:
+        value = self.metadata.get(key, [])
+        if isinstance(value, str):
+            return f"- {value}" if value else ""
+        if isinstance(value, list):
+            return "\n".join(f"- {item}" for item in value)
+        if isinstance(value, dict):
+            return "\n".join(f"- {name}: {detail}" for name, detail in value.items())
+        return ""
+
+    def _set_grid_reward_pair_rules(self, reward_rules: dict) -> None:
+        """Keep direct object-object reward pairs from YAML-derived rules."""
+        pair_rewards: dict[tuple[str, str], float] = {}
+        for rule in reward_rules.get("rules", []):
+            description = str(rule.get("description", ""))
+            if "becomes" in description:
+                continue
+            subject = str(rule.get("subject", ""))
+            target = str(rule.get("target", ""))
+            if len(subject) != 1 or len(target) != 1:
+                continue
+            pair_rewards[(subject, target)] = float(rule.get("reward", 0.0))
+        self.grid_reward_pair_rewards = pair_rewards
+
+    def _reward_for_pair(self, subject: str, target: str) -> Optional[float]:
+        return self.grid_reward_pair_rewards.get((subject, target))
+
+    def _legend_text(self) -> str:
+        legend = self.metadata.get("legend", {})
+        if not isinstance(legend, dict) or not legend:
+            return "No symbol legend provided."
+        return "\n".join(f"- '{char}' = {label}" for char, label in legend.items())
+
+    def _available_action_text(self, agent_pos: tuple, rows: list) -> tuple[list[str], str]:
+        directions = {
+            "up": (0, -1),
+            "down": (0, 1),
+            "left": (-1, 0),
+            "right": (1, 0),
+        }
+        traversable_chars = self._metadata_chars("traversable_chars", [".", "x"])
+        pushable_chars = self._metadata_chars("pushable_chars", [])
+        push_destination_chars = self._metadata_chars(
+            "push_destination_chars",
+            list(traversable_chars | pushable_chars),
+        )
+        blocking_chars = self._metadata_chars("blocking_chars", ["w"])
+        danger_chars = self._metadata_chars("danger_chars", [])
+
+        valid_actions: list[str] = []
+        lines: list[str] = []
+        agent_col, agent_row = agent_pos
+        height = len(rows)
+        width = len(rows[0]) if rows else 0
+
+        for direction, (dx, dy) in directions.items():
+            next_col = agent_col + dx
+            next_row = agent_row + dy
+            if next_col < 0 or next_col >= width or next_row < 0 or next_row >= height:
+                lines.append(f"- {direction.upper()}: blocked by edge of grid")
+                continue
+
+            cell = str(rows[next_row][next_col]).strip()
+            if cell in traversable_chars:
+                valid_actions.append(direction)
+                extra = " This is dangerous." if cell in danger_chars else ""
+                lines.append(
+                    f"- {direction.upper()}: move into {self._cell_label(cell)} at "
+                    f"column {next_col}, row {next_row}.{extra}"
+                )
+                continue
+
+            if cell in pushable_chars:
+                beyond_col = next_col + dx
+                beyond_row = next_row + dy
+                if (
+                    0 <= beyond_col < width
+                    and 0 <= beyond_row < height
+                ):
+                    beyond_cell = str(rows[beyond_row][beyond_col]).strip()
+                    pair_reward = self._reward_for_pair(cell, beyond_cell)
+                    if beyond_cell in traversable_chars:
+                        valid_actions.append(direction)
+                        lines.append(
+                            f"- {direction.upper()}: PUSH {self._cell_label(cell)} from "
+                            f"column {next_col}, row {next_row} into "
+                            f"{self._cell_label(beyond_cell)} at column {beyond_col}, row {beyond_row}"
+                        )
+                    elif pair_reward is not None and pair_reward > 0:
+                        valid_actions.append(direction)
+                        lines.append(
+                            f"- {direction.upper()}: PUSH/COMBINE {self._cell_label(cell)} from "
+                            f"column {next_col}, row {next_row} into "
+                            f"{self._cell_label(beyond_cell)} at column {beyond_col}, row {beyond_row} "
+                            f"for reward {pair_reward:g}"
+                        )
+                    elif pair_reward is not None and pair_reward < 0:
+                        lines.append(
+                            f"- {direction.upper()}: AVOID pushing {self._cell_label(cell)} into "
+                            f"{self._cell_label(beyond_cell)}; YAML reward is {pair_reward:g}"
+                        )
+                    else:
+                        lines.append(
+                            f"- {direction.upper()}: blocked or unproductive; no YAML reward rule for pushing "
+                            f"{self._cell_label(cell)} into "
+                            f"{self._cell_label(beyond_cell)}"
+                        )
+                else:
+                    lines.append(
+                        f"- {direction.upper()}: blocked; {self._cell_label(cell)} would be pushed off the grid"
+                    )
+                continue
+
+            lines.append(f"- {direction.upper()}: blocked by {self._cell_label(cell)}")
+
+        return valid_actions, "\n".join(lines)
+
+    def _combination_plan_text(self, rows: list) -> str:
+        if not rows or not self.grid_reward_pair_rewards:
+            return "No immediate YAML reward-pair opportunities detected."
+
+        directions = {
+            (0, -1): "up",
+            (0, 1): "down",
+            (-1, 0): "left",
+            (1, 0): "right",
+        }
+        traversable_chars = self._metadata_chars("traversable_chars", [".", "k"])
+        blocking_chars = self._metadata_chars("blocking_chars", ["w"])
+        height = len(rows)
+        width = len(rows[0]) if rows else 0
+
+        positions: dict[str, list[tuple[int, int]]] = {}
+        for row_index, row in enumerate(rows):
+            for col_index, cell in enumerate(row):
+                char = str(cell).strip()
+                positions.setdefault(char, []).append((col_index, row_index))
+
+        plans: list[str] = []
+        for (subject, target), reward in self.grid_reward_pair_rewards.items():
+            if reward <= 0:
+                continue
+            for subject_col, subject_row in positions.get(subject, []):
+                for target_col, target_row in positions.get(target, []):
+                    dx = target_col - subject_col
+                    dy = target_row - subject_row
+                    if (dx, dy) not in directions:
+                        continue
+
+                    stand_col = subject_col - dx
+                    stand_row = subject_row - dy
+                    direction = directions[(dx, dy)]
+                    if not (0 <= stand_col < width and 0 <= stand_row < height):
+                        continue
+
+                    stand_cell = str(rows[stand_row][stand_col]).strip()
+                    if stand_cell in traversable_chars:
+                        plans.append(
+                            f"- Reward {reward:g}: stand at column {stand_col}, row {stand_row}, "
+                            f"then move {direction.upper()} to push {self._cell_label(subject)} "
+                            f"into {self._cell_label(target)}."
+                        )
+                    elif stand_cell not in blocking_chars:
+                        plans.append(
+                            f"- Reward {reward:g}: {self._cell_label(subject)} and "
+                            f"{self._cell_label(target)} are aligned, but the stand square "
+                            f"column {stand_col}, row {stand_row} is occupied by "
+                            f"{self._cell_label(stand_cell)}."
+                        )
+
+        if not plans:
+            return "No adjacent positive-reward pairs are currently ready to push together."
+        return "\n".join(plans[:8])
+
+    def _build_griddly_prompt(
+        self,
+        visual_grid: str,
+        agent_pos: tuple,
+        grid_rows: list,
+        step: int,
+        max_steps: int,
+        available_actions_text: str,
+        valid_actions: list[str],
+        loop_warning: str,
+    ) -> str:
+        problem_statement = self.metadata.get("problem_statement", "Play the Griddly game.")
+        game_name = self.metadata.get("game_name", "griddly")
+        game_description = self.metadata.get("game_description", "")
+        win_condition = self.metadata.get("win_condition", "Complete the objective.")
+        action_hint = self.metadata.get(
+            "action_selection_hint",
+            "Choose the legal move that makes the most progress toward the objective.",
+        )
+        recent_moves = " -> ".join(self.recent_moves[-8:]) if self.recent_moves else "none"
+        valid_action_text = ", ".join(valid_actions) if valid_actions else "none"
+
+        sections = [
+            "You are controlling an avatar in a Griddly grid game.",
+            f"Game: {game_name}",
+            f"Task: {problem_statement}",
+            f"Description: {game_description}" if game_description else "",
+            f"Win condition: {win_condition}",
+            "Symbol legend:",
+            self._legend_text(),
+            "Game rules:",
+            self._metadata_bullets("game_rules"),
+            "Suggested strategy:",
+            self._metadata_bullets("strategy"),
+            f"Step: {step}/{max_steps}",
+            f"Your position: column {agent_pos[0]}, row {agent_pos[1]}",
+            f"Recent moves: {recent_moves}",
+            loop_warning,
+            "Current grid map:",
+            visual_grid,
+            "Important object positions:",
+            self._object_positions_text(grid_rows),
+            "Immediate reward-pair push plans:",
+            self._combination_plan_text(grid_rows),
+            "Available actions from your current position:",
+            available_actions_text,
+            f"Valid action words: {valid_action_text}",
+            f"Decision hint: {action_hint}",
+            "Respond with exactly one word: up, down, left, or right.",
+        ]
+        return "\n\n".join(section for section in sections if section)
 
     async def press_key(self, key: str):
         """Press a key using ADB input keyevent with intelligent YAML-based mapping."""
@@ -680,12 +940,6 @@ class GriddlyEnv:
                         display_row.append("█")
                     elif c == ".":
                         display_row.append("·")
-                    elif c == "A":
-                        display_row.append("A")
-                    elif c == "x":
-                        display_row.append("X")
-                    elif c == "t":
-                        display_row.append("!")
                     else:
                         display_row.append(c)
                 print(f"{i:2} " + " ".join(display_row))
@@ -722,6 +976,7 @@ class GriddlyEnv:
                     else:
                         reward_yaml = Path(f"tasks/{self.task_id}/griddly.yaml")
                     reward_rules = extract_grid_reward_rules_from_yaml(reward_yaml)
+                    self._set_grid_reward_pair_rules(reward_rules)
                     success = await load_grid_reward_rules(
                         self.cdp,
                         game_name=self.game_name,
@@ -743,7 +998,7 @@ class GriddlyEnv:
                     self.grid_reward_enabled = False
 
             actions = ["w", "a", "s", "d"]
-            max_steps = 100
+            max_steps = int(self.metadata.get("max_steps", self.max_steps))
 
             print(f"[GriddlyEnv] Starting AI agent (max {max_steps} steps)...")
 
@@ -754,44 +1009,41 @@ class GriddlyEnv:
 
             print_grid(grid_rows, 0)
 
-            if not visual_grid or not agent_pos or not goal_pos:
+            if not visual_grid or not agent_pos:
                 print("[GriddlyEnv] Failed to get initial state")
                 return False
 
             # Reset ChromiumRL reward state with target
             # Use the method we just added to CDPClient
-            if hasattr(self.cdp, "chromium_rl_reset_reward"):
-                await self.cdp.chromium_rl_reset_reward(target_x=goal_pos[0], target_y=goal_pos[1])
-            else:
-                # Fallback if method is missing (should not happen now)
-                await self.cdp.send(
-                    "ChromiumRL.resetReward", {"targetX": goal_pos[0], "targetY": goal_pos[1]}
-                )
+            if goal_pos:
+                if hasattr(self.cdp, "chromium_rl_reset_reward"):
+                    await self.cdp.chromium_rl_reset_reward(target_x=goal_pos[0], target_y=goal_pos[1])
+                else:
+                    # Fallback if method is missing (should not happen now)
+                    await self.cdp.send(
+                        "ChromiumRL.resetReward", {"targetX": goal_pos[0], "targetY": goal_pos[1]}
+                    )
 
             # Initial distance
-            current_dist = abs(goal_pos[0] - agent_pos[0]) + abs(goal_pos[1] - agent_pos[1])
+            current_dist = (
+                abs(goal_pos[0] - agent_pos[0]) + abs(goal_pos[1] - agent_pos[1])
+                if goal_pos
+                else 0
+            )
 
             # Track state visits (start with initial position)
             current_state = agent_pos
             self.visited_states.add(current_state)
             self.position_visit_count[current_state] = 1
+            win_chars = self._metadata_chars("win_chars", [])
 
             for step in range(max_steps):
                 # --- 1. PREPARE PROMPT ---
                 agent_col, agent_row = agent_pos
-
-                adjacent_cells = {
-                    "up": grid_rows[agent_row - 1][agent_col] if agent_row > 0 else "w",
-                    "down": grid_rows[agent_row + 1][agent_col]
-                    if agent_row < len(grid_rows) - 1
-                    else "w",
-                    "left": grid_rows[agent_row][agent_col - 1] if agent_col > 0 else "w",
-                    "right": grid_rows[agent_row][agent_col + 1]
-                    if agent_col < len(grid_rows[0]) - 1
-                    else "w",
-                }
-
-                valid_moves = [d for d, cell in adjacent_cells.items() if cell in [".", "x"]]
+                valid_moves, available_actions_text = self._available_action_text(
+                    agent_pos,
+                    grid_rows,
+                )
                 is_dead_end = len(valid_moves) == 1
 
                 # Detect loops
@@ -807,48 +1059,8 @@ class GriddlyEnv:
                         f"[GriddlyEnv] WARNING: Position ({agent_col},{agent_row}) visited {self.position_visit_count[current_state]} times!"
                     )
 
-                # Build distance info
-                distance_info = []
-
-                for direction, cell in adjacent_cells.items():
-                    if cell == "." or cell == "x":
-                        if direction == "up":
-                            new_pos = (agent_col, agent_row - 1)
-                        elif direction == "down":
-                            new_pos = (agent_col, agent_row + 1)
-                        elif direction == "left":
-                            new_pos = (agent_col - 1, agent_row)
-                        else:
-                            new_pos = (agent_col + 1, agent_row)
-
-                        dist = abs(goal_pos[0] - new_pos[0]) + abs(goal_pos[1] - new_pos[1])
-                        delta = dist - current_dist
-                        sign = "↓" if delta < 0 else ("→" if delta == 0 else "↑")
-
-                        visit_count = self.position_visit_count.get(new_pos, 0)
-                        is_new = visit_count == 0
-
-                        state_marker = ""
-                        if is_new:
-                            state_marker = " [NEW PATH]"
-                        elif visit_count > 0:
-                            state_marker = f" [visited {visit_count}x]"
-
-                        distance_info.append(
-                            f"- {direction.upper()}: '{cell}' -> distance {dist} {sign}{delta}{state_marker}"
-                        )
-                    else:
-                        distance_info.append(f"- {direction.upper()}: '{cell}' (blocked)")
-
-                distance_text = "\\n".join(distance_info)
-
-                dead_end_note = (
-                    "\\n⚠️ DEAD END: Only 1 exit available. You must backtrack.\\n"
-                    if is_dead_end
-                    else ""
-                )
                 loop_warning = (
-                    "\\n⛔ WARNING: You are in a LOOP! Visited this area too many times. Try a DIFFERENT unexplored path!\\n"
+                    "Warning: you are revisiting the same area. Choose a different useful action if one is available."
                     if loop_detected
                     else ""
                 )
@@ -857,41 +1069,15 @@ class GriddlyEnv:
                     f"[GriddlyEnv] Step {step + 1}/{max_steps} | Pos: {agent_pos} | Dist: {current_dist}"
                 )
 
-                prompt = (
-                    "GRIDDLY MAZE GAME - Navigate to goal 'x'\\n"
-                    f"GRID MAP (rows are numbered, columns are numbered):\\n{visual_grid}\\n"
-                    "YOUR STATUS:\\n"
-                    f"- Your position: column {agent_col}, row {agent_row} (marked as 'A')\\n"
-                    f"- Goal position: column {goal_pos[0]}, row {goal_pos[1]} (marked as 'x')\\n"
-                    f"- Current distance to goal: {current_dist} steps\\n"
-                    f"- Unique states explored: {len(self.visited_states)}\\n"
-                    f"- Valid moves available: {len(valid_moves)}\\n"
-                    f"- Recent moves: {' -> '.join(self.recent_moves[-6:]) if self.recent_moves else 'none'}\\n"
-                    f"{dead_end_note}{loop_warning}\\n"
-                    "ADJACENT CELLS & DISTANCES:\\n"
-                    f"{distance_text}\\n"
-                    "SYMBOL MEANINGS:\\n"
-                    "- 'A' = YOU (your current position)\\n"
-                    "- 'x' = GOAL (reach this to WIN)\\n"
-                    "- '.' = EMPTY (you CAN move here)\\n"
-                    "- 'w' = WALL (you CANNOT move here)\\n"
-                    "- 't' = TRAP (you CANNOT move here - instant death)\\n"
-                    "STATE MARKERS:\\n"
-                    "- [NEW PATH] = Cell never visited before (EXPLORE THIS!)\\n"
-                    "- [visited Nx] = Cell visited N times already (AVOID if possible)\\n"
-                    "STRATEGY (Global Pathfinding):\\n"
-                    "1. SCAN THE MAP: Look at the 'GRID MAP' first! Is there a wall blocking the direct path?\\n"
-                    "2. PLAN AHEAD: If a direct path is blocked, you MUST move AWAY from the goal to go around it.\\n"
-                    "3. IGNORE DISTANCE IF NEEDED: Do not blindly pick the move with the lowest distance if it leads into a trap or dead end.\\n"
-                    "4. AVOID LOOPS: If loop warning shown, pick a [NEW PATH] direction.\\n"
-                    "5. PREFER NEW PATHS: Explore cells marked [NEW PATH] to find the true route.\\n"
-                    "TASK:\\n"
-                    "Analyze the GRID MAP to find the valid route to 'x'.\\n"
-                    "Then check the 'ADJACENT CELLS' to make the first move on that route.\\n"
-                    "- If the direct path is blocked by 'w' or 't', choose a move that goes AROUND the obstacle, even if distance increases.\\n"
-                    "- If dead end, take the only available exit.\\n"
-                    "Respond with ONLY ONE WORD: up, down, left, or right\\n"
-                    "Your move:"
+                prompt = self._build_griddly_prompt(
+                    visual_grid=visual_grid,
+                    agent_pos=agent_pos,
+                    grid_rows=grid_rows,
+                    step=step + 1,
+                    max_steps=max_steps,
+                    available_actions_text=available_actions_text,
+                    valid_actions=valid_moves,
+                    loop_warning=loop_warning,
                 )
 
                 # --- 2. GET ACTION ---
@@ -945,23 +1131,10 @@ class GriddlyEnv:
                 )
 
                 print_grid(grid_rows, self.steps)
+                metadata_win = self._grid_has_any(grid_rows, win_chars)
+                legacy_goal_reached = new_goal_pos is None and not win_chars
 
-                # Check for Victory (Goal disappeared)
-                if new_goal_pos is None:
-                    print("[GriddlyEnv] Goal reached! VICTORY!")
-                    await self.take_screenshot()
-
-                    # Victory Reward: +10.0 (or use grid-based if available)
-                    if self.use_grid_rewards and self.grid_reward_enabled:
-                        # Grid-based win bonus is handled by CDP
-                        final_reward = 10.0
-                    else:
-                        final_reward = 10.0
-                    self.reward_history.append(final_reward)
-                    print(f"[GriddlyEnv] Final Reward: {final_reward}")
-                    break
-
-                if not new_agent_pos:
+                if not new_agent_pos and not metadata_win:
                     print("[GriddlyEnv] Error: Lost agent position")
                     break
 
@@ -1006,25 +1179,31 @@ class GriddlyEnv:
                     except Exception as e:
                         print(f"[GriddlyEnv] Error computing grid reward: {e}, falling back to distance-based")
                         # Fallback to distance-based
-                        new_dist = abs(new_goal_pos[0] - new_agent_pos[0]) + abs(
-                            new_goal_pos[1] - new_agent_pos[1]
-                        )
-                        dist_delta = current_dist - new_dist
+                        if new_goal_pos and new_agent_pos:
+                            new_dist = abs(new_goal_pos[0] - new_agent_pos[0]) + abs(
+                                new_goal_pos[1] - new_agent_pos[1]
+                            )
+                            dist_delta = current_dist - new_dist
+                        else:
+                            dist_delta = 0
                         reward = dist_delta * 0.1 + 1.0 / math.sqrt(self.position_visit_count.get(new_agent_pos, 0) + 1) - 0.01
                 else:
                     # Original distance-based reward
                     cdp_reward_result = await self.cdp.chromium_rl_compute_reward(
-                        current_x=new_agent_pos[0], current_y=new_agent_pos[1], is_goal=False
+                        current_x=new_agent_pos[0], current_y=new_agent_pos[1], is_goal=metadata_win
                     )
                     # Fallback to manual calc if CDP fails or returns empty, otherwise use CDP value
                     if cdp_reward_result and "reward" in cdp_reward_result:
                         dense_reward = cdp_reward_result["reward"]
                     else:
                         # Fallback manual calculation
-                        new_dist = abs(new_goal_pos[0] - new_agent_pos[0]) + abs(
-                            new_goal_pos[1] - new_agent_pos[1]
-                        )
-                        dist_delta = current_dist - new_dist
+                        if new_goal_pos:
+                            new_dist = abs(new_goal_pos[0] - new_agent_pos[0]) + abs(
+                                new_goal_pos[1] - new_agent_pos[1]
+                            )
+                            dist_delta = current_dist - new_dist
+                        else:
+                            dist_delta = 0
                         dense_reward = dist_delta * 0.1
 
                     # Intrinsic: 1 / sqrt(visit_count)
@@ -1045,13 +1224,19 @@ class GriddlyEnv:
 
                 self.reward_history.append(reward)
 
+                if metadata_win or legacy_goal_reached:
+                    print("[GriddlyEnv] Win condition reached! VICTORY!")
+                    await self.take_screenshot()
+                    break
+
                 # --- 6. UPDATE STATE ---
                 agent_pos = new_agent_pos
                 goal_pos = new_goal_pos
                 # current_dist is no longer needed for manual calc if CDP works, but we keep it for fallback tracking
-                current_dist = abs(new_goal_pos[0] - new_agent_pos[0]) + abs(
-                    new_goal_pos[1] - new_agent_pos[1]
-                )
+                if new_goal_pos:
+                    current_dist = abs(new_goal_pos[0] - new_agent_pos[0]) + abs(
+                        new_goal_pos[1] - new_agent_pos[1]
+                    )
 
                 current_state = agent_pos
                 self.visited_states.add(current_state)

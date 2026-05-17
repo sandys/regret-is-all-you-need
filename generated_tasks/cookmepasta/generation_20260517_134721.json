@@ -1,0 +1,13 @@
+{
+  "created_at": 1779018441,
+  "base_task_id": "griddly_cookmepasta",
+  "accepted": [
+    {
+      "task_id": "cookmepasta_human_20260517_134721_001_cdp_easy_push_line",
+      "task_dir": "tasks/cookmepasta_human_20260517_134721_001_cdp_easy_push_line",
+      "source": "human",
+      "board": "wwwwwwwwwwwwww\nwA.pb.ot.....w\nw............w\nw............w\nw............w\nw............w\nwwwwwwwwwwwwww"
+    }
+  ],
+  "rejected": []
+}

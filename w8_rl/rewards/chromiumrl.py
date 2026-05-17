@@ -1451,6 +1451,64 @@ async def load_grid_reward_rules(
     except Exception as e:
         logger.error(f"Failed to load grid reward rules: {e}")
         return False
+
+
+async def validate_grid_level(
+    cdp_client,
+    level_grid: List[str],
+    rules: Dict[str, Any],
+    avatar_char: str = "A",
+    session_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Ask ChromiumRL to validate a generated Griddly grid."""
+    import json
+
+    return await cdp_client.chromium_rl_validate_grid_level(
+        level_grid=level_grid,
+        rules_json=json.dumps(rules),
+        avatar_char=avatar_char,
+        session_id=session_id,
+    )
+
+
+async def compute_level_metrics(
+    cdp_client,
+    oracle_reward: float,
+    policy_reward: float,
+    session_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Ask ChromiumRL to compute oracle-normalized score and learnability."""
+    return await cdp_client.chromium_rl_compute_level_metrics(
+        oracle_reward=oracle_reward,
+        policy_reward=policy_reward,
+        session_id=session_id,
+    )
+
+
+async def solve_grid_oracle(
+    cdp_client,
+    level_grid: List[str],
+    rules: Dict[str, Any],
+    avatar_char: str = "A",
+    win_chars: str = "m",
+    traversable_chars: str = ".k",
+    blocking_chars: str = "wl",
+    max_steps: int = 100,
+    session_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Ask ChromiumRL to solve a generated grid level inside the browser."""
+    import json
+
+    return await cdp_client.chromium_rl_solve_grid_oracle(
+        level_grid=level_grid,
+        rules_json=json.dumps(rules),
+        avatar_char=avatar_char,
+        win_chars=win_chars,
+        traversable_chars=traversable_chars,
+        blocking_chars=blocking_chars,
+        max_steps=max_steps,
+        session_id=session_id,
+    )
 # CDPPool Integration
 # ============================================================================
 # These functions enable ChromiumRL signal collection via a shared CDPPool

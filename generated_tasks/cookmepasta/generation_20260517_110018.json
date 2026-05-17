@@ -1,0 +1,24 @@
+{
+  "created_at": 1779008418,
+  "base_task_id": "griddly_cookmepasta",
+  "accepted": [],
+  "rejected": [
+    {
+      "name": "Tomato Soup Mix",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nwA..pb....toow\nw..pbb...o.ttw\nwp..bbo..o..tw\nw......pp.....w\nw...o.t..b....w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 5 has width 15 but expected 14",
+        "Row 6 has width 15 but expected 14"
+      ]
+    },
+    {
+      "name": "Locked Ingredient Hunt",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nwA..p...l....w\nwp..b...w..k.w\nw..bbo..w..tow\nw.....p..w....w\nw..to...w..btw\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 5 has width 15 but expected 14"
+      ]
+    }
+  ]
+}
