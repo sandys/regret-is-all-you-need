@@ -1,5 +1,7 @@
 # Regret Is All You Need
 
+**WATCH FIRST** https://www.loom.com/share/8e6c4059a7004585b129a807ea49e2a7
+
 > *A curriculum signal masquerading as a reward.*
 > 
 > Five-times-cheaper embodied LLM training via crowdsourced, regret-filtered curricula. Browser-based, fully containerized, byte-identical env path from authoring to rollout.
