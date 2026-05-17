@@ -29,6 +29,8 @@ LINT_EQUIVALENTS = {
     "tests/docusaurus_lint/test_docusaurus_rules.py",
     # Rewards unit tests
     "tests/rewards/test_rubric_evaluator.py",
+    # Griddly generated-level unit tests
+    "tests/griddly/test_cookmepasta_levels.py",
 }
 
 
