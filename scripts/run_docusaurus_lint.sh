@@ -16,5 +16,5 @@ echo "[INFO] Running Docusaurus lint tests in container"
 docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
   -v "$PROJECT_DIR":/home/ray/app \
   -w /home/ray/app \
-  ray-worker \
+  griddly-ray-worker \
   pytest tests/docusaurus_lint -v

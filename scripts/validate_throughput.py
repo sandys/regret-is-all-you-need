@@ -18,11 +18,11 @@ Pass criteria:
 - GPU/CPU utilization consistent
 
 Usage:
-    # Inside ray-worker container:
+    # Inside griddly-ray-worker container:
     python scripts/validate_throughput.py --duration 1800
 
     # Or via docker compose:
-    docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
+    docker compose -f docker-compose.ray.yml --profile standalone run griddly-ray-worker \
         python scripts/validate_throughput.py --duration 1800
 """
 

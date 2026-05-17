@@ -6,11 +6,11 @@ Tests basic browser interaction capabilities (click, type, scroll) without
 requiring Gemini/LLM. This validates the CDP/browser infrastructure works.
 
 Usage:
-    # Inside ray-worker container:
+    # Inside griddly-ray-worker container:
     python scripts/validate_canary.py
 
     # Or via docker compose:
-    docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
+    docker compose -f docker-compose.ray.yml --profile standalone run griddly-ray-worker \
         python scripts/validate_canary.py
 """
 
@@ -194,7 +194,7 @@ async def start_task_container(task_id: str) -> Tuple[bool, str, Any]:
             pass
 
         # Start container
-        network = os.environ.get("DOCKER_NETWORK", "ray-w8-rl")
+        network = os.environ.get("DOCKER_NETWORK", "griddly-ray-w8-rl")
         container = client.containers.run(
             image_name,
             name=container_name,
@@ -368,7 +368,7 @@ async def main():
         print(f"Duration mode: {args.duration}s")
     print("=" * 60)
 
-    cdp_url = os.environ.get("CDP_URL", "http://android-world:9224")
+    cdp_url = os.environ.get("CDP_URL", "http://griddly-android-world:9224")
     results = {}
 
     # Check CDP connection
@@ -379,7 +379,7 @@ async def main():
     else:
         print(f"  FAIL: {msg}")
         print("\nCANARY VALIDATION FAILED: CDP not available")
-        print("Ensure android-world container is running and healthy")
+        print("Ensure griddly-android-world container is running and healthy")
         sys.exit(1)
 
     # Create CDP client

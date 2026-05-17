@@ -2,7 +2,7 @@
 # Create a clean emulator snapshot with WootzApp pre-installed and configured
 #
 # This script:
-# 1. Starts the android-world container normally
+# 1. Starts the griddly-android-world container normally
 # 2. Waits for full boot and APK installation
 # 3. Disables unnecessary system apps
 # 4. Saves a validated snapshot
@@ -20,22 +20,24 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
 cd "$PROJECT_DIR"
 
-SNAPSHOT_NAME="${1:-${EMULATOR_SNAPSHOT_NAME:-w8rl_clean}}"
-CONTAINER_NAME="android-world"
+SNAPSHOT_NAME="${1:-${EMULATOR_SNAPSHOT_NAME:-w8rl_golden}}"
+CONTAINER_NAME="${ANDROID_CONTAINER:-griddly-android-world}"
+SERVICE_NAME="${ANDROID_SERVICE:-griddly-android-world}"
 
 echo "=== Creating Emulator Snapshot ==="
 echo "Snapshot name: ${SNAPSHOT_NAME}"
 echo "Container: ${CONTAINER_NAME}"
+echo "Service: ${SERVICE_NAME}"
 
 # Step 1: Ensure fresh build
 echo ""
-echo "Step 1: Building android-world image..."
-docker compose -f docker-compose.ray.yml --profile standalone build android-world
+echo "Step 1: Building ${SERVICE_NAME} image..."
+docker compose -f docker-compose.ray.yml --profile standalone build "$SERVICE_NAME"
 
 # Step 2: Start container (wipe data for clean state)
 echo ""
-echo "Step 2: Starting android-world with clean state..."
-EMULATOR_WIPE_DATA=1 docker compose -f docker-compose.ray.yml --profile standalone up -d android-world
+echo "Step 2: Starting ${SERVICE_NAME} with clean state..."
+EMULATOR_WIPE_DATA=1 docker compose -f docker-compose.ray.yml --profile standalone up -d "$SERVICE_NAME"
 
 # Step 3: Wait for full boot
 echo ""
@@ -134,14 +136,14 @@ echo "  Snapshot validated successfully"
 # Step 7: Stop container gracefully
 echo ""
 echo "Step 7: Stopping container..."
-docker compose -f docker-compose.ray.yml --profile standalone stop android-world
+docker compose -f docker-compose.ray.yml --profile standalone stop "$SERVICE_NAME"
 
 # Summary
 echo ""
 echo "=== Snapshot Created Successfully ==="
 echo ""
 echo "Snapshot: ${SNAPSHOT_NAME}"
-echo "Location: persisted in Docker volume (android-dot-android)"
+echo "Location: persisted in Docker volume (griddly-android-dot-android)"
 echo ""
 echo "On next container start, the emulator will automatically load this snapshot."
 echo "Expected boot time: ~15-25s (vs ~90s cold boot)"

@@ -13,7 +13,7 @@
 #
 # Examples:
 #   # Export current snapshot for sharing
-#   ./scripts/snapshot_manager.sh export w8rl_clean ./my_snapshot.tar.gz
+#   ./scripts/snapshot_manager.sh export w8rl_golden ./my_snapshot.tar.gz
 #
 #   # Import a snapshot from a file
 #   ./scripts/snapshot_manager.sh import ./my_snapshot.tar.gz
@@ -25,7 +25,7 @@
 #   ./scripts/snapshot_manager.sh list
 #
 #   # Validate a snapshot is not corrupt
-#   ./scripts/snapshot_manager.sh validate w8rl_clean
+#   ./scripts/snapshot_manager.sh validate w8rl_golden
 
 set -euo pipefail
 
@@ -34,7 +34,7 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
 cd "$PROJECT_DIR"
 
-CONTAINER="${ANDROID_CONTAINER:-android-world}"
+CONTAINER="${ANDROID_CONTAINER:-griddly-android-world}"
 AVD_NAME="${EMULATOR_NAME:-Pixel_6_API_34}"
 SNAPSHOT_BASE="/root/.android/avd/${AVD_NAME}.avd/snapshots"
 COMPOSE_FILE="docker-compose.ray.yml"
@@ -244,11 +244,11 @@ usage() {
     echo "  validate <name>                Validate a snapshot is not corrupt"
     echo ""
     echo "Examples:"
-    echo "  $0 export w8rl_clean ./my_snapshot.tar.gz"
+    echo "  $0 export w8rl_golden ./my_snapshot.tar.gz"
     echo "  $0 import ./my_snapshot.tar.gz"
     echo "  $0 import ./my_snapshot.tar.gz custom_name"
     echo "  $0 list"
-    echo "  $0 validate w8rl_clean"
+    echo "  $0 validate w8rl_golden"
 }
 
 # Main command dispatch
