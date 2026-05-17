@@ -19,7 +19,7 @@ Run the command below from the repo root in Docker:
 
 This script:
 1) rebuilds the full Docker stack
-2) runs `pytest tests/lint -v` inside `ray-worker`
+2) runs `pytest tests/lint -v` inside `griddly-ray-worker`
 
 ## Why lint tests matter
 
@@ -34,4 +34,3 @@ Lint tests enforce:
 - Read the Architecture overview: [Architecture Overview](../architecture/overview)
 - Run a Design2Code task: [Design2Code Runs](../guides/design2code)
 - Review troubleshooting: [Troubleshooting](../operations/troubleshooting)
-

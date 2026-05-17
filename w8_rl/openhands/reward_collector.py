@@ -513,9 +513,9 @@ class RewardCollector:
 
     def __init__(
         self,
-        cdp_url: str = "http://android-world:9224",
-        docker_network: str = "openhands-w8-rl",
-        android_container_name: str = "android-world",
+        cdp_url: str = "http://griddly-android-world:9224",
+        docker_network: str = "griddly-ray-w8-rl",
+        android_container_name: str = "griddly-android-world",
         emulator_warmup_seconds: int = 60,
         skip_visual: bool = False,
         enable_rubric_eval: bool = True,

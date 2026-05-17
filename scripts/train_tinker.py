@@ -17,7 +17,7 @@ Usage:
         --task-dir /mnt/external/my_tasks \
         --num-steps 50
 
-CRITICAL: This script runs INSIDE the ray-worker container.
+CRITICAL: This script runs INSIDE the griddly-ray-worker-tinker container.
 Paths should be container-relative (mounted via docker -v).
 """
 
@@ -32,8 +32,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import ray
-
 if TYPE_CHECKING:
     from w8_rl.tinker.dataset import W8RLEnvGroupBuilder
     from w8_rl.tinker.training import TinkerTrainingClient
@@ -45,6 +43,9 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+DEFAULT_TRAINING_PROVIDER = "Tinker"
+DEFAULT_TRAINING_ALGORITHM = "GRPO with grouped rollouts and browser CDP rewards"
 
 
 def parse_args() -> argparse.Namespace:
@@ -384,12 +385,31 @@ def filter_tasks_by_difficulty(
 
 async def run_training(args: argparse.Namespace) -> None:
     """Run the training loop."""
-    from w8_rl.tinker.ray_utils import init_ray_if_needed
-
-    # Initialize Ray
-    ray_address = os.environ.get("RAY_ADDRESS", "local")
-    init_ray_if_needed(address=ray_address)
-    logger.info(f"Ray initialized (address={ray_address})")
+    provider = os.environ.get("TRAINING_PROVIDER", DEFAULT_TRAINING_PROVIDER)
+    algorithm = os.environ.get("TRAINING_ALGORITHM", DEFAULT_TRAINING_ALGORITHM)
+    sampling = "uniform" if args.no_weighted_sampling else "difficulty-weighted hard-task"
+    logger.info("============================================================")
+    logger.info("TINKER TRAINING CONFIGURATION")
+    logger.info("============================================================")
+    logger.info("Provider: %s", provider)
+    logger.info("Model: %s", args.model)
+    logger.info("Policy backend: %s", args.policy)
+    logger.info("Algorithm: %s", algorithm)
+    logger.info("Sampling algorithm: %s", sampling)
+    logger.info("Task directory: %s", args.task_dir)
+    logger.info("Benchmark directory: %s", args.benchmark_dir or "none")
+    logger.info("Policy config: %s", args.policy_config or "none")
+    logger.info("Benchmark config: %s", args.benchmark_config or "none")
+    logger.info("Num steps: %s", args.num_steps)
+    logger.info("Group size: %s", args.group_size)
+    logger.info("Groups per batch: %s", args.groups_per_batch)
+    logger.info("Learning rate: %s", args.learning_rate)
+    logger.info("LoRA rank: %s", args.lora_rank)
+    logger.info("Max tokens: %s", args.max_tokens)
+    logger.info("Rollout timeout: %ss", args.rollout_timeout)
+    logger.info("Max concurrent rollouts: %s", args.max_concurrent)
+    logger.info("Output directory: %s", args.output_dir)
+    logger.info("============================================================")
 
     # Load configurations
     policy_config = load_policy_config(args.policy_config, args.benchmark_dir)
@@ -436,11 +456,19 @@ async def run_training(args: argparse.Namespace) -> None:
         logger.info(f"Model: {args.model}, group_size={args.group_size}, batch_size={args.groups_per_batch}")
         return
 
+    import ray
+    from w8_rl.tinker.ray_utils import init_ray_if_needed
+
+    # Initialize Ray
+    ray_address = os.environ.get("RAY_ADDRESS", "local")
+    init_ray_if_needed(address=ray_address)
+    logger.info(f"Ray initialized (address={ray_address})")
+
     # Create shared Ray actors for resource efficiency (only for real training)
     from w8_rl.browser.cdp_pool import CDPPool
     from w8_rl.rewards.clip_server import CLIPServer
 
-    cdp_url = os.environ.get("CDP_URL", "http://android-world:9224")
+    cdp_url = os.environ.get("CDP_URL", "http://griddly-android-world:9224")
     logger.info(f"Creating CDPPool for {cdp_url}...")
 
     cdp_pool = CDPPool.options(  # type: ignore[attr-defined]
@@ -471,7 +499,7 @@ async def run_training(args: argparse.Namespace) -> None:
         # Remote CLIPServer MUST exist - fail catastrophically if not found
         # This ensures the distributed architecture is working correctly
         logger.info("Connecting to remote CLIPServer in w8rl namespace...")
-        logger.info("(If this fails, ensure clip-server container is running and healthy)")
+        logger.info("(If this fails, ensure griddly-clip-server container is running and healthy)")
 
         try:
             clip_server = get_clip_server(
@@ -483,14 +511,14 @@ async def run_training(args: argparse.Namespace) -> None:
         except ValueError as e:
             logger.error(
                 "FATAL: Remote CLIPServer not found!\n"
-                "The clip-server container must be running for real Tinker training.\n"
-                "Start it with: docker compose -f docker-compose.ray.yml --profile standalone up -d clip-server\n"
+                "The griddly-clip-server container must be running for real Tinker training.\n"
+                "Start it with: docker compose -f docker-compose.ray.yml --profile standalone up -d griddly-clip-server\n"
                 "Then wait for it to be healthy before running training.\n"
                 f"Original error: {e}"
             )
             raise RuntimeError(
                 "Remote CLIPServer not found. Cannot proceed with real Tinker training. "
-                "Use --policy stub for MockTinker testing, or start the clip-server container."
+                "Use --policy stub for MockTinker testing, or start the griddly-clip-server container."
             ) from e
     else:
         logger.info("Skipping CLIPServer (MockTinker stub policy)")

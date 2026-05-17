@@ -8,8 +8,8 @@
 #
 # Examples:
 #   ./scripts/run_griddly.sh
-#   ./scripts/run_griddly.sh griddly_cookmepasta --visible
-#   ./scripts/run_griddly.sh cookmepasta_human_... --model gemini-2.5-pro
+#   ./scripts/run_griddly.sh 2D_Embodied_Manipulation_With_Inventory --visible
+#   ./scripts/run_griddly.sh 2D_Embodied_Manipulation_With_Inventory/human_20260517_214020_975489836_001 --model gemini-2.5-pro
 
 set -euo pipefail
 
@@ -17,7 +17,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_DIR"
 
-TASK_ID="${1:-griddly_cookmepasta}"
+TASK_ID="${1:-2D_Embodied_Manipulation_With_Inventory}"
 if [[ $# -gt 0 ]]; then
   shift
 fi

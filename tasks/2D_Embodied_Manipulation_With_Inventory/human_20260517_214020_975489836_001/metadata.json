@@ -1,0 +1,100 @@
+{
+  "instance_id": "2D_Embodied_Manipulation_With_Inventory/human_20260517_214020_975489836_001",
+  "problem_statement": "Play the generated 2D embodied manipulation level. Use inventory-style object interactions to create the target meal by pushing ingredients together in the right order.",
+  "game_description": "A 2D push-and-combine grid game. The chef moves on floor cells and can push ingredients. Correct ingredient combinations transform into prepared food and give reward.",
+  "win_condition": "Create one complete meal, shown as 'm' on the grid.",
+  "legend": {
+    "A": "chef avatar",
+    ".": "empty floor",
+    "w": "wall",
+    "p": "raw pasta",
+    "b": "boiling water",
+    "o": "tomato",
+    "t": "tuna",
+    "c": "cooked pasta",
+    "s": "pasta sauce",
+    "m": "complete meal",
+    "k": "key",
+    "l": "lock",
+    "x": "wrong combination"
+  },
+  "game_rules": [
+    "Move with up, down, left, or right.",
+    "The chef can move into empty floor cells.",
+    "The chef can push adjacent ingredients by moving into their cell.",
+    "Ingredients do not combine just because they are side by side. To combine two adjacent ingredients, stand on the outside of one ingredient and push it along the same row or column into the other ingredient.",
+    "Sliding parallel to two side-by-side ingredients will not combine them. Reposition to create a straight push line through one ingredient into the other.",
+    "Push raw pasta 'p' into boiling water 'b', or boiling water 'b' into raw pasta 'p', to create cooked pasta 'c' and receive reward.",
+    "Push tomato 'o' into tuna 't', or tuna 't' into tomato 'o', to create pasta sauce 's' and receive reward.",
+    "Push cooked pasta 'c' into pasta sauce 's', or pasta sauce 's' into cooked pasta 'c', to create complete meal 'm' and win.",
+    "Do not combine pasta/water objects with tomato/tuna/sauce objects before they are prepared; that creates wrong combination 'x'.",
+    "If a lock 'l' blocks the path, collect key 'k' first."
+  ],
+  "strategy": [
+    "First create cooked pasta by combining 'p' with 'b'.",
+    "Then create pasta sauce by combining 'o' with 't'.",
+    "Then combine 'c' with 's' to create 'm'.",
+    "For any planned combination X + Y, move to the far side of X so the next move pushes X directly into Y.",
+    "Prefer a listed push action when it combines two useful adjacent objects.",
+    "If recent moves repeat without changing objects, stop orbiting the ingredients and move to a square that creates a straight push line."
+  ],
+  "traversable_chars": [
+    ".",
+    "k"
+  ],
+  "pushable_chars": [
+    "p",
+    "b",
+    "o",
+    "t",
+    "c",
+    "s"
+  ],
+  "push_destination_chars": [
+    ".",
+    "p",
+    "b",
+    "o",
+    "t",
+    "c",
+    "s"
+  ],
+  "blocking_chars": [
+    "w",
+    "l"
+  ],
+  "win_chars": [
+    "m"
+  ],
+  "danger_chars": [
+    "x"
+  ],
+  "position_skip_chars": [
+    ".",
+    "w",
+    "A"
+  ],
+  "action_selection_hint": "Choose the next move that advances the recipe. If a valid action pushes one useful ingredient into another, take that push action. If no such push is currently available, move toward the outside square needed to push one target ingredient into the other.",
+  "test_cmd": "echo 'Game-based task'",
+  "fail_to_pass": [
+    "griddly_exit_reached"
+  ],
+  "pass_to_pass": [
+    "griddly_no_errors"
+  ],
+  "serve_cmd": "",
+  "serve_port": 0,
+  "game_url": "wootzapp://wootz-griddly",
+  "game_config_path": "/storage/emulated/0/Android/data/com.wootzapp.web/files/griddly/griddly.yaml",
+  "max_steps": 200,
+  "task_type": "griddly",
+  "category": "game",
+  "use_grid_rewards": true,
+  "game_name": "2D Embodied Manipulation With Inventory",
+  "generated_from": "2D Embodied Manipulation With Inventory",
+  "generated_task_name": "human_20260517_214020_975489836_001",
+  "generated_task_category": "2D_Embodied_Manipulation_With_Inventory",
+  "generated_task_mode": "human",
+  "generation_source": "human",
+  "level_description": "Human-created seed level 1 from the base 2D Embodied Manipulation With Inventory YAML."
+}

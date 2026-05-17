@@ -1,0 +1,25 @@
+{
+  "created_at": 1779051604,
+  "base_task_id": "2D Embodied Manipulation With Inventory",
+  "accepted": [
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/ai_20260517_230004_469044900_001",
+      "task_dir": "tasks/2D_Embodied_Manipulation_With_Inventory/ai_20260517_230004_469044900_001",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nwA.....p...b.w\nw............w\nw............w\nw..o.........w\nw............w\nw....t.......w\nw............w\nw............w\nw............w\nwwwwwwwwwwwwww"
+    },
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/ai_20260517_230004_500407939_002",
+      "task_dir": "tasks/2D_Embodied_Manipulation_With_Inventory/ai_20260517_230004_500407939_002",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nwA..p...b....w\nw......w.....w\nw..w.......l.w\nw..w.o........\nw..w..........\nw..w....t.....\nw............w\nw.......k....w\nw............w\nwwwwwwwwwwwwww"
+    },
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/ai_20260517_230004_547503606_003",
+      "task_dir": "tasks/2D_Embodied_Manipulation_With_Inventory/ai_20260517_230004_547503606_003",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nw......b...A.w\nw.p..........w\nw......w.....w\nw....t.......w\nw.......o....w\nw............w\nw............w\nw............w\nw............w\nwwwwwwwwwwwwww"
+    }
+  ],
+  "rejected": []
+}

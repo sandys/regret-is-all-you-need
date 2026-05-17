@@ -1,0 +1,9 @@
+{
+  "task_id": "2D_Embodied_Manipulation_With_Inventory/ai_20260517_225942_195665912_001",
+  "task_name": "ai_20260517_225942_195665912_001",
+  "source": "openai",
+  "name": "Kitchen Prep 1",
+  "description": "Collect ingredients and combine pasta with boiling water to create a meal.",
+  "board": "wwwwwwwwwwwwww\nw....o....b..w\nw..p........lw\nw............w\nw.w..........w\nw..A.....t...w\nw...........kw\nw..w.........w\nw........m...w\nw............w\nwwwwwwwwwwwwww",
+  "created_at": 1779051582
+}

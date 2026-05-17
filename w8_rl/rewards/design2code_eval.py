@@ -201,7 +201,7 @@ def run_design2code_eval(
 
     # Host path for Docker mount
     # The HOST_PROJECT_DIR env var contains the absolute host path to the project
-    # Inside ray-worker: /home/ray/app/output -> host: $HOST_PROJECT_DIR/output
+    # Inside griddly-ray-worker: /home/ray/app/output -> host: $HOST_PROJECT_DIR/output
     host_project_dir = os.environ.get("HOST_PROJECT_DIR", "")
     if host_project_dir:
         # Convert container path to host path

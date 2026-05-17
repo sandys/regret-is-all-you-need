@@ -93,7 +93,7 @@ class GriddlyEnvActor:
         # Initialize GriddlyEnv
         # Note: GriddlyEnv needs a CDP URL. We assume it's set in env vars or config.
         # TinkerEnvAdapter usually runs on the same node or Ray cluster.
-        # We might need to ensure android-world container is accessible.
+        # We might need to ensure the configured Android container is accessible.
 
         logger.info(f"GriddlyEnvActor {self.env_id}: Initializing task {self.task_id}")
 

@@ -7,7 +7,7 @@ enabling compatibility with SkyRL's training framework.
 Per SkyRL spec:
 - init() accepts ConversationType
 - step() returns BaseTextEnvStepOutput (TypedDict)
-- docker_network defaults to "ray-w8-rl"
+- docker_network defaults to "griddly-ray-w8-rl"
 """
 
 from typing import Any, Dict, Optional, Tuple
@@ -20,8 +20,8 @@ from w8_rl.skyrl.env.base_text_env import (
 from w8_rl.skyrl.env.swe_bench_env import SWEBenchSkyRLEnv
 
 
-# Default docker network (per CLAUDE.md: ray-w8-rl, NOT w8-rl-net)
-DEFAULT_DOCKER_NETWORK = "ray-w8-rl"
+# Default Docker network for this compose project.
+DEFAULT_DOCKER_NETWORK = "griddly-ray-w8-rl"
 
 
 class SWEBenchOpenEnv(BaseTextEnv):
@@ -83,7 +83,7 @@ class SWEBenchOpenEnv(BaseTextEnv):
             instance_id: SWE-bench task identifier (e.g., "django__django-12345")
             cdp_url: Chrome DevTools Protocol URL
             docker_network: Docker network for container communication
-                           (default: "ray-w8-rl" per CLAUDE.md)
+                           (default: "griddly-ray-w8-rl")
             max_turns: Maximum agent turns before termination
             reward_weights: Custom reward weights (uses defaults if None)
             dataset: Dataset to use ("verified" or "multimodal")
@@ -121,7 +121,7 @@ class SWEBenchOpenEnv(BaseTextEnv):
             image_name: Docker image name (e.g., "w8-rl-task-django__django-12345")
             cdp_url: Chrome DevTools Protocol URL
             docker_network: Docker network for container communication
-                           (default: "ray-w8-rl" per CLAUDE.md)
+                           (default: "griddly-ray-w8-rl")
             max_turns: Maximum agent turns before termination
             reward_weights: Custom reward weights (uses defaults if None)
             dataset: Dataset to use ("verified" or "multimodal")

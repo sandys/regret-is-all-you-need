@@ -30,7 +30,7 @@ LINT_EQUIVALENTS = {
     # Rewards unit tests
     "tests/rewards/test_rubric_evaluator.py",
     # Griddly generated-level unit tests
-    "tests/griddly/test_cookmepasta_levels.py",
+    "tests/griddly/test_embodied_inventory_levels.py",
 }
 
 

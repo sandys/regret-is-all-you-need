@@ -6,6 +6,7 @@ Provides batch creation and GRPO group management for Design2Code tasks.
 
 import logging
 import random
+import re
 import uuid
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
@@ -119,7 +120,8 @@ class W8RLEnvGroupBuilder:
         from w8_rl.rollout.env_actor import EnvActor
 
         # Include UUID to avoid naming collisions in GRPO groups
-        actor_name = f"tinker-env-{self.task_id}-{uuid.uuid4().hex[:8]}"
+        safe_task_id = re.sub(r"[^A-Za-z0-9_.-]+", "-", self.task_id).strip("-")
+        actor_name = f"tinker-env-{safe_task_id or 'task'}-{uuid.uuid4().hex[:8]}"
 
         # Create with config overrides from environment (Docker/runtime)
         config = RolloutConfig()
@@ -705,25 +707,28 @@ def load_griddly_tasks(
         raise FileNotFoundError(f"Task directory not found: {task_dir}")
         
     tasks = []
-    for subdir in sorted(task_path.iterdir()):
+    seen_ids: set[str] = set()
+    for yaml_path in sorted(task_path.rglob("griddly.yaml")):
+        subdir = yaml_path.parent
         if not subdir.is_dir():
             continue
-            
-        instance_id = subdir.name
-        
-        # Check if it's a griddly task
-        if not instance_id.startswith("griddly_"):
-            continue
-            
+
+        relative_id = subdir.relative_to(task_path).as_posix()
+
         # 1. Load metadata.json
         metadata_path = subdir / "metadata.json"
         metadata = {}
         if metadata_path.exists():
             with open(metadata_path) as f:
                 metadata = json.load(f)
+
+        instance_id = metadata.get("instance_id") or relative_id
+        if instance_id in seen_ids:
+            logger.warning(f"Duplicate Griddly task id {instance_id}; skipping {subdir}")
+            continue
+        seen_ids.add(instance_id)
         
         # 2. Parse griddly.yaml (The Rulebook)
-        yaml_path = subdir / "griddly.yaml"
         game_name = "Griddly Game"
         game_description = "Navigate the maze to reach the goal."
         legend = {}
@@ -785,6 +790,7 @@ def load_griddly_tasks(
             "action_space": action_space,
             "win_condition": win_condition,
             "task_dir": str(subdir),
+            "difficulty": metadata.get("difficulty", 0),
             "max_steps": metadata.get("max_steps", 100),
             "game_url": metadata.get("game_url", "wootzapp://wootz-griddly"),
         }

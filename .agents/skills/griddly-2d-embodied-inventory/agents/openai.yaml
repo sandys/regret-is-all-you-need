@@ -1,0 +1,6 @@
+interface:
+  display_name: "Griddly 2D Embodied Manipulation With Inventory"
+  short_description: "Run 2D Embodied Manipulation With Inventory generation and scoring"
+  default_prompt: "Use $griddly-2d-embodied-inventory to generate 2D Embodied Manipulation With Inventory levels, run browser-CDP scoring, and produce learnability JSON."
+policy:
+  allow_implicit_invocation: true

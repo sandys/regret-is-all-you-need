@@ -1,0 +1,26 @@
+{
+  "created_at": 1779051582,
+  "base_task_id": "2D Embodied Manipulation With Inventory",
+  "accepted": [
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/ai_20260517_225942_195665912_001",
+      "task_dir": "tasks/2D_Embodied_Manipulation_With_Inventory/ai_20260517_225942_195665912_001",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nw....o....b..w\nw..p........lw\nw............w\nw.w..........w\nw..A.....t...w\nw...........kw\nw..w.........w\nw........m...w\nw............w\nwwwwwwwwwwwwww"
+    }
+  ],
+  "rejected": [
+    {
+      "name": "Kitchen Strategy 2",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nw..t.....b..ow\nw...w...w...lw\nw...A.p....k.w\nw...w...w....w\nw.............w\nw......m......w\nw...s.........w\nw.........w...w\nw.............w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 6 has width 15 but expected 14",
+        "Row 7 has width 15 but expected 14",
+        "Row 8 has width 15 but expected 14",
+        "Row 9 has width 15 but expected 14",
+        "Row 10 has width 15 but expected 14"
+      ]
+    }
+  ]
+}

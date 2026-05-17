@@ -29,9 +29,9 @@ class W8RLD2CEnvironment(Environment):
     def __init__(
         self,
         cdp_url: str = "http://localhost:9224",
-        docker_network: str = "ray-w8-rl",
+        docker_network: str = "griddly-ray-w8-rl",
         max_turns: int = 1,
-        android_container: str = "android-world",
+        android_container: str = "griddly-android-world",
         run_official_eval: bool = False,
     ):
         self.cdp_url = cdp_url

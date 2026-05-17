@@ -27,7 +27,7 @@ class Design2CodeEnv:
         cdp_url: str,
         docker_network: str,
         tasks_dir: Optional[Path] = None,
-        android_container: str = "android-world",
+        android_container: str = "griddly-android-world",
         skip_visual: bool = False,
     ):
         self._executor = TaskExecutor(tasks_dir=tasks_dir, network=docker_network)

@@ -2,6 +2,15 @@
 
 Complete guide to all training commands, parameters, and curriculum modes.
 
+Current production entrypoint:
+
+```bash
+./scripts/run_all_tasks.sh --tinker --task 2D_Embodied_Manipulation_With_Inventory --policy stub
+```
+
+The current Docker services use `griddly-*` names. See `README.md` for build,
+emulator, snapshot, eval, and training flow.
+
 ---
 
 ## 📋 Table of Contents
@@ -710,9 +719,9 @@ docker-compose -f docker-compose.ray.yml ps
 **Expected output**:
 ```
 NAME                STATUS
-ray-head            running
-ray-worker          running
-android-world       running
+griddly-ray-head            running
+griddly-ray-worker          running
+griddly-android-world       running
 ```
 
 ---

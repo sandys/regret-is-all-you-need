@@ -1,0 +1,12 @@
+{
+  "target_accepted": 2,
+  "accepted_count": 2,
+  "task_ids": [
+    "2D_Embodied_Manipulation_With_Inventory/ai_20260517_225942_195665912_001",
+    "2D_Embodied_Manipulation_With_Inventory/ai_20260517_230004_469044900_001"
+  ],
+  "task_dirs": [
+    "tasks/2D_Embodied_Manipulation_With_Inventory/ai_20260517_225942_195665912_001",
+    "tasks/2D_Embodied_Manipulation_With_Inventory/ai_20260517_230004_469044900_001"
+  ]
+}

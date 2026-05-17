@@ -52,7 +52,7 @@ class W8RLEnvironment(Environment):
     def __init__(
         self,
         cdp_url: str = "http://localhost:9224",
-        docker_network: str = "ray-w8-rl",
+        docker_network: str = "griddly-ray-w8-rl",
         max_turns: int = 30,
         dataset: str = "verified",
     ):

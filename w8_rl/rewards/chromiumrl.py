@@ -1409,7 +1409,7 @@ async def load_grid_reward_rules(
     
     Args:
         cdp_client: CDP client connected to WootzApp
-        game_name: Name of the game (e.g., 'zelda', 'sokoban', 'cook_me_pasta')
+        game_name: Name of the game (e.g., 'zelda', 'sokoban', '2d_embodied_inventory')
         custom_rules: Optional custom rules dict
         session_id: Optional session ID for tab targeting
         
@@ -1738,7 +1738,7 @@ async def load_grid_reward_rules(
     
     Args:
         cdp_client: CDP client connected to WootzApp
-        game_name: Name of the game (e.g., 'zelda', 'sokoban', 'cook_me_pasta')
+        game_name: Name of the game (e.g., 'zelda', 'sokoban', '2d_embodied_inventory')
         custom_rules: Optional custom rules dict
         session_id: Optional session ID for tab targeting
         

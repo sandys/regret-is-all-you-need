@@ -11,10 +11,11 @@ DOCKER_GID=$(stat -c '%g' /var/run/docker.sock) \
   UV_HTTP_TIMEOUT=300 docker compose -f docker-compose.ray.yml --profile standalone build
 ```
 
-This builds:
-- `ray-head` (Ray cluster + Ray Serve)
-- `ray-worker` (evaluation + OpenHands)
-- `android-world` (emulator + WootzApp)
+This builds the current standalone services:
+- `griddly-ray-head` (Ray cluster + Ray Serve)
+- `griddly-ray-worker` (evaluation + OpenHands)
+- `griddly-ray-worker-tinker` (Tinker training)
+- `griddly-android-world` (emulator + WootzApp)
 
 :::caution Full rebuild required
 After any code change, rebuild the **entire** stack. Do not rebuild individual containers.
@@ -24,4 +25,3 @@ After any code change, rebuild the **entire** stack. Do not rebuild individual c
 - Read the Architecture overview: [Architecture Overview](../architecture/overview)
 - Run a Design2Code task: [Design2Code Runs](../guides/design2code)
 - Review troubleshooting: [Troubleshooting](../operations/troubleshooting)
-

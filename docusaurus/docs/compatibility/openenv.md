@@ -12,8 +12,8 @@ This preserves the OpenEnv HTTP contract while still using Ray for scale-out.
 
 ## Key points
 
-- Server runs in `ray-head` (Ray Serve)
-- Client runs in `ray-worker`
+- Server runs in `griddly-ray-head` (Ray Serve)
+- Client runs in `griddly-ray-worker`
 - Single-session per server instance (OpenEnv client compatibility)
 - Scale-out is achieved by running multiple server instances
 
@@ -46,4 +46,3 @@ It follows the OpenEnv echo_env schema and points to `server.app:app`.
 - Read the Architecture overview: [Architecture Overview](../architecture/overview)
 - Run a Design2Code task: [Design2Code Runs](../guides/design2code)
 - Review troubleshooting: [Troubleshooting](../operations/troubleshooting)
-

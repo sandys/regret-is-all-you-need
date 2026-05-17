@@ -29,8 +29,8 @@ async def main():
     parser.add_argument(
         "task_id",
         nargs="?",
-        default=os.environ.get("TASK_ID", "griddly_cookmepasta"),
-        help="Task ID under tasks/ (default: griddly_cookmepasta)",
+        default=os.environ.get("TASK_ID", "2D_Embodied_Manipulation_With_Inventory"),
+        help="Task ID under tasks/ (default: 2D_Embodied_Manipulation_With_Inventory)",
     )
     args = parser.parse_args()
 

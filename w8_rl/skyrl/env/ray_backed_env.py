@@ -63,7 +63,7 @@ class RayBackedTextEnv(BaseTextEnv):
         self,
         config: Optional[RolloutConfig] = None,
         env_actor: Optional["ray.actor.ActorHandle"] = None,
-        docker_network: str = "ray-w8-rl",
+        docker_network: str = "griddly-ray-w8-rl",
     ):
         """
         Initialize RayBackedTextEnv.

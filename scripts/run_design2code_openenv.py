@@ -159,8 +159,8 @@ def main() -> int:
 
     os.environ["W8RL_TASK_TYPE"] = "design2code"
     os.environ["W8RL_INSTANCE_ID"] = args.instance_id
-    os.environ.setdefault("W8RL_CDP_URL", "ws://android-world:9224")
-    os.environ.setdefault("W8RL_ADB_HOST", "container:android-world")
+    os.environ.setdefault("W8RL_CDP_URL", "http://griddly-android-world:9224")
+    os.environ.setdefault("W8RL_ADB_HOST", "griddly-android-world:5555")
     if args.run_official_eval:
         os.environ["W8RL_D2C_OFFICIAL_EVAL"] = "1"
 

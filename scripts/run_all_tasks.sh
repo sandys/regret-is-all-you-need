@@ -21,6 +21,7 @@
 #
 # Usage:
 #   ./scripts/run_all_tasks.sh [--limit N] [--skip-visual] [--task TASK_ID] [--force-rebuild] [--avd-rehydrate|--avd-cold-boot]
+#   ./scripts/run_all_tasks.sh --tinker --regret-task-set regret_score/gemini-2.5-pro/regret_scores.json
 #
 
 set -e
@@ -29,6 +30,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_DIR"
 
+# Load .env before assigning defaults so host ports and credentials can live
+# in one place instead of being passed on every CLI invocation.
+if [ -f .env ]; then
+    set -a
+    # shellcheck disable=SC1091
+    . ./.env
+    set +a
+fi
+
 # Configuration
 COMPOSE_FILE="docker-compose.ray.yml"
 PROFILE="standalone"
@@ -36,8 +46,8 @@ EMULATOR_STARTUP_WAIT=120  # seconds to wait for emulator
 EMULATOR_HEALTH_TIMEOUT=180  # max seconds to wait for healthy
 SECRETS_FILE="secrets/gcp-service-account.json"
 
-# Host ports can be overridden when another local stack is already using the
-# default Android/Ray ports. Container-internal ports remain unchanged.
+# Host ports are normally configured in .env. Container-internal ports remain
+# unchanged.
 export HOST_CDP_PORT="${HOST_CDP_PORT:-9224}"
 export HOST_APPIUM_PORT="${HOST_APPIUM_PORT:-4723}"
 export HOST_ANDROID_CONSOLE_PORT="${HOST_ANDROID_CONSOLE_PORT:-5554}"
@@ -46,6 +56,11 @@ export HOST_VNC_PORT="${HOST_VNC_PORT:-6080}"
 export HOST_RAY_GCS_PORT="${HOST_RAY_GCS_PORT:-6379}"
 export HOST_RAY_CLIENT_PORT="${HOST_RAY_CLIENT_PORT:-10001}"
 export HOST_RAY_DASHBOARD_PORT="${HOST_RAY_DASHBOARD_PORT:-8265}"
+export POLICY_EVAL_PROVIDER="${POLICY_EVAL_PROVIDER:-Gemini via Vertex AI}"
+export POLICY_EVAL_ALGORITHM="${POLICY_EVAL_ALGORITHM:-LLM policy rollout with browser CDP grid rewards}"
+export TRAINING_PROVIDER="${TRAINING_PROVIDER:-Tinker}"
+export TRAINING_ALGORITHM="${TRAINING_ALGORITHM:-GRPO with grouped rollouts and browser CDP rewards}"
+export OPENSPIEL_ALGORITHM="${OPENSPIEL_ALGORITHM:-OpenSpiel baseline}"
 
 # Enable BuildKit for faster Docker builds
 export DOCKER_BUILDKIT=1
@@ -80,6 +95,10 @@ log_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
+log_step() {
+    echo -e "${BLUE}[STEP]${NC} $1"
+}
+
 # Parse arguments
 LIMIT=""
 SKIP_VISUAL=""
@@ -92,6 +111,7 @@ TINKER=""
 ALGO="random"
 AVD_MODE="rehydrate"
 SNAPSHOT_PATH=""
+REGRET_TASK_SET=""
 
 # Scheduler options (for coordinator_main)
 SCHEDULER_TYPE=""
@@ -155,6 +175,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --snapshot)
             SNAPSHOT_PATH="$2"
+            shift 2
+            ;;
+        --regret-task-set)
+            REGRET_TASK_SET="$2"
             shift 2
             ;;
         --scheduler-type)
@@ -231,6 +255,7 @@ while [[ $# -gt 0 ]]; do
             echo "       [--design2code-official] [--model MODEL] [--avd-rehydrate|--avd-cold-boot]"
             echo "       [--scheduler-type fifo|shds] [--horizon-policy fixed|bucketed]"
             echo "       [--max-episodes N] [--max-steps N] [--openspiel] [--tinker] [--algo ALGO]"
+            echo "       [--regret-task-set regret_score/<model>/regret_scores.json]"
             exit 1
             ;;
     esac
@@ -239,6 +264,19 @@ done
 if [ -n "$VISIBLE" ]; then
     export WEB_VNC=true
     log_info "Visible mode enabled (VNC on host port ${HOST_VNC_PORT})"
+fi
+
+if [ -n "$REGRET_TASK_SET" ] && [ -z "$TINKER" ]; then
+    log_error "--regret-task-set is only valid with --tinker training mode"
+    exit 1
+fi
+if [ -n "$REGRET_TASK_SET" ] && [ -n "$TASKS" ]; then
+    log_error "Use either --task or --regret-task-set, not both"
+    exit 1
+fi
+if [ -n "$REGRET_TASK_SET" ] && [ -n "$CURRICULUM" ] && [ "$CURRICULUM" != "none" ]; then
+    log_error "--regret-task-set requires --curriculum none so JSON order is preserved"
+    exit 1
 fi
 
 # Build scheduler args string (for future coordinator_main integration)
@@ -255,6 +293,66 @@ fi
 if [ -n "$MAX_STEPS" ]; then
     SCHEDULER_ARGS="$SCHEDULER_ARGS --max-steps $MAX_STEPS"
 fi
+
+resolved_eval_model() {
+    if [ -n "$MODEL" ]; then
+        echo "${MODEL#--model }"
+    elif [ -n "${GEMINI_MODEL:-}" ]; then
+        echo "$GEMINI_MODEL"
+    else
+        echo "framework default"
+    fi
+}
+
+resolved_training_model() {
+    if [ -n "$MODEL" ]; then
+        echo "${MODEL#--model }"
+    elif [ -n "${TINKER_MODEL:-}" ]; then
+        echo "$TINKER_MODEL"
+    else
+        echo "framework default"
+    fi
+}
+
+log_run_configuration() {
+    log_step "Resolved run configuration"
+    if [ -n "$TINKER" ]; then
+        log_info "Mode: training"
+        log_info "Provider: ${TRAINING_PROVIDER}"
+        log_info "Model: $(resolved_training_model)"
+        log_info "Policy backend: ${POLICY:-tinker}"
+        log_info "Algorithm: ${TRAINING_ALGORITHM}"
+        log_info "Curriculum: ${CURRICULUM:-none}"
+        if [ -n "$REGRET_TASK_SET" ]; then
+            log_info "Task selection: regret task set ${REGRET_TASK_SET}"
+        else
+            log_info "Task selection: ${TASKS:-all tasks}"
+        fi
+        log_info "Limit: ${LIMIT:-none}"
+        log_info "Training steps: ${NUM_STEPS:-framework default}"
+        log_info "Group size: ${GROUP_SIZE:-framework default}"
+        log_info "Groups per batch: ${GROUPS_PER_BATCH:-framework default}"
+        log_info "Learning rate: ${LEARNING_RATE:-framework default}"
+        log_info "LoRA rank: ${LORA_RANK:-framework default}"
+    elif [ -n "$OPENSPIEL" ]; then
+        log_info "Mode: OpenSpiel"
+        log_info "Provider: OpenSpiel"
+        log_info "Model: none"
+        log_info "Algorithm: ${OPENSPIEL_ALGORITHM}"
+        log_info "Task selection: ${TASKS:-OpenSpiel Griddly default}"
+    else
+        log_info "Mode: evaluation"
+        log_info "Provider: ${POLICY_EVAL_PROVIDER}"
+        log_info "Model: $(resolved_eval_model)"
+        log_info "Algorithm: ${POLICY_EVAL_ALGORITHM}"
+        log_info "Task selection: ${TASKS:-all tasks}"
+        log_info "Limit: ${LIMIT:-none}"
+    fi
+    log_info "Visible noVNC: ${WEB_VNC:-false} (host port ${HOST_VNC_PORT})"
+    log_info "CDP host port: ${HOST_CDP_PORT}"
+    log_info "Ray dashboard: http://localhost:${HOST_RAY_DASHBOARD_PORT}"
+    log_info "AVD mode: ${AVD_MODE}"
+}
 
 configure_avd_mode() {
     if [ "$AVD_MODE" = "cold" ]; then
@@ -805,6 +903,9 @@ run_task() {
     log_info "============================================================"
     log_info "RUNNING TASK: $task_id"
     log_info "============================================================"
+    log_info "Provider: ${POLICY_EVAL_PROVIDER}"
+    log_info "Model: $(resolved_eval_model)"
+    log_info "Algorithm: ${POLICY_EVAL_ALGORITHM}"
 
     # Run in griddly-ray-worker container, connected to Ray head
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
@@ -869,7 +970,10 @@ run_tinker() {
     # Load .env variables if present
     if [ -f .env ]; then
         log_info "Loading .env variables..."
-        export $(grep -v '^#' .env | xargs)
+        set -a
+        # shellcheck disable=SC1091
+        . ./.env
+        set +a
     fi
 
     # Default Tinker model if not set. This must be a model that supports sampling.
@@ -877,6 +981,15 @@ run_tinker() {
 
     # Build command args
     PY_ARGS="--task-dir tasks"
+    if [ -n "$REGRET_TASK_SET" ]; then
+        local container_regret_task_set="$REGRET_TASK_SET"
+        case "$REGRET_TASK_SET" in
+            "$PROJECT_DIR"/*)
+                container_regret_task_set="/home/ray/app/${REGRET_TASK_SET#$PROJECT_DIR/}"
+                ;;
+        esac
+        PY_ARGS="$PY_ARGS --regret-task-set $container_regret_task_set"
+    fi
     if [ -n "$TASKS" ]; then
         PY_ARGS="$PY_ARGS --task-id $TASKS"
         # Explicitly push the config for this task
@@ -938,6 +1051,15 @@ run_tinker() {
         PY_ARGS="$PY_ARGS --max-steps $MAX_STEPS"
     fi
 
+    log_step "Training command configuration"
+    log_info "Provider: ${TRAINING_PROVIDER}"
+    log_info "Model: $(resolved_training_model)"
+    log_info "Policy backend: ${POLICY:-tinker}"
+    log_info "Algorithm: ${TRAINING_ALGORITHM}"
+    log_info "Curriculum: ${CURRICULUM:-none}"
+    log_info "Regret task set: ${REGRET_TASK_SET:-none}"
+    log_info "Python args: $PY_ARGS"
+
     # Run inside griddly-ray-worker container
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
         --user root \
@@ -968,6 +1090,8 @@ main() {
     echo "============================================================"
     echo "       W8-RL FULL DOCKER EVALUATION (with Ray)"
     echo "============================================================"
+    echo ""
+    log_run_configuration
     echo ""
 
     # Pre-flight checks
@@ -1043,7 +1167,9 @@ main() {
         TASK_LIST="$TASKS"
     else
         # Get all task directories that have a Dockerfile
-        TASK_LIST=$(find tasks/ -maxdepth 2 -name "Dockerfile" -exec dirname {} \; 2>/dev/null | xargs -I{} basename {} | head -n ${LIMIT:-999})
+        TASK_LIST=$(find tasks/ -mindepth 2 -maxdepth 3 -name "Dockerfile" -exec dirname {} \; 2>/dev/null \
+            | sed 's#^tasks/##' \
+            | head -n ${LIMIT:-999})
     fi
 
     if [ -z "$TASK_LIST" ]; then
@@ -1051,9 +1177,11 @@ main() {
         exit 1
     fi
 
-    TASK_COUNT=$(echo "$TASK_LIST" | wc -l)
+    TASK_COUNT=$(printf '%s\n' "$TASK_LIST" | sed '/^[[:space:]]*$/d' | wc -l)
     log_success "Found $TASK_COUNT tasks to run"
-    echo "$TASK_LIST" | while read t; do echo "  - $t"; done
+    printf '%s\n' "$TASK_LIST" | while IFS= read -r t; do
+        [ -n "$t" ] && echo "  - $t"
+    done
     echo ""
 
     # Step 3b: Import external snapshot if provided
@@ -1082,7 +1210,8 @@ main() {
     TASK_NUM=0
     FIRST_TASK=true
 
-    for task_id in $TASK_LIST; do
+    while IFS= read -r task_id; do
+        [ -n "$task_id" ] || continue
         TASK_NUM=$((TASK_NUM + 1))
 
         echo ""
@@ -1115,7 +1244,7 @@ main() {
 
         # Brief pause between tasks
         sleep 2
-    done
+    done <<< "$TASK_LIST"
 
     # Summary
     echo ""

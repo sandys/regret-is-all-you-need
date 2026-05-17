@@ -59,7 +59,7 @@ class SWEBenchSkyRLEnv(BaseTextEnv):
         self,
         instance_id: str,
         cdp_url: str = "http://localhost:9224",
-        docker_network: str = "ray-w8-rl",
+        docker_network: str = "griddly-ray-w8-rl",
         max_turns: int = 30,
         reward_weights: Optional[Dict[str, float]] = None,
         dataset: str = "verified",

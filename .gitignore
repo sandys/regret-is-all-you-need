@@ -288,6 +288,8 @@ output/
 
 # Generated workspaces (local clones, not committed)
 data/workspaces/
-.gemini/
+.gemini/*
+!.gemini/skills/
+!.gemini/skills/**
 griddly_games/
 open_spiel/

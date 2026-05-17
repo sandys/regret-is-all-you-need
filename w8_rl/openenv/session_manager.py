@@ -84,7 +84,7 @@ class SessionManagerBase:
         self,
         config: Optional[RolloutConfig] = None,
         session_ttl_s: float = DEFAULT_SESSION_TTL_S,
-        docker_network: str = "ray-w8-rl",
+        docker_network: str = "griddly-ray-w8-rl",
     ):
         """
         Initialize session manager.

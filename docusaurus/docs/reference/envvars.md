@@ -12,12 +12,12 @@ Common environment variables used across W8-RL.
 ## Docker / Ray
 
 - `DOCKER_GID` - Docker socket group id (required if running compose directly)
-- `RAY_ADDRESS` - Ray cluster address (e.g., `ray://ray-head:10001`)
+- `RAY_ADDRESS` - Ray cluster address (e.g., `ray://griddly-ray-head:10001`)
 
 ## Emulator / CDP
 
-- `W8RL_CDP_URL` or `CDP_URL` - CDP websocket URL (default `ws://android-world:9224`)
-- `W8RL_ADB_HOST` or `ADB_HOST` - ADB host (default `container:android-world`)
+- `W8RL_CDP_URL` or `CDP_URL` - CDP URL (default `http://griddly-android-world:9224`)
+- `W8RL_ADB_HOST` or `ADB_HOST` - ADB host (default `griddly-android-world:5555`)
 
 ## OpenEnv
 
@@ -46,4 +46,3 @@ Common environment variables used across W8-RL.
 - Read the Architecture overview: [Architecture Overview](../architecture/overview)
 - Run a Design2Code task: [Design2Code Runs](../guides/design2code)
 - Review troubleshooting: [Troubleshooting](../operations/troubleshooting)
-

@@ -434,7 +434,7 @@ class CDPPool(CDPPoolBase):
 
     Usage:
         # Create pool
-        cdp_pool = CDPPool.remote(cdp_url="ws://android-world:9224")
+        cdp_pool = CDPPool.remote(cdp_url="ws://griddly-android-world:9224")
         await ray.get(cdp_pool.connect.remote())
 
         # Acquire context for rollout

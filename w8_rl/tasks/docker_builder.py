@@ -281,7 +281,7 @@ class TaskImageBuilder:
         self,
         docker_client: Optional[docker.DockerClient] = None,
         image_prefix: str = "w8-rl-task",
-        network: str = "ray-w8-rl",
+        network: str = "griddly-ray-w8-rl",
         tasks_dir: Optional[Path] = None,
     ):
         """

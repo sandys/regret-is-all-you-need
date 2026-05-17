@@ -12,17 +12,18 @@ task griddly.yaml
   -> Gemini eval or Tinker GRPO training
 ```
 
-For generated CookMePasta levels:
+For generated 2D Embodied Manipulation With Inventory levels:
 
 ```text
 OpenAI or human board
   -> generated task folder
   -> browser CDP validation
   -> browser CDP oracle solve
-  -> Gemini eval through scripts/run_all_tasks.sh
   -> browser CDP oracle replay
+  -> Gemini eval through scripts/run_all_tasks.sh
   -> browser CDP learnability metrics
-  -> sorted score JSON
+  -> regret_score/<model>/regret_scores.json ordered for training
+  -> optional Tinker training with --regret-task-set
 ```
 
 ## Current Source Of Truth
@@ -32,15 +33,15 @@ Use these entrypoints for the current Griddly workflow:
 | Entry point | Status | Purpose |
 |-------------|--------|---------|
 | `scripts/run_all_tasks.sh` | Active | Main Docker/Ray/Android orchestrator for eval and Griddly Tinker training |
-| `python3 -m w8_rl.griddly.cookmepasta_cli ...` | Active | Generate, validate, and score generated CookMePasta tasks |
+| `python3 -m w8_rl.griddly.inventory_cli ...` | Active | Generate, validate, and score generated 2D embodied inventory tasks |
 | `scripts/train_griddly_tinker.py` | Internal | Runs inside `griddly-ray-worker-tinker`; called by `run_all_tasks.sh --tinker` |
 | `scripts/create_golden_snapshot.sh` | Active | Creates a reusable emulator quickboot snapshot for `griddly-android-world` |
 | `scripts/snapshot_manager.sh` | Active | Lists, validates, imports, and exports emulator snapshots |
 | `scripts/griddly_doctor.sh` | Active | Preflight check for APKs, secrets, env vars, Docker, compose, and optional CDP |
 | `scripts/griddly_runtime.sh` | Active | Convenience wrapper to start, stop, inspect, and tail the standalone runtime |
 | `docker-compose.ray.yml` | Active | Defines `griddly-*` services |
-| `skills/griddly-cookmepasta/` | Active docs | Detailed operator docs for generated CookMePasta pipeline |
-| `COOKMEPASTA_LEARNABILITY_FLOW.md` | Active docs | Exact 10 OpenAI + 5 human level learnability-scoring runbook |
+| `skills/griddly-2d-embodied-inventory/` | Active docs | Detailed operator docs for generated 2D Embodied Manipulation With Inventory pipeline |
+| `EMBODIED_INVENTORY_LEARNABILITY_FLOW.md` | Active docs | Exact 10 OpenAI + 5 human level learnability-scoring runbook |
 
 ## Quickstart From A Clean Checkout
 
@@ -67,7 +68,13 @@ ls secrets/gcp-service-account.json
 test -f .env
 ```
 
-Minimal `.env`:
+Start from `.env.example`:
+
+```bash
+cp .env.example .env
+```
+
+Minimal `.env` values:
 
 ```bash
 GOOGLE_APPLICATION_CREDENTIALS=/data/kritagya/griddly/secrets/gcp-service-account.json
@@ -75,12 +82,35 @@ GCP_PROJECT_ID=<gcp-project>
 VERTEXAI_PROJECT=<gcp-project>
 VERTEXAI_LOCATION=<gcp-region>
 OPENAI_API_KEY=<openai-key>
+OPENAI_MODEL=gpt-4.1-mini
+TASK_GENERATION_PROVIDER=OpenAI
+POLICY_EVAL_PROVIDER="Gemini via Vertex AI"
+POLICY_EVAL_ALGORITHM="LLM policy rollout with browser CDP grid rewards"
+TRAINING_PROVIDER=Tinker
+TRAINING_ALGORITHM="GRPO with grouped rollouts and browser CDP rewards"
+REGRET_SCORE_ROOT=regret_score
+REGRET_SCORE_FILENAME=regret_scores.json
+ORACLE_SCORE_ROOT=oracle_score
+ORACLE_SCORE_FILENAME=oracle_scores.json
 TINKER_API_KEY=<tinker-key>
 TINKER_MODEL=Qwen/Qwen3-4B-Instruct-2507
+GRIDDLY_LOG_COLOR=1
+GRIDDLY_LOG_TIME=0
+HOST_CDP_PORT=49224
+HOST_APPIUM_PORT=14724
+HOST_ANDROID_CONSOLE_PORT=15556
+HOST_ANDROID_ADB_PORT=15557
+HOST_VNC_PORT=6081
+HOST_RAY_GCS_PORT=6389
+HOST_RAY_CLIENT_PORT=10011
+HOST_RAY_DASHBOARD_PORT=8275
 ```
 
 `TINKER_API_KEY` is only required for real Tinker training. `OPENAI_API_KEY`
-is only required for OpenAI level generation.
+and `OPENAI_MODEL` are only required for OpenAI level generation. The create
+task command logs the resolved provider/model before it calls the model. If a
+host port is busy, change the matching `HOST_*` value in `.env`; do not pass
+port variables inline.
 
 ### 2. Run Preflight
 
@@ -108,22 +138,14 @@ support services.
 
 ### 4. Start A Visible Runtime
 
-Use alternate host ports to avoid conflicts with other local emulators:
+Start the runtime:
 
 ```bash
-HOST_CDP_PORT=49224 \
-HOST_APPIUM_PORT=14724 \
-HOST_ANDROID_CONSOLE_PORT=15556 \
-HOST_ANDROID_ADB_PORT=15557 \
-HOST_VNC_PORT=6081 \
-HOST_RAY_GCS_PORT=6389 \
-HOST_RAY_CLIENT_PORT=10011 \
-HOST_RAY_DASHBOARD_PORT=8275 \
-WEB_VNC=true \
 ./scripts/griddly_runtime.sh start
 ```
 
-Open the visible browser at:
+Open the visible browser at the `HOST_VNC_PORT` value from `.env`. With the
+default `.env.example` values:
 
 ```text
 http://localhost:6081
@@ -132,7 +154,7 @@ http://localhost:6081
 Verify WootzApp CDP:
 
 ```bash
-HOST_CDP_PORT=49224 ./scripts/griddly_runtime.sh doctor
+./scripts/griddly_runtime.sh doctor
 ```
 
 Expected identity:
@@ -142,24 +164,16 @@ Android-Package: com.wootzapp.web
 Browser: Chrome/127...
 ```
 
-### 5. Run One Existing CookMePasta Eval
+### 5. Run One Existing 2D Embodied Manipulation With Inventory Eval
 
 This is the simplest real Gemini eval path. It builds the stack if needed,
-starts Ray and Android, pushes `tasks/griddly_cookmepasta/griddly.yaml`, runs
+starts Ray and Android, pushes `tasks/2D_Embodied_Manipulation_With_Inventory/griddly.yaml`, runs
 Gemini, and writes output under `output/`.
 
 ```bash
-HOST_CDP_PORT=49224 \
-HOST_APPIUM_PORT=14724 \
-HOST_ANDROID_CONSOLE_PORT=15556 \
-HOST_ANDROID_ADB_PORT=15557 \
-HOST_VNC_PORT=6081 \
-HOST_RAY_GCS_PORT=6389 \
-HOST_RAY_CLIENT_PORT=10011 \
-HOST_RAY_DASHBOARD_PORT=8275 \
 KEEP_STACK=1 \
 ./scripts/run_all_tasks.sh \
-  --task griddly_cookmepasta \
+  --task 2D_Embodied_Manipulation_With_Inventory \
   --model gemini-2.5-pro \
   --visible
 ```
@@ -170,24 +184,23 @@ CDP scoring and debugging.
 ### 6. Generate A Human Level
 
 ```bash
-python3 -m w8_rl.griddly.cookmepasta_cli human \
+python3 -m w8_rl.griddly.inventory_cli human \
   --name easy_push_line \
-  --description "Short solvable CookMePasta board" \
+  --description "Short solvable 2D Embodied Manipulation With Inventory board" \
   --board 'wwwwwwwwwwwwww\nwA.pb.ot.....w\nw............w\nw............w\nw............w\nw............w\nwwwwwwwwwwwwww'
 ```
 
 The command prints the created task id. Generated task folders are written to:
 
 ```text
-tasks/cookmepasta_*
+tasks/2D_Embodied_Manipulation_With_Inventory/<mode>_<timestamp>
 ```
 
 ### 7. Generate OpenAI Levels
 
 ```bash
-python3 -m w8_rl.griddly.cookmepasta_cli openai \
-  --count 3 \
-  --model "${OPENAI_MODEL:-gpt-4.1-mini}"
+python3 -m w8_rl.griddly.inventory_cli openai \
+  --count 3
 ```
 
 List generated task ids:
@@ -196,7 +209,7 @@ List generated task ids:
 python3 - <<'PY'
 import json
 from pathlib import Path
-data = json.loads(Path("generated_tasks/cookmepasta/latest_generation.json").read_text())
+data = json.loads(Path("generated_tasks/2D_Embodied_Manipulation_With_Inventory/latest_generation.json").read_text())
 for item in data["accepted"]:
     print(item["task_id"])
 if data["rejected"]:
@@ -210,40 +223,42 @@ The score command does this for each task:
 
 1. validates the grid through browser CDP
 2. asks browser CDP for an oracle plan
-3. runs Gemini eval through `scripts/run_all_tasks.sh`
-4. replays the oracle through browser CDP to get oracle reward
-5. computes policy ratio and learnability through browser CDP
-6. writes sorted JSON
+3. replays the oracle through browser CDP to get oracle reward
+4. runs Gemini eval through `scripts/run_all_tasks.sh`
+5. computes policy ratio, learnability, and regret score
+6. writes the run JSON
+7. updates `REGRET_SCORE_ROOT/<model>/REGRET_SCORE_FILENAME`
+8. updates `ORACLE_SCORE_ROOT/ORACLE_SCORE_FILENAME`
 
 Run scoring:
 
 ```bash
-OUT="generated_tasks/cookmepasta/full_pipeline_scores_$(date +%Y%m%d_%H%M%S).json"
+OUT="generated_tasks/2D_Embodied_Manipulation_With_Inventory/full_pipeline_scores_$(date +%Y%m%d_%H%M%S).json"
+python3 - <<'PY' > /tmp/2d_embodied_inventory_tasks.txt
+import json
+from pathlib import Path
+data = json.loads(Path("generated_tasks/2D_Embodied_Manipulation_With_Inventory/latest_generation.json").read_text())
+for item in data["accepted"]:
+    print(item["task_id"])
+PY
 
-HOST_CDP_PORT=49224 \
-HOST_APPIUM_PORT=14724 \
-HOST_ANDROID_CONSOLE_PORT=15556 \
-HOST_ANDROID_ADB_PORT=15557 \
-HOST_VNC_PORT=6081 \
-HOST_RAY_GCS_PORT=6389 \
-HOST_RAY_CLIENT_PORT=10011 \
-HOST_RAY_DASHBOARD_PORT=8275 \
 VISIBLE=1 \
 WEB_VNC=true \
 KEEP_STACK=1 \
-python3 -m w8_rl.griddly.cookmepasta_cli score \
-  --task-id <generated_task_id> \
+python3 -m w8_rl.griddly.inventory_cli score \
+  --task-list-file /tmp/2d_embodied_inventory_tasks.txt \
   --model gemini-2.5-pro \
-  --cdp-url ws://localhost:49224 \
   --output-json "$OUT"
 
-cp "$OUT" generated_tasks/cookmepasta/latest_scores.json
+cp "$OUT" generated_tasks/2D_Embodied_Manipulation_With_Inventory/latest_scores.json
 ```
 
 Inspect scores:
 
 ```bash
-cat generated_tasks/cookmepasta/latest_scores.json | python3 -m json.tool
+cat generated_tasks/2D_Embodied_Manipulation_With_Inventory/latest_scores.json | python3 -m json.tool
+cat regret_score/gemini-2.5-pro/regret_scores.json | python3 -m json.tool
+cat oracle_score/oracle_scores.json | python3 -m json.tool
 ```
 
 Important fields:
@@ -253,15 +268,23 @@ Important fields:
 | `discarded` | `true` when validation/oracle failed and policy eval was skipped |
 | `oracle_reward` | Browser CDP reward from oracle replay |
 | `policy_reward` | Gemini policy reward parsed from eval output |
+| `regret_score` | `oracle_reward - policy_reward` |
 | `policy_ratio` | `policy_reward / oracle_reward`, clipped to `[0, 1]` |
 | `learnability` | `4 * policy_ratio * (1 - policy_ratio)` |
+| `training_rank` | Position in the persistent training-order file |
+
+The persistent regret file is merged across repeated scoring calls for the same
+model and sorted for training: highest `learnability` first, then lowest
+`regret_score`, with unscored tasks last.
+The persistent oracle file is shared across models and merged by `task_id` so it
+keeps every oracle score observed across scoring runs.
 
 ### 9. Run Tests
 
 ```bash
 python3 -m pytest \
-  tests/griddly/test_cookmepasta_levels.py \
-  tests/lint/test_griddly_cookmepasta_artifacts.py \
+  tests/griddly/test_embodied_inventory_levels.py \
+  tests/lint/test_griddly_embodied_inventory_artifacts.py \
   tests/lint/test_lint_coverage.py \
   -q
 ```
@@ -273,8 +296,8 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm --no-deps
   --user root \
   griddly-ray-worker \
   python3 -m pytest \
-    tests/griddly/test_cookmepasta_levels.py \
-    tests/lint/test_griddly_cookmepasta_artifacts.py \
+    tests/griddly/test_embodied_inventory_levels.py \
+    tests/lint/test_griddly_embodied_inventory_artifacts.py \
     tests/lint/test_lint_coverage.py \
     -q
 ```
@@ -302,16 +325,19 @@ Default ports:
 
 | Port | Meaning |
 |------|---------|
-| `9224` | CDP |
-| `6080` | noVNC when `--visible` or `WEB_VNC=true` is used |
-| `8265` | Ray dashboard |
+| `49224` | CDP |
+| `6081` | noVNC when `--visible` or `WEB_VNC=true` is used |
+| `8275` | Ray dashboard |
 | `6379` | Ray GCS |
 | `10001` | Ray client |
 
-When defaults collide, override host ports:
+When defaults collide, edit host ports in `.env`:
 
 ```bash
 HOST_CDP_PORT=49224
+HOST_APPIUM_PORT=14724
+HOST_ANDROID_CONSOLE_PORT=15556
+HOST_ANDROID_ADB_PORT=15557
 HOST_VNC_PORT=6081
 HOST_RAY_GCS_PORT=6389
 HOST_RAY_CLIENT_PORT=10011
@@ -328,7 +354,8 @@ ls secrets/gcp-service-account.json
 test -f .env
 ```
 
-Common `.env` values:
+Common `.env` values are listed in `.env.example`. Keep credentials and host
+ports there:
 
 ```bash
 GOOGLE_APPLICATION_CREDENTIALS=/data/kritagya/griddly/secrets/gcp-service-account.json
@@ -338,15 +365,17 @@ VERTEXAI_LOCATION=<gcp-region>
 OPENAI_API_KEY=<openai-key>
 TINKER_API_KEY=<tinker-key>
 TINKER_MODEL=Qwen/Qwen3-4B-Instruct-2507
+HOST_CDP_PORT=49224
+HOST_APPIUM_PORT=14724
+HOST_ANDROID_CONSOLE_PORT=15556
+HOST_ANDROID_ADB_PORT=15557
+HOST_VNC_PORT=6081
+HOST_RAY_GCS_PORT=6389
+HOST_RAY_CLIENT_PORT=10011
+HOST_RAY_DASHBOARD_PORT=8275
 ```
 
-Load env vars before direct commands:
-
-```bash
-set -a
-. ./.env
-set +a
-```
+The Griddly scripts load `.env` automatically.
 
 ## Browser Build Flow
 
@@ -382,10 +411,6 @@ For eval and training, build the full stack. This is what
 
 ```bash
 cd /data/kritagya/griddly
-set -a
-. ./.env
-set +a
-
 docker compose -f docker-compose.ray.yml --profile standalone build
 ```
 
@@ -409,21 +434,14 @@ docker compose -f docker-compose.ray.yml --profile standalone up -d \
   griddly-ray-head griddly-android-world
 ```
 
-Start a visible standalone runtime. This is the form to use when another
-emulator is already occupying default ports:
+Start a visible standalone runtime:
 
 ```bash
-HOST_CDP_PORT=49224 \
-HOST_APPIUM_PORT=14724 \
-HOST_ANDROID_CONSOLE_PORT=15556 \
-HOST_ANDROID_ADB_PORT=15557 \
-HOST_VNC_PORT=6081 \
-HOST_RAY_GCS_PORT=6389 \
-HOST_RAY_CLIENT_PORT=10011 \
-HOST_RAY_DASHBOARD_PORT=8275 \
-WEB_VNC=true \
 ./scripts/griddly_runtime.sh start
 ```
+
+If another emulator is already occupying a default port, edit the matching
+`HOST_*` value in `.env`, then rerun the same command.
 
 Stop the standalone runtime:
 
@@ -434,8 +452,7 @@ Stop the standalone runtime:
 Verify:
 
 ```bash
-curl -fsS http://localhost:49224/json/version | python3 -m json.tool
-HOST_CDP_PORT=49224 ./scripts/griddly_runtime.sh status
+./scripts/griddly_runtime.sh status
 ```
 
 Expected CDP identity:
@@ -445,18 +462,18 @@ Android-Package: com.wootzapp.web
 Browser: Chrome/127...
 ```
 
-Visible browser:
+Visible browser with the default `.env.example` port:
 
 ```text
 http://localhost:6081
 ```
 
-The active local stack was tested with:
+The active local stack reads these URLs from `.env`:
 
 ```text
-CDP: http://localhost:49224
-noVNC: http://localhost:6081
-Ray dashboard: http://localhost:8275
+CDP: http://localhost:<HOST_CDP_PORT>
+noVNC: http://localhost:<HOST_VNC_PORT>
+Ray dashboard: http://localhost:<HOST_RAY_DASHBOARD_PORT>
 ```
 
 CDP reported `Android-Package: com.wootzapp.web` and `Browser: Chrome/127...`.
@@ -504,7 +521,7 @@ Use a snapshot for eval/training:
 ```bash
 EMULATOR_SNAPSHOT_NAME=w8rl_golden \
 ./scripts/run_all_tasks.sh \
-  --task griddly_cookmepasta \
+  --task 2D_Embodied_Manipulation_With_Inventory \
   --model gemini-2.5-pro \
   --avd-rehydrate
 ```
@@ -514,7 +531,7 @@ Import an external snapshot as part of an eval/training run:
 ```bash
 ./scripts/run_all_tasks.sh \
   --snapshot snapshots/w8rl_golden.tar.gz \
-  --task griddly_cookmepasta \
+  --task 2D_Embodied_Manipulation_With_Inventory \
   --model gemini-2.5-pro
 ```
 
@@ -522,7 +539,7 @@ Force a cold boot instead of using snapshots:
 
 ```bash
 ./scripts/run_all_tasks.sh \
-  --task griddly_cookmepasta \
+  --task 2D_Embodied_Manipulation_With_Inventory \
   --model gemini-2.5-pro \
   --avd-cold-boot
 ```
@@ -545,36 +562,25 @@ The main eval command is `scripts/run_all_tasks.sh`. It:
 Run one task with Gemini:
 
 ```bash
-set -a
-. ./.env
-set +a
-
 KEEP_STACK=1 \
 ./scripts/run_all_tasks.sh \
-  --task griddly_cookmepasta \
+  --task 2D_Embodied_Manipulation_With_Inventory \
   --model gemini-2.5-pro \
   --visible
 ```
 
-Run on alternate visible/CDP ports:
+To run on alternate visible/CDP ports, edit the `HOST_*` values in `.env`, then
+run the same command:
 
 ```bash
-HOST_CDP_PORT=49224 \
-HOST_APPIUM_PORT=14724 \
-HOST_ANDROID_CONSOLE_PORT=15556 \
-HOST_ANDROID_ADB_PORT=15557 \
-HOST_VNC_PORT=6081 \
-HOST_RAY_GCS_PORT=6389 \
-HOST_RAY_CLIENT_PORT=10011 \
-HOST_RAY_DASHBOARD_PORT=8275 \
 KEEP_STACK=1 \
 ./scripts/run_all_tasks.sh \
-  --task griddly_cookmepasta \
+  --task 2D_Embodied_Manipulation_With_Inventory \
   --model gemini-2.5-pro \
   --visible
 ```
 
-Visible URL for the command above:
+Visible URL uses `HOST_VNC_PORT` from `.env`. With default values:
 
 ```text
 http://localhost:6081
@@ -592,48 +598,42 @@ Outputs are written under:
 output/<task_id>/<timestamp>/
 ```
 
-## Generated CookMePasta Flow
+## Generated 2D Embodied Manipulation With Inventory Flow
 
-For the exact "10 OpenAI levels + 5 human levels + final learnability JSON"
+For the exact "10 OpenAI levels + 5 human levels + final regret JSON"
 operator runbook, use:
 
 ```text
-COOKMEPASTA_LEARNABILITY_FLOW.md
+EMBODIED_INVENTORY_LEARNABILITY_FLOW.md
 ```
 
 Detailed docs live in:
 
 ```text
-skills/griddly-cookmepasta/
+skills/griddly-2d-embodied-inventory/
 ```
 
 Generate OpenAI levels:
 
 ```bash
-set -a
-. ./.env
-set +a
-
-python3 -m w8_rl.griddly.cookmepasta_cli openai \
-  --count 3 \
-  --model "${OPENAI_MODEL:-gpt-4.1-mini}"
+python3 -m w8_rl.griddly.inventory_cli openai \
+  --count 3
 ```
 
 Generate one human level:
 
 ```bash
-python3 -m w8_rl.griddly.cookmepasta_cli human \
+python3 -m w8_rl.griddly.inventory_cli human \
   --name easy_push_line \
-  --description "Short solvable CookMePasta board" \
+  --description "Short solvable 2D Embodied Manipulation With Inventory board" \
   --board 'wwwwwwwwwwwwww\nwA.pb.ot.....w\nw............w\nw............w\nw............w\nw............w\nwwwwwwwwwwwwww'
 ```
 
 Validate a generated task through browser CDP:
 
 ```bash
-python3 -m w8_rl.griddly.cookmepasta_cli validate \
-  --task-dir tasks/<task_id> \
-  --cdp-url ws://localhost:49224
+python3 -m w8_rl.griddly.inventory_cli validate \
+  --task-dir "tasks/2D_Embodied_Manipulation_With_Inventory/human_<timestamp>"
 ```
 
 Score generated tasks with browser oracle plus Gemini policy eval:
@@ -642,41 +642,42 @@ The score command expects a reachable browser CDP endpoint before it starts
 validation and oracle planning. If no stack is already running, start one first:
 
 ```bash
-HOST_CDP_PORT=49224 \
-HOST_APPIUM_PORT=14724 \
-HOST_ANDROID_CONSOLE_PORT=15556 \
-HOST_ANDROID_ADB_PORT=15557 \
-HOST_VNC_PORT=6081 \
-HOST_RAY_GCS_PORT=6389 \
-HOST_RAY_CLIENT_PORT=10011 \
-HOST_RAY_DASHBOARD_PORT=8275 \
-WEB_VNC=true \
-docker compose -f docker-compose.ray.yml --profile standalone up -d --force-recreate \
-  griddly-ray-head griddly-android-world
+./scripts/griddly_runtime.sh start
+./scripts/griddly_runtime.sh status
 ```
 
 ```bash
-OUT="generated_tasks/cookmepasta/full_pipeline_scores_$(date +%Y%m%d_%H%M%S).json"
+OUT="generated_tasks/2D_Embodied_Manipulation_With_Inventory/full_pipeline_scores_$(date +%Y%m%d_%H%M%S).json"
+python3 - <<'PY' > /tmp/2d_embodied_inventory_tasks.txt
+import json
+from pathlib import Path
+data = json.loads(Path("generated_tasks/2D_Embodied_Manipulation_With_Inventory/latest_generation.json").read_text())
+for item in data["accepted"]:
+    print(item["task_id"])
+PY
 
-HOST_CDP_PORT=49224 \
-HOST_APPIUM_PORT=14724 \
-HOST_ANDROID_CONSOLE_PORT=15556 \
-HOST_ANDROID_ADB_PORT=15557 \
-HOST_VNC_PORT=6081 \
-HOST_RAY_GCS_PORT=6389 \
-HOST_RAY_CLIENT_PORT=10011 \
-HOST_RAY_DASHBOARD_PORT=8275 \
 VISIBLE=1 \
 WEB_VNC=true \
 KEEP_STACK=1 \
-python3 -m w8_rl.griddly.cookmepasta_cli score \
-  --task-id <task_id_1> \
-  --task-id <task_id_2> \
+python3 -m w8_rl.griddly.inventory_cli score \
+  --task-list-file /tmp/2d_embodied_inventory_tasks.txt \
   --model gemini-2.5-pro \
-  --cdp-url ws://localhost:49224 \
   --output-json "$OUT"
 
-cp "$OUT" generated_tasks/cookmepasta/latest_scores.json
+cp "$OUT" generated_tasks/2D_Embodied_Manipulation_With_Inventory/latest_scores.json
+```
+
+Every score run also updates:
+
+```text
+regret_score/<model>/regret_scores.json
+oracle_score/oracle_scores.json
+```
+
+For `--model gemini-2.5-pro`, the persistent training-order file is:
+
+```text
+regret_score/gemini-2.5-pro/regret_scores.json
 ```
 
 Scoring order:
@@ -684,9 +685,10 @@ Scoring order:
 ```text
 ChromiumRL.validateGridLevel
 ChromiumRL.solveGridOracle
-scripts/run_all_tasks.sh --task <task_id> --model gemini-2.5-pro
 ChromiumRL.computeGridReward during oracle replay
+scripts/run_all_tasks.sh --task <task_id> --model gemini-2.5-pro
 ChromiumRL.computeLevelMetrics for policy ratio and learnability
+regret_score = oracle_reward - policy_reward
 ```
 
 If browser oracle fails, the task is discarded before Gemini policy eval.
@@ -694,7 +696,9 @@ If browser oracle fails, the task is discarded before Gemini policy eval.
 Inspect latest scores:
 
 ```bash
-cat generated_tasks/cookmepasta/latest_scores.json | python3 -m json.tool
+cat generated_tasks/2D_Embodied_Manipulation_With_Inventory/latest_scores.json | python3 -m json.tool
+cat regret_score/gemini-2.5-pro/regret_scores.json | python3 -m json.tool
+cat oracle_score/oracle_scores.json | python3 -m json.tool
 ```
 
 ## Training Flow
@@ -720,7 +724,7 @@ Smoke training with stub policy:
 KEEP_STACK=1 \
 ./scripts/run_all_tasks.sh \
   --tinker \
-  --task griddly_cookmepasta \
+  --task 2D_Embodied_Manipulation_With_Inventory \
   --policy stub \
   --num-steps 1 \
   --group-size 1 \
@@ -733,14 +737,10 @@ KEEP_STACK=1 \
 Real Tinker training:
 
 ```bash
-set -a
-. ./.env
-set +a
-
 ./scripts/run_all_tasks.sh \
   --tinker \
-  --task griddly_cookmepasta \
-  --model "${TINKER_MODEL:-Qwen/Qwen3-4B-Instruct-2507}" \
+  --task 2D_Embodied_Manipulation_With_Inventory \
+  --model Qwen/Qwen3-4B-Instruct-2507 \
   --num-steps 50 \
   --group-size 2 \
   --groups-per-batch 1 \
@@ -751,12 +751,31 @@ set +a
   --output-dir output/griddly_train
 ```
 
+Train on the persistent regret task set, preserving the order from
+`regret_scores.json`. Rows marked `discarded` or missing `learnability` are
+skipped before training:
+
+```bash
+./scripts/run_all_tasks.sh \
+  --tinker \
+  --regret-task-set regret_score/gemini-2.5-pro/regret_scores.json \
+  --model Qwen/Qwen3-4B-Instruct-2507 \
+  --num-steps 50 \
+  --group-size 2 \
+  --groups-per-batch 1 \
+  --learning-rate 4e-5 \
+  --lora-rank 32 \
+  --max-tokens 2048 \
+  --max-steps 40 \
+  --output-dir output/griddly_train_regret_set
+```
+
 Curriculum training:
 
 ```bash
 ./scripts/run_all_tasks.sh \
   --tinker \
-  --task griddly_cookmepasta \
+  --task 2D_Embodied_Manipulation_With_Inventory \
   --curriculum single_progressive \
   --iterations-per-stage 5 \
   --max-levels 5 \
@@ -802,7 +821,7 @@ Run the full setup preflight:
 Run preflight against a live CDP endpoint:
 
 ```bash
-./scripts/griddly_doctor.sh --check-cdp --cdp-url http://localhost:49224
+./scripts/griddly_doctor.sh --check-cdp
 ```
 
 Check active containers:
@@ -817,23 +836,16 @@ Check compose services:
 ./scripts/griddly_runtime.sh status
 ```
 
-Check CDP:
+Check CDP through the configured runtime status:
 
 ```bash
-curl -fsS http://localhost:9224/json/version | python3 -m json.tool
-```
-
-Check alternate CDP port:
-
-```bash
-curl -fsS http://localhost:49224/json/version | python3 -m json.tool
+./scripts/griddly_runtime.sh status
 ```
 
 Check Ray:
 
 ```bash
 docker exec griddly-ray-head ray status
-curl -fsS "http://localhost:${HOST_RAY_DASHBOARD_PORT:-8265}/api/version"
 ```
 
 Check snapshots:
@@ -869,15 +881,15 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm --no-deps
   python3 /home/ray/app/scripts/train_griddly_tinker.py --help
 ```
 
-Run the focused CookMePasta generation/scoring tests in Docker:
+Run the focused 2D Embodied Manipulation With Inventory generation/scoring tests in Docker:
 
 ```bash
 docker compose -f docker-compose.ray.yml --profile standalone run --rm --no-deps -T \
   --user root \
   griddly-ray-worker \
   python3 -m pytest \
-    tests/griddly/test_cookmepasta_levels.py \
-    tests/lint/test_griddly_cookmepasta_artifacts.py \
+    tests/griddly/test_embodied_inventory_levels.py \
+    tests/lint/test_griddly_embodied_inventory_artifacts.py \
     tests/lint/test_lint_coverage.py \
     -q
 ```
@@ -887,8 +899,8 @@ Run a Python import smoke check on the host:
 ```bash
 python3 -m py_compile \
   w8_rl/browser/cdp_client.py \
-  w8_rl/griddly/cookmepasta_levels.py \
-  w8_rl/griddly/cookmepasta_cli.py \
+  w8_rl/griddly/embodied_inventory_levels.py \
+  w8_rl/griddly/inventory_cli.py \
   w8_rl/rewards/chromiumrl.py
 ```
 
@@ -916,15 +928,10 @@ python3 -m py_compile \
 
 ### Port Already In Use
 
-Use alternate host ports:
+Use alternate host ports by editing `.env`, then rerun the same command:
 
 ```bash
-HOST_CDP_PORT=49224 \
-HOST_VNC_PORT=6081 \
-HOST_RAY_GCS_PORT=6389 \
-HOST_RAY_CLIENT_PORT=10011 \
-HOST_RAY_DASHBOARD_PORT=8275 \
-./scripts/run_all_tasks.sh --task griddly_cookmepasta --model gemini-2.5-pro --visible
+./scripts/run_all_tasks.sh --task 2D_Embodied_Manipulation_With_Inventory --model gemini-2.5-pro --visible
 ```
 
 Or stop stale containers:
@@ -946,7 +953,7 @@ Restart the standalone runtime:
 
 ```bash
 docker compose -f docker-compose.ray.yml --profile standalone down --remove-orphans
-./scripts/run_all_tasks.sh --task griddly_cookmepasta --model gemini-2.5-pro --visible
+./scripts/run_all_tasks.sh --task 2D_Embodied_Manipulation_With_Inventory --model gemini-2.5-pro --visible
 ```
 
 ### noVNC Shows The Wrong Page
@@ -954,7 +961,7 @@ docker compose -f docker-compose.ray.yml --profile standalone down --remove-orph
 Trust CDP readiness first:
 
 ```bash
-curl -fsS http://localhost:49224/json/version | python3 -m json.tool
+./scripts/griddly_runtime.sh status
 ```
 
 Then confirm the task YAML was pushed:
@@ -992,10 +999,10 @@ docker compose -f docker-compose.ray.yml --profile standalone down --remove-orph
 | Path | Purpose |
 |------|---------|
 | `tasks/README.md` | Task directory contract and validation commands |
-| `generated_tasks/cookmepasta/README.md` | Generated CookMePasta manifest and scoring output guide |
-| `skills/griddly-cookmepasta/README.md` | Human-facing generated CookMePasta guide |
-| `skills/griddly-cookmepasta/workflows.md` | Detailed command recipes |
-| `skills/griddly-cookmepasta/browser-oracle-and-rewards.md` | Browser CDP oracle/reward details |
+| `generated_tasks/2D_Embodied_Manipulation_With_Inventory/README.md` | Generated 2D embodied inventory manifest and scoring output guide |
+| `skills/griddly-2d-embodied-inventory/README.md` | Human-facing generated 2D Embodied Manipulation With Inventory guide |
+| `skills/griddly-2d-embodied-inventory/workflows.md` | Detailed command recipes |
+| `skills/griddly-2d-embodied-inventory/browser-oracle-and-rewards.md` | Browser CDP oracle/reward details |
 | `CURRICULUM_COMMANDS.md` | Older curriculum command notes |
 | `CURRICULUM_TRAINING.md` | Older curriculum training notes |
 | `TINKER.md` | Tinker design notes |

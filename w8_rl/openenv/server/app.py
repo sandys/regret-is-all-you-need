@@ -53,15 +53,15 @@ def get_env() -> W8RLEnvironment:
         if task_type == "design2code":
             _env = W8RLD2CEnvironment(
                 cdp_url=os.environ.get("W8RL_CDP_URL", "http://localhost:9224"),
-                docker_network=os.environ.get("W8RL_DOCKER_NETWORK", "ray-w8-rl"),
+                docker_network=os.environ.get("W8RL_DOCKER_NETWORK", "griddly-ray-w8-rl"),
                 max_turns=int(os.environ.get("W8RL_MAX_TURNS", "1")),
-                android_container=os.environ.get("W8RL_ANDROID_CONTAINER", "android-world"),
+                android_container=os.environ.get("W8RL_ANDROID_CONTAINER", "griddly-android-world"),
                 run_official_eval=os.environ.get("W8RL_D2C_OFFICIAL_EVAL", "0") == "1",
             )
         else:
             _env = W8RLEnvironment(
                 cdp_url=os.environ.get("W8RL_CDP_URL", "http://localhost:9224"),
-                docker_network=os.environ.get("W8RL_DOCKER_NETWORK", "ray-w8-rl"),
+                docker_network=os.environ.get("W8RL_DOCKER_NETWORK", "griddly-ray-w8-rl"),
                 max_turns=int(os.environ.get("W8RL_MAX_TURNS", "30")),
                 dataset=os.environ.get("W8RL_DATASET", "verified"),
             )

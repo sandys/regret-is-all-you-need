@@ -58,7 +58,7 @@ class TaskExecutor:
         tasks_dir: Optional[Path] = None,
         docker_client: Optional[docker.DockerClient] = None,
         image_prefix: str = "w8-rl-task",
-        network: str = "ray-w8-rl",
+        network: str = "griddly-ray-w8-rl",
     ):
         """
         Initialize the executor.
@@ -92,19 +92,15 @@ class TaskExecutor:
             logger.warning(f"Tasks directory does not exist: {self.tasks_dir}")
             return available
 
-        for task_dir in self.tasks_dir.iterdir():
-            if not task_dir.is_dir():
-                continue
-
+        for metadata in self.tasks_dir.rglob("metadata.json"):
+            task_dir = metadata.parent
             dockerfile = task_dir / "Dockerfile"
-            metadata = task_dir / "metadata.json"
+            task_id = str(task_dir.relative_to(self.tasks_dir))
 
-            if dockerfile.exists() and metadata.exists():
-                available.append(task_dir.name)
-            elif dockerfile.exists():
-                logger.warning(f"Task {task_dir.name} missing metadata.json")
-            elif metadata.exists():
-                logger.warning(f"Task {task_dir.name} missing Dockerfile")
+            if dockerfile.exists():
+                available.append(task_id)
+            else:
+                logger.warning(f"Task {task_id} missing Dockerfile")
 
         return sorted(available)
 

@@ -41,9 +41,9 @@ class GeneratorConfig:
     """Configuration for a task-specific generator."""
 
     task_id: str
-    cdp_url: str = "http://android-world:9224"
-    docker_network: str = "openhands-w8-rl"
-    android_container_name: str = "android-world"
+    cdp_url: str = "http://griddly-android-world:9224"
+    docker_network: str = "griddly-ray-w8-rl"
+    android_container_name: str = "griddly-android-world"
     max_turns: int = 30
     emulator_warmup_seconds: int = 60
     reward_weights: Optional[Dict[str, float]] = None
@@ -100,8 +100,8 @@ class GeneratorRegistry:
     def auto_register_from_tasks_dir(
         self,
         tasks_dir: Optional[str] = None,
-        cdp_url: str = "http://android-world:9224",
-        docker_network: str = "openhands-w8-rl",
+        cdp_url: str = "http://griddly-android-world:9224",
+        docker_network: str = "griddly-ray-w8-rl",
     ) -> int:
         """
         Auto-register generators from tasks/ directory.
@@ -279,8 +279,8 @@ class SWEBenchGeneratorActor:
 
 def create_generator_pool(
     task_ids: List[str],
-    cdp_url: str = "http://android-world:9224",
-    docker_network: str = "openhands-w8-rl",
+    cdp_url: str = "http://griddly-android-world:9224",
+    docker_network: str = "griddly-ray-w8-rl",
 ) -> Dict[str, "ray.actor.ActorHandle"]:
     """
     Create a pool of generator actors, one per task.

@@ -2,6 +2,11 @@
 
 **Date:** 2026-01-24
 
+**Current runtime note:** this is an architecture reference. For production
+commands, use `README.md`. Current compose service names are
+`griddly-ray-head`, `griddly-ray-worker`, `griddly-ray-worker-tinker`,
+`griddly-android-world`, and `griddly-clip-server`.
+
 This document specifies the third environment format (Tinker) that wraps EnvActor for token-based RL training with Tinker Cookbook.
 
 ---
@@ -11,12 +16,12 @@ This document specifies the third environment format (Tinker) that wraps EnvActo
 Add `w8_rl/tinker/` module that wraps EnvActor directly (like SkyRL and OpenEnv do) to be compatible with Tinker Cookbook's token-based RL training. This creates a third env format alongside "skyrl" and "openenv".
 
 **Key Architecture Insight:**
-- **Environment runs in Docker containers** - `ray-worker` runs the training script, `android-world` runs the emulator
+- **Environment runs in Docker containers** - `griddly-ray-worker` runs the training script, `griddly-android-world` runs the emulator
 - **Tinker handles training/sampling** (their GPUs) - `sample()`, `forward_backward()`, `optim_step()`
-- **Your script orchestrates from inside `ray-worker`** - sends tokens/losses to Tinker API
+- **Your script orchestrates from inside `griddly-ray-worker`** - sends tokens/losses to Tinker API
 
 **CRITICAL: Docker-Only Execution**
-- All Tinker scripts run inside `ray-worker` container (via `docker compose run`)
+- All Tinker scripts run inside `griddly-ray-worker` container (via `docker compose run`)
 - NEVER run `python scripts/run_design2code_tinker.py` directly on host
 - The shell script handles container orchestration automatically
 
@@ -525,14 +530,14 @@ else
     export DOCKER_GID=998
 fi
 
-docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head android-world
+docker compose -f docker-compose.ray.yml --profile standalone up -d griddly-ray-head griddly-android-world
 
 # Wait for CDP...
 
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
-  -e RAY_ADDRESS="${RAY_ADDRESS:-ray://ray-head:10001}" \
+  -e RAY_ADDRESS="${RAY_ADDRESS:-ray://griddly-ray-head:10001}" \
   -e TINKER_API_KEY="${TINKER_API_KEY}" \
-  ray-worker \
+  griddly-ray-worker \
   python scripts/run_design2code_tinker.py --instance-id "${INSTANCE_ID}" "$@"
 ```
 
@@ -554,7 +559,7 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm \
                               │ docker compose run
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  ray-worker CONTAINER                                            │
+│  griddly-ray-worker CONTAINER                                            │
 │  ┌─────────────────────────────────────────────────────────┐    │
 │  │ Training Script (scripts/run_design2code_tinker.py)      │    │
 │  │  - Orchestrates rollouts                                 │    │
@@ -594,7 +599,7 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm \
                               │ CDP (Chrome DevTools Protocol)
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  android-world CONTAINER                                         │
+│  griddly-android-world CONTAINER                                         │
 │  Android Emulator + WootzApp Browser                             │
 │  Renders task URL, provides ChromiumRL signals                  │
 └─────────────────────────────────────────────────────────────────┘
@@ -655,9 +660,9 @@ tinker = [
 ]
 ```
 
-### Docker Build: Installing Tinker in ray-worker
+### Docker Build: Installing Tinker in griddly-ray-worker
 
-The `tinker` dependency must be installed in the `ray-worker` container. Add to `Dockerfile.ray-worker`:
+The `tinker` dependency must be installed in the `griddly-ray-worker` container. Add to `Dockerfile.ray-worker`:
 
 ```dockerfile
 # Install tinker optional dependency
@@ -674,11 +679,11 @@ RUN uv pip install -e ".[tinker]"
 **Verification:**
 ```bash
 # Rebuild container with tinker
-docker compose -f docker-compose.ray.yml --profile standalone build ray-worker
+docker compose -f docker-compose.ray.yml --profile standalone build griddly-ray-worker
 
 # Verify tinker is installed
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
-  ray-worker python -c "import tinker; print('tinker OK')"
+  griddly-ray-worker python -c "import tinker; print('tinker OK')"
 ```
 
 ### Tinker API Compatibility
@@ -714,7 +719,7 @@ tests/tinker/
 export TINKER_API_KEY='your-api-key-from-tinker-console'
 
 # 1. Rebuild container with tinker
-docker compose -f docker-compose.ray.yml --profile standalone build ray-worker
+docker compose -f docker-compose.ray.yml --profile standalone build griddly-ray-worker
 
 # 2. Run with stub policy (verifies adapter works)
 ./scripts/run_design2code_tinker.sh design2code_0000 --policy stub
@@ -724,7 +729,7 @@ docker compose -f docker-compose.ray.yml --profile standalone build ray-worker
 
 # 4. Run unit tests
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
-  ray-worker pytest tests/tinker/ -v
+  griddly-ray-worker pytest tests/tinker/ -v
 
 # 5. Verify output files
 cat output/tinker_results.jsonl | jq '.reward'
@@ -746,7 +751,7 @@ cat output/tinker_results.jsonl | jq '.reward'
 
 6. **Direct EnvActor Wrapping**: Like SkyRL/OpenEnv, no intermediate layers. Use `EnvActor` (Ray actor), NOT `EnvActorBase`.
 
-7. **Docker-Only Execution**: All scripts run inside `ray-worker` container. Never on host.
+7. **Docker-Only Execution**: All scripts run inside `griddly-ray-worker` container. Never on host.
 
 8. **Unique Actor Names**: Include UUID in actor names to avoid collisions in GRPO groups.
 
@@ -768,17 +773,17 @@ cat output/tinker_results.jsonl | jq '.reward'
 # Set API key on HOST (will be passed to container)
 export TINKER_API_KEY="your-api-key-from-tinker-console"
 
-# Build the ray-worker container with tinker dependency
-docker compose -f docker-compose.ray.yml --profile standalone build ray-worker
+# Build the griddly-ray-worker container with tinker dependency
+docker compose -f docker-compose.ray.yml --profile standalone build griddly-ray-worker
 ```
 
 ### Step 0.2: Run Tinker Examples Inside Container
 
 ```bash
-# Start an interactive shell in ray-worker
+# Start an interactive shell in griddly-ray-worker
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
   -e TINKER_API_KEY="${TINKER_API_KEY}" \
-  ray-worker bash
+  griddly-ray-worker bash
 
 # Inside container: clone and test cookbook
 git clone https://github.com/thinking-machines-lab/tinker-cookbook.git /tmp/tinker-cookbook
@@ -962,12 +967,12 @@ def test_await_ray_has_timeout():
     assert "wait_for" in source
 ```
 
-## Lint 6: Task Container Separate from android-world
+## Lint 6: Task Container Separate from griddly-android-world
 
 ```python
 # tests/lint/test_tinker_architecture_docs.py
 def test_task_container_separate_in_docs():
-    """Architecture docs must show task container separate from android-world."""
+    """Architecture docs must show task container separate from griddly-android-world."""
     source = Path("TINKER.md").read_text()
     assert "task-{instance_id}" in source or "spawned by EnvActor" in source
 ```
@@ -980,14 +985,14 @@ def test_task_container_separate_in_docs():
 
 ```bash
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
-  ray-worker pytest tests/tinker/test_types.py tests/tinker/test_renderer.py -v
+  griddly-ray-worker pytest tests/tinker/test_types.py tests/tinker/test_renderer.py -v
 ```
 
 ## Level 2: Lint Tests (Static Analysis)
 
 ```bash
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
-  ray-worker pytest tests/lint/test_tinker_*.py -v
+  griddly-ray-worker pytest tests/lint/test_tinker_*.py -v
 ```
 
 ## Level 3: Integration Tests (Docker Stack Required)
@@ -996,7 +1001,7 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm \
 ./scripts/run_design2code_tinker.sh --dry-run
 
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
-  ray-worker pytest tests/tinker/test_integration.py -v -m integration
+  griddly-ray-worker pytest tests/tinker/test_integration.py -v -m integration
 ```
 
 ## Level 4: Tinker API Tests (API Key Required)
@@ -1005,7 +1010,7 @@ docker compose -f docker-compose.ray.yml --profile standalone run --rm \
 export TINKER_API_KEY='your-api-key'
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
   -e TINKER_API_KEY="${TINKER_API_KEY}" \
-  ray-worker pytest tests/tinker/test_tinker_api.py -v -m tinker
+  griddly-ray-worker pytest tests/tinker/test_tinker_api.py -v -m tinker
 ```
 
 ## Level 5: End-to-End Training (Full Stack)

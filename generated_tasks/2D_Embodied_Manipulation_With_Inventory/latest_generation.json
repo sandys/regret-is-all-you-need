@@ -1,0 +1,106 @@
+{
+  "created_at": 1779051654,
+  "base_task_id": "2D Embodied Manipulation With Inventory",
+  "target_accepted": 2,
+  "accepted": [
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/ai_20260517_225942_195665912_001",
+      "task_dir": "tasks/2D_Embodied_Manipulation_With_Inventory/ai_20260517_225942_195665912_001",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nw....o....b..w\nw..p........lw\nw............w\nw.w..........w\nw..A.....t...w\nw...........kw\nw..w.........w\nw........m...w\nw............w\nwwwwwwwwwwwwww"
+    },
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/ai_20260517_230004_469044900_001",
+      "task_dir": "tasks/2D_Embodied_Manipulation_With_Inventory/ai_20260517_230004_469044900_001",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nwA.....p...b.w\nw............w\nw............w\nw..o.........w\nw............w\nw....t.......w\nw............w\nw............w\nw............w\nwwwwwwwwwwwwww"
+    }
+  ],
+  "rejected": [
+    {
+      "name": "Kitchen Strategy 2",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nw..t.....b..ow\nw...w...w...lw\nw...A.p....k.w\nw...w...w....w\nw.............w\nw......m......w\nw...s.........w\nw.........w...w\nw.............w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 6 has width 15 but expected 14",
+        "Row 7 has width 15 but expected 14",
+        "Row 8 has width 15 but expected 14",
+        "Row 9 has width 15 but expected 14",
+        "Row 10 has width 15 but expected 14"
+      ]
+    },
+    {
+      "name": "Pasta Prep Challenge",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nwAb...p..bo..w\nw....w....w..w\nw.............w\nw...t.......ow\nw.............w\nw...k......l..w\nw.............w\nw.............w\nw.............w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 4 has width 15 but expected 14",
+        "Row 6 has width 15 but expected 14",
+        "Row 7 has width 15 but expected 14",
+        "Row 8 has width 15 but expected 14",
+        "Row 9 has width 15 but expected 14",
+        "Row 10 has width 15 but expected 14"
+      ]
+    },
+    {
+      "name": "Kitchen Maze",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nwA.w..tw..b..w\nwlw..w..w..w.w\nw..p..w..o...w\nw...w..w...k.w\nw..w....w....w\nw...w..w......w\nw.b....w..t..w\nw..o...w...l.w\nw.............w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 7 has width 15 but expected 14",
+        "Row 10 has width 15 but expected 14"
+      ]
+    },
+    {
+      "name": "Ingredient Collection",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nw.....b..p...w\nw..w.....w..ow\nw.A...k.....tw\nw..w.....w..lw\nw...t........w\nw..w.....w..ow\nw.......b....w\nw.p.........lw\nw.............w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 10 has width 15 but expected 14"
+      ]
+    },
+    {
+      "name": "Pasta Prep",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nwA...p.....t.w\nw.............w\nw....b........w\nw..o..........w\nw.............w\nw.....w.......w\nw.............w\nw........p....w\nw...........m.w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 3 has width 15 but expected 14",
+        "Row 4 has width 15 but expected 14",
+        "Row 5 has width 15 but expected 14",
+        "Row 6 has width 15 but expected 14",
+        "Row 7 has width 15 but expected 14",
+        "Row 8 has width 15 but expected 14",
+        "Row 9 has width 15 but expected 14",
+        "Row 10 has width 15 but expected 14"
+      ]
+    },
+    {
+      "name": "Tomato Sauce Mix",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nw...o...w..p.w\nw..b...w...t.w\nw....w.......w\nw.w...........w\nw.w....A......w\nw.w...........w\nw......p......w\nw.............w\nw...........m.w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 5 has width 15 but expected 14",
+        "Row 6 has width 15 but expected 14",
+        "Row 7 has width 15 but expected 14",
+        "Row 8 has width 15 but expected 14",
+        "Row 9 has width 15 but expected 14",
+        "Row 10 has width 15 but expected 14"
+      ]
+    },
+    {
+      "name": "Kitchen Rush",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nw..p....b...ow\nw.............w\nw.w...wA......w\nw......w......w\nw......w..t...w\nw......w......w\nw.............w\nw..p..........w\nw..........m..w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 3 has width 15 but expected 14",
+        "Row 4 has width 15 but expected 14",
+        "Row 5 has width 15 but expected 14",
+        "Row 6 has width 15 but expected 14",
+        "Row 7 has width 15 but expected 14",
+        "Row 8 has width 15 but expected 14",
+        "Row 9 has width 15 but expected 14",
+        "Row 10 has width 15 but expected 14"
+      ]
+    }
+  ]
+}

@@ -8,7 +8,7 @@ All commands run inside Docker containers. Use the provided scripts.
 :::note
 
 Tinker training performs real gradient updates using GRPO-style group rollouts.
-All training runs inside `ray-worker` and uses EnvActor + emulator rewards.
+All training runs inside `griddly-ray-worker-tinker` and use EnvActor + emulator rewards.
 
 ## 1) Quick sanity run
 

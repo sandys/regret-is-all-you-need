@@ -1,0 +1,9 @@
+{
+  "task_id": "2D_Embodied_Manipulation_With_Inventory/ai_20260517_230004_469044900_001",
+  "task_name": "ai_20260517_230004_469044900_001",
+  "source": "openai",
+  "name": "Simple Boiling",
+  "description": "Collect pasta and boil it using boiling water. Tomato and tuna are present.",
+  "board": "wwwwwwwwwwwwww\nwA.....p...b.w\nw............w\nw............w\nw..o.........w\nw............w\nw....t.......w\nw............w\nw............w\nw............w\nwwwwwwwwwwwwww",
+  "created_at": 1779051604
+}

@@ -2,7 +2,7 @@
 Intelligent YAML-based action parser for Griddly games.
 
 Analyzes game YAML to determine the correct control scheme:
-- Cardinal movement (WASD) for grid-based games (Sokoban, Bait, Cook Me Pasta)
+- Cardinal movement (WASD) for grid-based games (Sokoban, Bait, 2D Embodied Manipulation With Inventory)
 - Forward/Rotate (W=forward, A=rotate left, D=rotate right) for oriented games (Zelda)
 """
 
@@ -96,7 +96,7 @@ class GriddlyActionParser:
                 logger.info(f"Detected CARDINAL scheme for {action_name}")
                 return
         
-        # Default to cardinal if no explicit inputs (Sokoban, Bait, Cook Me Pasta)
+        # Default to cardinal if no explicit inputs (Sokoban, Bait, 2D Embodied Manipulation With Inventory)
         if not self.action_scheme:
             self.action_scheme = GriddlyActionScheme.CARDINAL
             self.action_map = {

@@ -25,7 +25,7 @@ RUN pip install --no-cache-dir -e .
 
 # Environment variables
 ENV W8RL_CDP_URL=http://localhost:9224
-ENV W8RL_DOCKER_NETWORK=ray-w8-rl
+ENV W8RL_DOCKER_NETWORK=griddly-ray-w8-rl
 ENV W8RL_MAX_TURNS=30
 ENV W8RL_DATASET=verified
 

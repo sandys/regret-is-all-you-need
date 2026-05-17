@@ -14,6 +14,13 @@ cd "$PROJECT_DIR"
 COMPOSE_FILE="docker-compose.ray.yml"
 PROFILE="standalone"
 
+if [[ -f .env ]]; then
+    set -a
+    # shellcheck disable=SC1091
+    . ./.env
+    set +a
+fi
+
 export HOST_CDP_PORT="${HOST_CDP_PORT:-9224}"
 export HOST_APPIUM_PORT="${HOST_APPIUM_PORT:-4723}"
 export HOST_ANDROID_CONSOLE_PORT="${HOST_ANDROID_CONSOLE_PORT:-5554}"
@@ -36,8 +43,7 @@ Commands:
   doctor      Run preflight checks against the configured CDP port.
   help        Show this help.
 
-Common port override:
-  HOST_CDP_PORT=49224 HOST_VNC_PORT=6081 HOST_RAY_DASHBOARD_PORT=8275 ./scripts/griddly_runtime.sh start
+Configure host ports in .env, then run this script without inline variables.
 
 Visible URLs:
   noVNC:         http://localhost:${HOST_VNC_PORT}
@@ -65,18 +71,8 @@ EOF
     fi
 }
 
-load_env() {
-    if [[ -f .env ]]; then
-        set -a
-        # shellcheck disable=SC1091
-        . ./.env
-        set +a
-    fi
-}
-
 start_runtime() {
     check_docker
-    load_env
     export WEB_VNC="${WEB_VNC:-true}"
     echo "[INFO] Starting Griddly runtime..."
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" up -d --force-recreate \
@@ -113,7 +109,7 @@ logs_runtime() {
 }
 
 doctor_runtime() {
-    "$SCRIPT_DIR/griddly_doctor.sh" --check-cdp --cdp-url "http://localhost:${HOST_CDP_PORT}"
+    "$SCRIPT_DIR/griddly_doctor.sh" --check-cdp
 }
 
 command="${1:-help}"

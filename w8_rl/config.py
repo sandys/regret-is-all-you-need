@@ -76,9 +76,9 @@ class CDPConfig:
 class DockerConfig:
     """Configuration for Docker containers."""
 
-    network: str = "ray-w8-rl"
+    network: str = "griddly-ray-w8-rl"
     image_prefix: str = "w8-rl-task"
-    android_container: str = "android-world"
+    android_container: str = "griddly-android-world"
 
 
 @dataclass

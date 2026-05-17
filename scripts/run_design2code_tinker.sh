@@ -134,13 +134,13 @@ docker compose -f docker-compose.ray.yml --profile standalone build
 
 # Start required services
 log_info "Starting Ray head and Android emulator..."
-docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head android-world
+docker compose -f docker-compose.ray.yml --profile standalone up -d griddly-ray-head griddly-android-world
 
 # Wait for Ray head to be ready
 log_info "Waiting for Ray head..."
 MAX_WAIT=60
 WAITED=0
-while ! docker compose -f docker-compose.ray.yml exec -T ray-head ray status >/dev/null 2>&1; do
+while ! docker compose -f docker-compose.ray.yml exec -T griddly-ray-head ray status >/dev/null 2>&1; do
     sleep 1
     WAITED=$((WAITED + 1))
     if [ $WAITED -ge $MAX_WAIT ]; then
@@ -154,7 +154,7 @@ log_info "Ray head ready"
 log_info "Waiting for CDP connection..."
 MAX_WAIT=120
 WAITED=0
-while ! curl -s http://localhost:9224/json/version >/dev/null 2>&1; do
+while ! curl -s "http://localhost:${HOST_CDP_PORT:-9224}/json/version" >/dev/null 2>&1; do
     sleep 2
     WAITED=$((WAITED + 2))
     if [ $WAITED -ge $MAX_WAIT ]; then
@@ -164,17 +164,17 @@ while ! curl -s http://localhost:9224/json/version >/dev/null 2>&1; do
 done
 log_info "CDP ready"
 
-# Run the Python script inside ray-worker container
+# Run the Python script inside the griddly-ray-worker-tinker container.
 log_info "Running Tinker training..."
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
-    -e RAY_ADDRESS="${RAY_ADDRESS:-ray://ray-head:10001}" \
+    -e RAY_ADDRESS="${RAY_ADDRESS:-ray://griddly-ray-head:10001}" \
     -e TINKER_API_KEY="${TINKER_API_KEY}" \
-    -e CDP_URL="${CDP_URL:-ws://android-world:9224}" \
-    -e ADB_HOST="${ADB_HOST:-container:android-world}" \
+    -e CDP_URL="${CDP_URL:-http://griddly-android-world:9224}" \
+    -e ADB_HOST="${ADB_HOST:-griddly-android-world:5555}" \
     -e W8RL_TINKER_RAY_TIMEOUT_S="${W8RL_TINKER_RAY_TIMEOUT_S:-900}" \
     -e W8RL_D2C_GROUND_TRUTH="${W8RL_D2C_GROUND_TRUTH:-0}" \
     -e W8RL_D2C_INLINE_IMAGES="${W8RL_D2C_INLINE_IMAGES:-0}" \
-    ray-worker-tinker \
+    griddly-ray-worker-tinker \
     python scripts/run_design2code_tinker.py \
         ${INSTANCE_ID:+--instance-id "${INSTANCE_ID}"} \
         "${EXTRA_ARGS[@]}"

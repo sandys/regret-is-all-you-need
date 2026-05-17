@@ -2,29 +2,29 @@
 
 Local operator skills for this repository.
 
-The active Griddly/CookMePasta skill is:
+The canonical Griddly/2D Embodied Manipulation With Inventory skill lives in the portable Agent Skills
+workspace path:
 
 ```text
-skills/griddly-cookmepasta/SKILL.md
+.agents/skills/griddly-2d-embodied-inventory/SKILL.md
 ```
 
-This folder follows the reference layout from
-`/data/kritagya/lastest_zip/SWE_RL/skills/w8-rl`, but the content is specific
-to this project: generated CookMePasta levels, browser CDP validation, browser
-oracle scoring, Gemini policy evaluation, and learnability ranking.
+This `skills/` directory keeps a legacy symlink only:
 
-## Files
+```text
+skills/griddly-2d-embodied-inventory -> ../.agents/skills/griddly-2d-embodied-inventory
+```
 
-| File | Role |
-|------|------|
-| `griddly-cookmepasta/SKILL.md` | Fast operator entrypoint and rules |
-| `griddly-cookmepasta/README.md` | Human-facing navigation and quick explanation |
-| `griddly-cookmepasta/docs-guide.md` | Explanation of each Markdown file and when to use it |
-| `griddly-cookmepasta/architecture.md` | Components and data flow |
-| `griddly-cookmepasta/level-generation.md` | OpenAI and human level generation rules |
-| `griddly-cookmepasta/task-format.md` | Task folder, YAML, metadata, and manifests |
-| `griddly-cookmepasta/browser-oracle-and-rewards.md` | Browser CDP oracle, replay, reward, and learnability |
-| `griddly-cookmepasta/workflows.md` | Build, run, validate, score, and inspect recipes |
-| `griddly-cookmepasta/troubleshooting.md` | Debugging playbook |
+Do not create copies of the skill in tool-specific folders. Use symlinks so
+updates are made in one place.
 
-Keep `SKILL.md` compact. Put detailed explanations in the reference files.
+## Discovery Symlinks
+
+```text
+.claude/skills/griddly-2d-embodied-inventory -> ../../.agents/skills/griddly-2d-embodied-inventory
+.gemini/skills/griddly-2d-embodied-inventory -> ../../.agents/skills/griddly-2d-embodied-inventory
+skills/griddly-2d-embodied-inventory -> ../.agents/skills/griddly-2d-embodied-inventory
+```
+
+Codex and Gemini discover `.agents/skills` directly. Claude Code discovers the
+`.claude/skills` symlink.

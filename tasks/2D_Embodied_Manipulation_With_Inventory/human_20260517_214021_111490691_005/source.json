@@ -1,0 +1,9 @@
+{
+  "task_id": "2D_Embodied_Manipulation_With_Inventory/human_20260517_214021_111490691_005",
+  "task_name": "human_20260517_214021_111490691_005",
+  "source": "human",
+  "name": "human_seed_level_005",
+  "description": "Human-created seed level 5 from the base 2D Embodied Manipulation With Inventory YAML.",
+  "board": "wwwwwwwwwwwwww\nw..lA........w\nw..wwwwww.woww\nw..t.........w\nw..wwwwwwww..w\nw..w....k.w..w\nw..w..p...w..w\nw..w...wwww..w\nw..w...b.....w\nw..w.....w...w\nwwwwwwwwwwwwww",
+  "created_at": 1779046821
+}

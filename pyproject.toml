@@ -115,11 +115,11 @@ w8-rl = "w8_rl.openhands.cli:main"
 w8-rl-build = "w8_rl.tasks.docker_builder:main"
 w8-rl-prepare-data = "w8_rl.skyrl.data.parquet_converter:main"
 nodemanager = "w8_rl.nodemanager.cli:main"
-cookmepasta-levels = "w8_rl.griddly.cookmepasta_cli:main"
-cookmepasta-openai-levels = "w8_rl.griddly.cookmepasta_cli:create_openai_levels"
-cookmepasta-human-level = "w8_rl.griddly.cookmepasta_cli:create_human_level"
-cookmepasta-validate-level = "w8_rl.griddly.cookmepasta_cli:validate_generated_level"
-cookmepasta-score-levels = "w8_rl.griddly.cookmepasta_cli:evaluate_generated_levels"
+embodied-inventory-levels = "w8_rl.griddly.embodied_inventory_cli:main"
+embodied-inventory-openai-levels = "w8_rl.griddly.embodied_inventory_cli:create_openai_levels"
+embodied-inventory-human-level = "w8_rl.griddly.embodied_inventory_cli:create_human_level"
+embodied-inventory-validate-level = "w8_rl.griddly.embodied_inventory_cli:validate_generated_level"
+embodied-inventory-score-levels = "w8_rl.griddly.embodied_inventory_cli:evaluate_generated_levels"
 
 [tool.setuptools.packages.find]
 where = ["."]

@@ -1,8 +1,0 @@
-{
-  "task_id": "cookmepasta_openai_20260517_110102_002_locked_ingredient_mix",
-  "source": "openai",
-  "name": "Locked Ingredient Mix",
-  "description": "Find the key to unlock the lock, then cook and combine ingredients to serve pasta.",
-  "board": "wwwwwwwwwwwwww\nwA...p...b...w\nw.w.w.l.w.k..w\nw..o...t....bw\nw.w.w.w.w.w..w\nw.....p....o.w\nwwwwwwwwwwwwww",
-  "created_at": 1779008462
-}

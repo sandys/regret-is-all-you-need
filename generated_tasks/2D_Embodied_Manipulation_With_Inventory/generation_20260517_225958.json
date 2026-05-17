@@ -1,0 +1,50 @@
+{
+  "created_at": 1779051598,
+  "base_task_id": "2D Embodied Manipulation With Inventory",
+  "accepted": [],
+  "rejected": [
+    {
+      "name": "Pasta Prep",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nwA...p.....t.w\nw.............w\nw....b........w\nw..o..........w\nw.............w\nw.....w.......w\nw.............w\nw........p....w\nw...........m.w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 3 has width 15 but expected 14",
+        "Row 4 has width 15 but expected 14",
+        "Row 5 has width 15 but expected 14",
+        "Row 6 has width 15 but expected 14",
+        "Row 7 has width 15 but expected 14",
+        "Row 8 has width 15 but expected 14",
+        "Row 9 has width 15 but expected 14",
+        "Row 10 has width 15 but expected 14"
+      ]
+    },
+    {
+      "name": "Tomato Sauce Mix",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nw...o...w..p.w\nw..b...w...t.w\nw....w.......w\nw.w...........w\nw.w....A......w\nw.w...........w\nw......p......w\nw.............w\nw...........m.w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 5 has width 15 but expected 14",
+        "Row 6 has width 15 but expected 14",
+        "Row 7 has width 15 but expected 14",
+        "Row 8 has width 15 but expected 14",
+        "Row 9 has width 15 but expected 14",
+        "Row 10 has width 15 but expected 14"
+      ]
+    },
+    {
+      "name": "Kitchen Rush",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nw..p....b...ow\nw.............w\nw.w...wA......w\nw......w......w\nw......w..t...w\nw......w......w\nw.............w\nw..p..........w\nw..........m..w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 3 has width 15 but expected 14",
+        "Row 4 has width 15 but expected 14",
+        "Row 5 has width 15 but expected 14",
+        "Row 6 has width 15 but expected 14",
+        "Row 7 has width 15 but expected 14",
+        "Row 8 has width 15 but expected 14",
+        "Row 9 has width 15 but expected 14",
+        "Row 10 has width 15 but expected 14"
+      ]
+    }
+  ]
+}

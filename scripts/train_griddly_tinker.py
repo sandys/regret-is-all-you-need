@@ -36,6 +36,61 @@ logging.basicConfig(
 )
 logger = logging.getLogger("GriddlyUniversalTrainer")
 
+
+def load_regret_task_order(regret_task_set: str) -> List[str]:
+    """Load trainable task IDs from a regret_scores.json file, preserving file order."""
+    path = Path(regret_task_set)
+    if not path.exists():
+        raise FileNotFoundError(f"Regret task set not found: {path}")
+
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        raise ValueError(f"Regret task set must contain a top-level results list: {path}")
+
+    task_ids: List[str] = []
+    skipped = 0
+    for item in data["results"]:
+        if not isinstance(item, dict):
+            skipped += 1
+            continue
+        task_id = item.get("task_id")
+        if not task_id:
+            skipped += 1
+            continue
+        if item.get("discarded") or item.get("learnability") is None:
+            skipped += 1
+            continue
+        task_ids.append(str(task_id))
+
+    if skipped:
+        logger.info(f"Skipped {skipped} non-trainable regret task-set row(s)")
+    if not task_ids:
+        raise ValueError(f"No trainable task IDs found in regret task set: {path}")
+    return task_ids
+
+
+def select_tasks_in_order(
+    tasks: List[Dict[str, Any]],
+    ordered_task_ids: List[str],
+) -> tuple[List[Dict[str, Any]], List[str]]:
+    """Select loaded tasks in the exact order requested by a task ID list."""
+    by_id: Dict[str, Dict[str, Any]] = {}
+    for task in tasks:
+        for key in (task.get("instance_id"), task.get("task_id")):
+            if key:
+                by_id[str(key)] = task
+
+    selected: List[Dict[str, Any]] = []
+    missing: List[str] = []
+    for task_id in ordered_task_ids:
+        task = by_id.get(task_id)
+        if task is None:
+            missing.append(task_id)
+            continue
+        selected.append(task)
+    return selected, missing
+
+
 def parse_args() -> argparse.Namespace:
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(
@@ -60,6 +115,15 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=None,
         help="Max number of tasks to use",
+    )
+    parser.add_argument(
+        "--regret-task-set",
+        type=str,
+        default=None,
+        help=(
+            "Path to regret_score/<model>/regret_scores.json. "
+            "Trainable tasks are loaded from its results list in file order."
+        ),
     )
 
     # Model configuration
@@ -374,8 +438,31 @@ async def run_training(args: argparse.Namespace) -> None:
         service = tinker.ServiceClient(api_key=os.environ.get("TINKER_API_KEY"))
         training_client = TinkerTrainingClient(service, args.model, lora_rank=args.lora_rank)
 
+    if args.regret_task_set and args.task_id:
+        raise ValueError("Use either --task-id or --regret-task-set, not both")
+    if args.regret_task_set and args.curriculum != "none":
+        raise ValueError("--regret-task-set requires --curriculum none so JSON order is preserved")
+
     # Load All Enriched Tasks
     tasks = load_griddly_tasks(args.task_dir, limit=args.limit)
+
+    regret_task_order: List[str] = []
+    if args.regret_task_set:
+        regret_task_order = load_regret_task_order(args.regret_task_set)
+        tasks, missing = select_tasks_in_order(tasks, regret_task_order)
+        logger.info(
+            "Loaded regret task set: path=%s trainable_rows=%d matched_tasks=%d",
+            args.regret_task_set,
+            len(regret_task_order),
+            len(tasks),
+        )
+        if missing:
+            logger.warning(
+                "Regret task set references %d task(s) not found under %s: %s",
+                len(missing),
+                args.task_dir,
+                missing[:10],
+            )
     
     # Filter by task_id if provided
     if args.task_id:
@@ -392,6 +479,23 @@ async def run_training(args: argparse.Namespace) -> None:
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     metrics_file = output_dir / "metrics.jsonl"
+    if args.regret_task_set:
+        task_order_file = output_dir / "regret_task_order.json"
+        with open(task_order_file, "w") as f:
+            json.dump(
+                {
+                    "regret_task_set": args.regret_task_set,
+                    "task_count": len(tasks),
+                    "task_ids": [
+                        task.get("instance_id", task.get("task_id", "unknown"))
+                        for task in tasks
+                    ],
+                },
+                f,
+                indent=2,
+            )
+            f.write("\n")
+        logger.info(f"Saved regret task training order to {task_order_file}")
     
     # Curriculum mode or standard training
     if args.curriculum != "none":
@@ -492,6 +596,8 @@ async def run_training(args: argparse.Namespace) -> None:
             group_size=args.group_size,
             batch_size=args.groups_per_batch,
             max_tokens=args.max_tokens,
+            shuffle=False if args.regret_task_set else True,
+            weighted_sampling=False if args.regret_task_set else True,
         )
         
         for step in range(args.num_steps):

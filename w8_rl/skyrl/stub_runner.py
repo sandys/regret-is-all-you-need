@@ -769,7 +769,7 @@ def main():
     if not ray.is_initialized():
         ray_address = os.getenv("RAY_ADDRESS")
         if ray_address:
-            # Explicit address from environment (e.g., "ray-head:6379")
+            # Explicit address from environment (e.g., "griddly-ray-head:6379")
             ray.init(address=ray_address, ignore_reinit_error=True)
             logger.info(f"Connected to Ray at {ray_address}: {ray.cluster_resources()}")
         else:

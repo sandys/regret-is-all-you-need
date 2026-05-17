@@ -18,10 +18,10 @@ class NodeManagerConfig:
 
     # Docker settings
     docker_socket: str = "/var/run/docker.sock"
-    docker_network: str = "ray-w8-rl"
+    docker_network: str = "griddly-ray-w8-rl"
 
     # Ray settings
-    ray_head_address: str = "ray-head:6379"
+    ray_head_address: str = "griddly-ray-head:6379"
 
     # Worker settings
     max_workers: int = 10
@@ -46,8 +46,8 @@ class NodeManagerConfig:
             host=os.getenv("NODEMANAGER_HOST", "0.0.0.0"),
             port=int(os.getenv("NODEMANAGER_PORT", "8300")),
             docker_socket=os.getenv("DOCKER_SOCKET", "/var/run/docker.sock"),
-            docker_network=os.getenv("DOCKER_NETWORK", "ray-w8-rl"),
-            ray_head_address=os.getenv("RAY_HEAD_ADDRESS", "ray-head:6379"),
+            docker_network=os.getenv("DOCKER_NETWORK", "griddly-ray-w8-rl"),
+            ray_head_address=os.getenv("RAY_HEAD_ADDRESS", "griddly-ray-head:6379"),
             max_workers=int(os.getenv("MAX_WORKERS", "10")),
             max_concurrent_pulls=int(os.getenv("MAX_CONCURRENT_PULLS", "2")),
             worker_idle_timeout_s=int(os.getenv("WORKER_IDLE_TIMEOUT", "300")),

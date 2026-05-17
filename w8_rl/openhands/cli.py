@@ -277,9 +277,9 @@ def evaluate(
     logger.info(f"Output: {output}")
 
     # Get settings from environment if not provided
-    cdp_url = cdp_url or os.environ.get("CDP_URL", "http://android-world:9224")
-    android_container = android_container or os.environ.get("ANDROID_CONTAINER", "android-world")
-    docker_network = docker_network or os.environ.get("DOCKER_NETWORK", "openhands-w8-rl")
+    cdp_url = cdp_url or os.environ.get("CDP_URL", "http://griddly-android-world:9224")
+    android_container = android_container or os.environ.get("ANDROID_CONTAINER", "griddly-android-world")
+    docker_network = docker_network or os.environ.get("DOCKER_NETWORK", "griddly-ray-w8-rl")
 
     logger.info(f"CDP URL: {cdp_url}")
     logger.info(f"Android Container: {android_container}")
@@ -502,7 +502,7 @@ def validate_setup():
 
     # Check Android emulator
     print("\n[2/5] Checking Android emulator...")
-    android_container = os.environ.get("ANDROID_CONTAINER", "android-world")
+    android_container = os.environ.get("ANDROID_CONTAINER", "griddly-android-world")
     try:
         container = client.containers.get(android_container)
         print(f"  OK: {android_container} is {container.status}")
@@ -787,8 +787,8 @@ def _check_docker_environment():
     if not Path("/.dockerenv").exists():
         errors.append(
             "NOT RUNNING IN DOCKER CONTAINER.\n"
-            "  This command must run inside the ray-worker container.\n"
-            "  Use: docker compose -f docker-compose.ray.yml --profile standalone run ray-worker w8-rl execute ..."
+            "  This command must run inside the griddly-ray-worker container.\n"
+            "  Use: docker compose -f docker-compose.ray.yml --profile standalone run griddly-ray-worker w8-rl execute ..."
         )
 
     # 2. Check Docker socket access
@@ -906,14 +906,14 @@ def execute(
     """
     Execute tasks from task directories (source-agnostic).
 
-    IMPORTANT: This command must run inside the ray-worker Docker container.
+    IMPORTANT: This command must run inside the griddly-ray-worker Docker container.
 
     Usage:
         # Start the stack first
-        docker compose -f docker-compose.ray.yml --profile standalone up -d android-world
+        docker compose -f docker-compose.ray.yml --profile standalone up -d griddly-android-world
 
         # Then run tasks
-        docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \\
+        docker compose -f docker-compose.ray.yml --profile standalone run griddly-ray-worker \\
             w8-rl execute --task django__django-10097
 
     Examples:
@@ -926,9 +926,9 @@ def execute(
     from w8_rl.tasks.executor import TaskExecutor
 
     # Get environment settings
-    cdp_url = os.environ.get("CDP_URL", "http://android-world:9224")
-    android_container = os.environ.get("ANDROID_CONTAINER", "android-world")
-    docker_network = os.environ.get("DOCKER_NETWORK", "ray-w8-rl")
+    cdp_url = os.environ.get("CDP_URL", "http://griddly-android-world:9224")
+    android_container = os.environ.get("ANDROID_CONTAINER", "griddly-android-world")
+    docker_network = os.environ.get("DOCKER_NETWORK", "griddly-ray-w8-rl")
     tasks_dir = os.environ.get("W8_RL_TASKS_DIR")
 
     executor = TaskExecutor(
@@ -1056,7 +1056,7 @@ def execute(
             print(f"FATAL: {android_msg}")
             print("\nTo start the Android emulator:")
             print(
-                "  docker compose -f docker-compose.ray.yml --profile standalone up -d android-world"
+                "  docker compose -f docker-compose.ray.yml --profile standalone up -d griddly-android-world"
             )
             print("\nOr use --skip-visual to skip visual rewards")
             sys.exit(1)

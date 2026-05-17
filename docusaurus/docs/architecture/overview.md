@@ -16,21 +16,21 @@ W8-RL is built around Ray actors and a real emulator browser.
 - **InferenceRouter**: batches observations for model inference (Ray rollout path)
 - **PolicyBackend**: Gemini or local policy backend
 - **Task containers**: per-task Docker containers (Design2Code / SWE-bench)
-- **android-world**: emulator + WootzApp browser
+- **griddly-android-world**: emulator + WootzApp browser
 
 ## Deployment layout (Docker)
 
 ```text
-ray-head
+griddly-ray-head
   - Ray cluster coordinator
   - Ray Serve (OpenEnv server)
 
-ray-worker
+griddly-ray-worker
   - SkyRL + OpenHands client
   - Tinker training
   - Task execution scripts
 
-android-world
+griddly-android-world
   - Android emulator
   - WootzApp browser with ChromiumRL
 
@@ -44,4 +44,3 @@ All execution happens inside Docker containers.
 - Read the Architecture overview: [Architecture Overview](../architecture/overview)
 - Run a Design2Code task: [Design2Code Runs](../guides/design2code)
 - Review troubleshooting: [Troubleshooting](../operations/troubleshooting)
-

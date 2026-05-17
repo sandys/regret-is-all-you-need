@@ -72,8 +72,8 @@ class SWEBenchGenerator:
         self,
         max_turns: int = 30,
         cdp_url: str = "http://localhost:9224",
-        docker_network: str = "ray-w8-rl",
-        android_container_name: str = "android-world",
+        docker_network: str = "griddly-ray-w8-rl",
+        android_container_name: str = "griddly-android-world",
         reward_weights: Optional[Dict[str, float]] = None,
         restart_emulator: bool = True,
         emulator_warmup_seconds: int = 60,
@@ -278,8 +278,8 @@ class SWEBenchGenerator:
 def create_ray_generator_actor(
     max_turns: int = 30,
     cdp_url: str = "http://localhost:9224",
-    docker_network: str = "ray-w8-rl",
-    android_container_name: str = "android-world",
+    docker_network: str = "griddly-ray-w8-rl",
+    android_container_name: str = "griddly-android-world",
     reward_weights: Optional[Dict[str, float]] = None,
 ):
     """

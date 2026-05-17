@@ -27,7 +27,7 @@ class TinkerConfig:
     batch_size: int = 8  # Number of tasks per batch
 
     # Ray configuration
-    ray_address: Optional[str] = None  # e.g., "ray://ray-head:10001"
+    ray_address: Optional[str] = None  # e.g., "ray://griddly-ray-head:10001"
     ray_timeout_s: float = 300.0  # Timeout for Ray calls (5 minutes)
 
     # Environment configuration

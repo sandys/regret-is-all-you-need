@@ -2,7 +2,7 @@
 """
 Run Design2Code tasks with Tinker RL training.
 
-This script runs INSIDE the ray-worker container, not on the host.
+This script runs INSIDE the griddly-ray-worker-tinker container, not on the host.
 Use scripts/run_design2code_tinker.sh to start it properly.
 
 Usage (inside container):

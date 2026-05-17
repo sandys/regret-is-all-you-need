@@ -15,7 +15,7 @@ cd "$PROJECT_DIR"
 REQUIRE_OPENAI=0
 REQUIRE_TINKER=0
 CHECK_CDP=0
-CDP_URL="http://localhost:${HOST_CDP_PORT:-9224}"
+CDP_URL=""
 
 usage() {
     cat <<'EOF'
@@ -25,14 +25,12 @@ Options:
   --require-openai       Fail if OPENAI_API_KEY is missing.
   --require-tinker       Fail if TINKER_API_KEY is missing.
   --check-cdp            Verify a running WootzApp CDP endpoint.
-  --cdp-url URL          CDP HTTP URL for --check-cdp.
-                         Default: http://localhost:${HOST_CDP_PORT:-9224}
   -h, --help             Show this help.
 
 Examples:
   ./scripts/griddly_doctor.sh
   ./scripts/griddly_doctor.sh --require-openai
-  ./scripts/griddly_doctor.sh --check-cdp --cdp-url http://localhost:49224
+  ./scripts/griddly_doctor.sh --check-cdp
 EOF
 }
 
@@ -49,10 +47,6 @@ while [[ $# -gt 0 ]]; do
         --check-cdp)
             CHECK_CDP=1
             shift
-            ;;
-        --cdp-url)
-            CDP_URL="$2"
-            shift 2
             ;;
         -h|--help)
             usage
@@ -72,6 +66,8 @@ if [[ -f .env ]]; then
     . ./.env
     set +a
 fi
+
+CDP_URL="${CDP_URL:-http://localhost:${HOST_CDP_PORT:-9224}}"
 
 ERRORS=0
 WARNINGS=0

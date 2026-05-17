@@ -204,7 +204,7 @@ class NodeManager:
     async def _start_worker(self, image: str) -> Optional[WorkerInfo]:
         """Start a new worker container for the given image."""
         worker_id = str(uuid.uuid4())[:8]
-        container_name = f"ray-worker-{self._image_hash(image)}-{worker_id}"
+        container_name = f"griddly-ray-worker-{self._image_hash(image)}-{worker_id}"
         ray_resource = self._make_resource_label(image)
 
         worker = WorkerInfo(

@@ -2,6 +2,15 @@
 
 This system supports **4 flexible training modes** for different curriculum strategies.
 
+Current production entrypoint:
+
+```bash
+./scripts/run_all_tasks.sh --tinker --task 2D_Embodied_Manipulation_With_Inventory --curriculum single_progressive
+```
+
+The current Docker services use `griddly-*` names. See `README.md` for build,
+emulator, snapshot, eval, and training flow.
+
 ---
 
 ## 🎯 Mode 1: Single Game Progressive (Level-by-Level)

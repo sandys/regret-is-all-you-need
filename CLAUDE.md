@@ -1,5 +1,18 @@
 # W8-RL Project Preferences
 
+## Current Runtime Names
+
+Production commands should use the current compose services:
+
+- `griddly-ray-head`
+- `griddly-ray-worker`
+- `griddly-ray-worker-tinker`
+- `griddly-android-world`
+- `griddly-clip-server`
+
+Use `README.md` as the command source of truth for build, emulator, snapshot,
+eval, and training flow.
+
 ## CRITICAL: PURE DOCKER-BASED EXECUTION IS MANDATORY
 
 **This is the most important rule in this project. Everything MUST run in Docker containers.**
@@ -27,11 +40,11 @@ This is an absolute, non-negotiable requirement:
 ./scripts/run_all_tasks.sh --limit 5
 
 # CORRECT - Use docker compose directly
-docker compose -f docker-compose.ray.yml --profile standalone run ray-worker \
+docker compose -f docker-compose.ray.yml --profile standalone run griddly-ray-worker \
   w8-rl execute --task django__django-10914
 
 # CORRECT - Interactive shell in container
-docker compose -f docker-compose.ray.yml --profile standalone run ray-worker bash
+docker compose -f docker-compose.ray.yml --profile standalone run griddly-ray-worker bash
 ```
 
 ### NEVER DO THIS
@@ -101,7 +114,7 @@ docker compose -f docker-compose.ray.yml --profile standalone build
 echo $?  # Must be 0
 
 # Step 3: Now you may run tests/debug
-docker compose -f docker-compose.ray.yml --profile standalone run ray-worker ...
+docker compose -f docker-compose.ray.yml --profile standalone run griddly-ray-worker ...
 ```
 
 ### Why This Validation Is Mandatory
@@ -124,15 +137,15 @@ docker compose -f docker-compose.ray.yml --profile standalone run ray-worker ...
 docker compose -f docker-compose.ray.yml --profile standalone build
 
 # WRONG - Never rebuild individual containers:
-docker compose -f docker-compose.ray.yml --profile standalone build ray-worker
-docker compose -f docker-compose.ray.yml build ray-head
+docker compose -f docker-compose.ray.yml --profile standalone build griddly-ray-worker
+docker compose -f docker-compose.ray.yml build griddly-ray-head
 docker build -t rollout-ray-worker .
 ```
 
 ### Why Individual Rebuilds Are Forbidden
 
 1. **Dependency drift**: Containers share code and dependencies; rebuilding one leaves others stale
-2. **Inconsistent state**: ray-worker, ray-head, nodemanager all share `w8_rl/` code
+2. **Inconsistent state**: griddly-ray-worker, griddly-ray-head, nodemanager all share `w8_rl/` code
 3. **Silent breakage**: An individually rebuilt container may work, but break when interacting with stale siblings
 4. **False confidence**: Tests may pass in one container while others have old code
 
@@ -143,10 +156,10 @@ docker compose -f docker-compose.ray.yml --profile standalone build
 ```
 
 This rebuilds ALL containers in the stack:
-- `ray-worker`
-- `ray-worker-0`
-- `ray-head`
-- `android-world`
+- `griddly-ray-worker`
+- `griddly-ray-worker-0`
+- `griddly-ray-head`
+- `griddly-android-world`
 - `android-sidecar-0`
 - `nodemanager`
 
@@ -175,13 +188,13 @@ echo $?  # Must be 0 before proceeding
 
 ```bash
 # CORRECT - Always use timeout:
-timeout 300 docker compose -f docker-compose.ray.yml build ray-worker 2>&1
+timeout 300 docker compose -f docker-compose.ray.yml build griddly-ray-worker 2>&1
 
 # CORRECT - For training, use timeout with tee to capture logs:
 timeout 600 ./scripts/train.sh @swebench --num-steps 2 2>&1 | tee /tmp/training.log
 
 # WRONG - No timeout, can hang indefinitely:
-docker compose -f docker-compose.ray.yml build ray-worker
+docker compose -f docker-compose.ray.yml build griddly-ray-worker
 ./scripts/train.sh @swebench --num-steps 10
 ```
 
@@ -311,7 +324,7 @@ grep -E "^#[0-9]+" /tmp/build.log | tail -5
 This is mandatory, no exceptions:
 - Do NOT try to optimize by keeping the emulator running
 - Do NOT try to clean up browser state programmatically
-- ALWAYS restart the entire android-world container
+- ALWAYS restart the entire griddly-android-world container
 
 **Why:**
 - WootzApp accumulates browser state (tabs, memory, cached resources)
@@ -467,7 +480,7 @@ Assistant: "Good question. Let me investigate...
 
 ### Past Mistake (2026-01-19)
 
-Plan identified: ADB not installed in ray-worker, but `env_reset.py` needs it for userspace reboot.
+Plan identified: ADB not installed in griddly-ray-worker, but `env_reset.py` needs it for userspace reboot.
 User questioned: "If ADB wasn't there, how was SWE-bench running?"
 **WRONG response:** "Fix 4 may be unnecessary"
 **Actual situation:** `run_all_tasks.sh` was using slow container restarts as workaround. ADB enables the intended faster userspace reboot.
@@ -542,14 +555,14 @@ if not creds or not Path(creds).exists():
 Host Machine
 └── ./scripts/run_all_tasks.sh (ONLY entry point)
     └── docker compose -f docker-compose.ray.yml --profile standalone
-        ├── ray-worker container   # Runs CLI, spawns task containers
-        ├── android-world          # Emulator + WootzApp + CDP
+        ├── griddly-ray-worker container   # Runs CLI, spawns task containers
+        ├── griddly-android-world          # Emulator + WootzApp + CDP
         └── task containers        # Per-task servers (sibling containers)
 ```
 
 ### Docker Socket Access
 
-The ray-worker container spawns sibling task containers via Docker socket:
+The griddly-ray-worker container spawns sibling task containers via Docker socket:
 ```yaml
 volumes:
   - /var/run/docker.sock:/var/run/docker.sock
@@ -584,7 +597,7 @@ WootzApp reads flags from Chrome's path (not its own):
 
 ## CRITICAL: Ray Head is Required
 
-**A Ray head node is REQUIRED for all execution. Running only ray-worker is NOT supported.**
+**A Ray head node is REQUIRED for all execution. Running only griddly-ray-worker is NOT supported.**
 
 This is mandatory for:
 - Distributed Ray cluster functionality
@@ -605,33 +618,33 @@ The `run_all_tasks.sh` script automatically:
 **Training must ALWAYS go through scripts/train.sh.**
 
 This is mandatory for distributed architecture:
-- **NEVER** run training directly on ray-head
-- **NEVER** use `docker exec ray-head python ... train_tinker.py`
+- **NEVER** run training directly on griddly-ray-head
+- **NEVER** use `docker exec griddly-ray-head python ... train_tinker.py`
 - **ALWAYS** use `./scripts/train.sh @swebench ...`
 
 ### Why This Matters
 
-1. **ray-head is the coordinator** - not a worker node
-2. **train.sh sets correct RAY_ADDRESS** - uses `ray://ray-head:10001` (Ray client protocol)
-3. **Running on ray-head defeats the purpose** - breaks distributed scaling
+1. **griddly-ray-head is the coordinator** - not a worker node
+2. **train.sh sets correct RAY_ADDRESS** - uses `ray://griddly-ray-head:10001` (Ray client protocol)
+3. **Running on griddly-ray-head defeats the purpose** - breaks distributed scaling
 4. **Standalone workers need ray:// protocol** - GCS address only works for cluster-joined containers
 
 ### Ray Address Protocols
 
 ```bash
-# For standalone workers (docker compose run ray-worker)
-RAY_ADDRESS=ray://ray-head:10001   # Ray client protocol - CORRECT
+# For standalone workers (docker compose run griddly-ray-worker)
+RAY_ADDRESS=ray://griddly-ray-head:10001   # Ray client protocol - CORRECT
 
-# For cluster workers (ray start --address=ray-head:6379)
-RAY_ADDRESS=ray-head:6379          # GCS address - only for joined nodes
+# For cluster workers (ray start --address=griddly-ray-head:6379)
+RAY_ADDRESS=griddly-ray-head:6379          # GCS address - only for joined nodes
 ```
 
 ### The Difference
 
-- **GCS address (ray-head:6379)**: Requires the container to either:
+- **GCS address (griddly-ray-head:6379)**: Requires the container to either:
   1. Have run `ray start --address=...` to join the cluster, OR
-  2. Share /tmp/ray session directory with ray-head
-- **Ray client protocol (ray://ray-head:10001)**: Allows external containers to connect without joining
+  2. Share /tmp/ray session directory with griddly-ray-head
+- **Ray client protocol (ray://griddly-ray-head:10001)**: Allows external containers to connect without joining
 
 ### Past Mistake (2026-02-02)
 
@@ -640,7 +653,7 @@ Training failed with:
 ValueError: Can't find a `node_ip_address.json` file from /tmp/ray/session_*
 ```
 
-Root cause: `docker compose run ray-worker` creates a NEW container that doesn't meet GCS requirements. The fix is to use `ray://` protocol for standalone workers.
+Root cause: `docker compose run griddly-ray-worker` creates a NEW container that doesn't meet GCS requirements. The fix is to use `ray://` protocol for standalone workers.
 
 ---
 
@@ -657,17 +670,17 @@ Root cause: `docker compose run ray-worker` creates a NEW container that doesn't
 ./scripts/train.sh @swebench --policy stub --num-steps 1
 
 # Manual Ray startup (for debugging or running individual commands)
-docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head
-docker compose -f docker-compose.ray.yml --profile standalone up -d android-world
+docker compose -f docker-compose.ray.yml --profile standalone up -d griddly-ray-head
+docker compose -f docker-compose.ray.yml --profile standalone up -d griddly-android-world
 
 # Then run commands (RAY_ADDRESS is already set correctly in docker-compose.ray.yml)
 docker compose -f docker-compose.ray.yml --profile standalone run \
-  ray-worker \
+  griddly-ray-worker \
   w8-rl execute --task django__django-10914
 
 # Interactive debugging (with Ray connection)
 docker compose -f docker-compose.ray.yml --profile standalone run \
-  ray-worker bash
+  griddly-ray-worker bash
 ```
 
 ---
@@ -675,7 +688,7 @@ docker compose -f docker-compose.ray.yml --profile standalone run \
 ## Verification Commands
 
 ```bash
-# Check Ray dashboard (REQUIRES ray-head running)
+# Check Ray dashboard (REQUIRES griddly-ray-head running)
 curl http://localhost:8265/api/version
 
 # Check CDP connection
@@ -685,9 +698,9 @@ curl http://localhost:9224/json/version
 docker compose -f docker-compose.ray.yml --profile standalone ps
 
 # View logs
-docker compose -f docker-compose.ray.yml logs ray-head
-docker compose -f docker-compose.ray.yml logs ray-worker
-docker compose -f docker-compose.ray.yml logs android-world
+docker compose -f docker-compose.ray.yml logs griddly-ray-head
+docker compose -f docker-compose.ray.yml logs griddly-ray-worker
+docker compose -f docker-compose.ray.yml logs griddly-android-world
 ```
 
 ---

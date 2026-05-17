@@ -1,0 +1,37 @@
+{
+  "created_at": 1779051592,
+  "base_task_id": "2D Embodied Manipulation With Inventory",
+  "accepted": [],
+  "rejected": [
+    {
+      "name": "Pasta Prep Challenge",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nwAb...p..bo..w\nw....w....w..w\nw.............w\nw...t.......ow\nw.............w\nw...k......l..w\nw.............w\nw.............w\nw.............w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 4 has width 15 but expected 14",
+        "Row 6 has width 15 but expected 14",
+        "Row 7 has width 15 but expected 14",
+        "Row 8 has width 15 but expected 14",
+        "Row 9 has width 15 but expected 14",
+        "Row 10 has width 15 but expected 14"
+      ]
+    },
+    {
+      "name": "Kitchen Maze",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nwA.w..tw..b..w\nwlw..w..w..w.w\nw..p..w..o...w\nw...w..w...k.w\nw..w....w....w\nw...w..w......w\nw.b....w..t..w\nw..o...w...l.w\nw.............w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 7 has width 15 but expected 14",
+        "Row 10 has width 15 but expected 14"
+      ]
+    },
+    {
+      "name": "Ingredient Collection",
+      "source": "openai",
+      "board": "wwwwwwwwwwwwww\nw.....b..p...w\nw..w.....w..ow\nw.A...k.....tw\nw..w.....w..lw\nw...t........w\nw..w.....w..ow\nw.......b....w\nw.p.........lw\nw.............w\nwwwwwwwwwwwwww",
+      "issues": [
+        "Row 10 has width 15 but expected 14"
+      ]
+    }
+  ]
+}

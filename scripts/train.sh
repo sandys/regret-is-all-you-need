@@ -33,6 +33,7 @@ NC='\033[0m' # No Color
 log_info() { echo -e "${GREEN}[INFO]${NC} $*"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
+log_step() { echo -e "${GREEN}[STEP]${NC} $*"; }
 
 show_help() {
     echo "Usage: $0 [--task-dir <path>] [options]"
@@ -70,6 +71,16 @@ show_help() {
 # Script and project paths
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
+
+if [[ -f "${PROJECT_ROOT}/.env" ]]; then
+    set -a
+    # shellcheck disable=SC1091
+    source "${PROJECT_ROOT}/.env"
+    set +a
+fi
+
+TRAINING_PROVIDER="${TRAINING_PROVIDER:-Tinker}"
+TRAINING_ALGORITHM="${TRAINING_ALGORITHM:-GRPO with grouped rollouts and browser CDP rewards}"
 
 # Parse arguments to extract paths
 TASK_DIR=""
@@ -268,7 +279,26 @@ log_info "Command:"
 echo "$CMD"
 echo ""
 
-# Check if using stub policy (skip clip-server for stub)
+TRAIN_MODEL=$(echo "$CMD" | sed -n 's/.*--model \([^ ]*\).*/\1/p')
+TRAIN_POLICY=$(echo "$CMD" | sed -n 's/.*--policy \([^ ]*\).*/\1/p')
+if echo "$CMD" | grep -q -- "--no-weighted-sampling"; then
+    SAMPLING_ALGORITHM="uniform task sampling"
+else
+    SAMPLING_ALGORITHM="difficulty-weighted hard-task sampling"
+fi
+
+log_step "Resolved training configuration"
+log_info "Provider: ${TRAINING_PROVIDER}"
+log_info "Model: ${TRAIN_MODEL:-framework default}"
+log_info "Policy backend: ${TRAIN_POLICY:-tinker}"
+log_info "Algorithm: ${TRAINING_ALGORITHM}"
+log_info "Sampling: ${SAMPLING_ALGORITHM}"
+log_info "Task directory: ${TASK_DIR}"
+log_info "Task count: ${TASK_COUNT}"
+log_info "Output command: ${CMD}"
+echo ""
+
+# Check if using stub policy (skip CLIP server for stub)
 USING_STUB=false
 for arg in "${REMAINING_ARGS[@]:-}"; do
     if [[ "$arg" == "stub" ]]; then
@@ -331,28 +361,28 @@ fi
 
 # Start Ray infrastructure
 log_info "Starting Ray head..."
-docker compose -f docker-compose.ray.yml --profile standalone up -d ray-head
+docker compose -f docker-compose.ray.yml --profile standalone up -d griddly-ray-head
 
 # Wait for Ray head to be healthy
 log_info "Waiting for Ray head to be healthy..."
 for i in {1..30}; do
-    if docker compose -f docker-compose.ray.yml --profile standalone exec -T ray-head ray status >/dev/null 2>&1; then
+    if docker compose -f docker-compose.ray.yml --profile standalone exec -T griddly-ray-head ray status >/dev/null 2>&1; then
         log_info "Ray head is ready"
         break
     fi
     sleep 2
 done
 
-# Start clip-server if not using stub policy
+# Start CLIP server if not using stub policy
 if [[ "$USING_STUB" != "true" ]]; then
     log_info "Starting CLIP server (this may take a moment on first run)..."
-    docker compose -f docker-compose.ray.yml --profile standalone up -d clip-server
+    docker compose -f docker-compose.ray.yml --profile standalone up -d griddly-clip-server
 
-    # Wait for clip-server to be healthy (use Ray client protocol for cross-container)
+    # Wait for CLIP server to be healthy (use Ray client protocol for cross-container)
     log_info "Waiting for CLIP server to be ready..."
     for i in {1..60}; do
-        if docker compose -f docker-compose.ray.yml --profile standalone exec -T clip-server \
-            python -c "import ray; ray.init(address='ray://ray-head:10001', namespace='w8rl', ignore_reinit_error=True); ray.get_actor('clip_server', namespace='w8rl')" >/dev/null 2>&1; then
+        if docker compose -f docker-compose.ray.yml --profile standalone exec -T griddly-clip-server \
+            python -c "import ray; ray.init(address='ray://griddly-ray-head:10001', namespace='w8rl', ignore_reinit_error=True); ray.get_actor('clip_server', namespace='w8rl')" >/dev/null 2>&1; then
             log_info "CLIP server is ready"
             break
         fi
@@ -362,14 +392,14 @@ else
     log_info "Skipping CLIP server (stub policy)"
 fi
 
-# Start android-world for visual rendering
+# Start griddly-android-world for visual rendering
 log_info "Starting Android emulator..."
-docker compose -f docker-compose.ray.yml --profile standalone up -d android-world
+docker compose -f docker-compose.ray.yml --profile standalone up -d griddly-android-world
 
-# Wait for android-world to be healthy
+# Wait for griddly-android-world to be healthy
 log_info "Waiting for Android emulator to be ready..."
 for i in {1..60}; do
-    if curl -sf http://localhost:9224/json/version >/dev/null 2>&1; then
+    if curl -sf "http://localhost:${HOST_CDP_PORT:-9224}/json/version" >/dev/null 2>&1; then
         log_info "Android emulator is ready"
         break
     fi
@@ -381,8 +411,11 @@ log_info "Starting training in Docker container..."
 
 # shellcheck disable=SC2086
 docker compose -f docker-compose.ray.yml --profile standalone run --rm \
-  -e RAY_ADDRESS=ray://ray-head:10001 \
+  -e RAY_ADDRESS=ray://griddly-ray-head:10001 \
   -e RAY_NAMESPACE=w8rl \
+  -e CDP_URL=http://griddly-android-world:9224 \
+  -e ANDROID_CONTAINER=griddly-android-world \
+  -e DOCKER_NETWORK=griddly-ray-w8-rl \
   -e SKIP_ADB_RESET=1 \
   $VOLUME_MOUNTS \
-  ray-worker bash -c "$CMD"
+  griddly-ray-worker-tinker bash -c "$CMD"

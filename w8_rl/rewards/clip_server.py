@@ -312,7 +312,7 @@ def get_clip_server(
     """
     Get existing CLIPServer actor from Ray cluster.
 
-    Use this when CLIPServer is expected to exist (e.g., from clip-server container).
+    Use this when CLIPServer is expected to exist (e.g., from griddly-clip-server).
     Raises ValueError if actor doesn't exist.
 
     Args:
@@ -338,7 +338,7 @@ def get_clip_server(
 
     raise ValueError(
         f"CLIPServer actor '{server_name}' not found in namespace '{namespace}'. "
-        f"Make sure clip-server container is running."
+        f"Make sure griddly-clip-server container is running."
     )
 
 

@@ -1,0 +1,51 @@
+{
+  "policy_model": "gemini-2.5-pro",
+  "policy_model_dir": "gemini-2.5-pro",
+  "policy_provider": "Gemini via Vertex AI",
+  "algorithm": "browser CDP validation -> browser CDP oracle planner -> browser CDP oracle replay -> policy eval -> regret=oracle-policy -> p=policy/oracle -> learnability=4*p*(1-p)",
+  "sort_order": "learnability_desc_then_regret_score_asc",
+  "updated_at": 1779052505,
+  "result_count": 2,
+  "results": [
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/ai_20260517_230004_469044900_001",
+      "policy_model": "gemini-2.5-pro",
+      "policy_provider": "Gemini via Vertex AI",
+      "algorithm": "browser CDP validation -> browser CDP oracle planner -> browser CDP oracle replay -> policy eval -> regret=oracle-policy -> p=policy/oracle -> learnability=4*p*(1-p)",
+      "regret_score": 21.0,
+      "oracle_reward": 25.0,
+      "policy_reward": 4.0,
+      "policy_ratio": 0.16,
+      "learnability": 0.5376,
+      "training_priority": 0.5376,
+      "discarded": false,
+      "returncode": 0,
+      "validation_valid": true,
+      "oracle_valid": true,
+      "oracle_action_count": 37,
+      "issues": [],
+      "updated_at": 1779052505,
+      "training_rank": 1
+    },
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/ai_20260517_225942_195665912_001",
+      "policy_model": "gemini-2.5-pro",
+      "policy_provider": "Gemini via Vertex AI",
+      "algorithm": "browser CDP validation -> browser CDP oracle planner -> browser CDP oracle replay -> policy eval -> regret=oracle-policy -> p=policy/oracle -> learnability=4*p*(1-p)",
+      "regret_score": 0.0,
+      "oracle_reward": 0.0,
+      "policy_reward": 0.0,
+      "policy_ratio": null,
+      "learnability": null,
+      "training_priority": null,
+      "discarded": true,
+      "returncode": 0,
+      "validation_valid": true,
+      "oracle_valid": false,
+      "oracle_action_count": 0,
+      "issues": [],
+      "updated_at": 1779052505,
+      "training_rank": 2
+    }
+  ]
+}

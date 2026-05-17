@@ -11,7 +11,7 @@ Exports:
     - Message: TypedDict for single message
     - SWEBenchOpenEnv: OpenEnv-compatible SWE-bench environment
     - SWEBenchSkyRLEnv: Internal environment implementation
-    - DEFAULT_DOCKER_NETWORK: Default network name ("ray-w8-rl")
+    - DEFAULT_DOCKER_NETWORK: Default network name ("griddly-ray-w8-rl")
 """
 
 from w8_rl.skyrl.env.base_text_env import (

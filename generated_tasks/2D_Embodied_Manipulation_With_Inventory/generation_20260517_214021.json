@@ -1,0 +1,37 @@
+{
+  "created_at": 1779046821,
+  "base_task_id": "2D Embodied Manipulation With Inventory",
+  "accepted": [
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/human_20260517_214020_975489836_001",
+      "task_dir": "tasks/2D_Embodied_Manipulation_With_Inventory/human_20260517_214020_975489836_001",
+      "source": "human",
+      "board": "wwwwwwwwwwwwww\nw............w\nw............w\nw..p......o..w\nw............w\nw......A.....w\nw............w\nw............w\nw..b......t..w\nw............w\nwwwwwwwwwwwwww"
+    },
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/human_20260517_214021_005698502_002",
+      "task_dir": "tasks/2D_Embodied_Manipulation_With_Inventory/human_20260517_214021_005698502_002",
+      "source": "human",
+      "board": "wwwwwwwwwwwwww\nwA....ww.....w\nw.....ww.....w\nw..o..ww..t..w\nw.....ww.....w\nwww.wwwwwwlwww\nw.....ww.....w\nw.....ww.....w\nw..b......p..w\nw....kww.....w\nwwwwwwwwwwwwww"
+    },
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/human_20260517_214021_052187120_003",
+      "task_dir": "tasks/2D_Embodied_Manipulation_With_Inventory/human_20260517_214021_052187120_003",
+      "source": "human",
+      "board": "wwwwwwwwwwwwww\nw.....w......w\nw..b..w...o..w\nw............w\nwwww....w....w\nw......Aw....w\nwwwww...wwwwww\nw..pw.......kw\nw...l.....t..w\nw...w....w...w\nwwwwwwwwwwwwww"
+    },
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/human_20260517_214021_081834209_004",
+      "task_dir": "tasks/2D_Embodied_Manipulation_With_Inventory/human_20260517_214021_081834209_004",
+      "source": "human",
+      "board": "wwwwwwwwwwwwww\nw......w.....w\nw...t..w...o.w\nw....wwwww...w\nw............w\nw......A.....w\nw..wwww......w\nw....kw......w\nw..b..wwwwlw.w\nw.....wp.....w\nwwwwwwwwwwwwww"
+    },
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/human_20260517_214021_111490691_005",
+      "task_dir": "tasks/2D_Embodied_Manipulation_With_Inventory/human_20260517_214021_111490691_005",
+      "source": "human",
+      "board": "wwwwwwwwwwwwww\nw..lA........w\nw..wwwwww.woww\nw..t.........w\nw..wwwwwwww..w\nw..w....k.w..w\nw..w..p...w..w\nw..w...wwww..w\nw..w...b.....w\nw..w.....w...w\nwwwwwwwwwwwwww"
+    }
+  ],
+  "rejected": []
+}

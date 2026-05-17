@@ -1,0 +1,28 @@
+{
+  "updated_at": 1779052505,
+  "result_count": 2,
+  "results": [
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/ai_20260517_225942_195665912_001",
+      "oracle_score": 0.0,
+      "oracle_reward": 0.0,
+      "discarded": true,
+      "validation_valid": true,
+      "oracle_plan_valid": true,
+      "oracle_action_count": 0,
+      "issues": [],
+      "updated_at": 1779052505
+    },
+    {
+      "task_id": "2D_Embodied_Manipulation_With_Inventory/ai_20260517_230004_469044900_001",
+      "oracle_score": 25.0,
+      "oracle_reward": 25.0,
+      "discarded": false,
+      "validation_valid": true,
+      "oracle_plan_valid": true,
+      "oracle_action_count": 37,
+      "issues": [],
+      "updated_at": 1779052505
+    }
+  ]
+}

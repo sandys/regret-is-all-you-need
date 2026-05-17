@@ -128,7 +128,7 @@ class W8RLEnvClient(EnvClient):
         cls,
         image_name: str,
         port: int = 8000,
-        network: Optional[str] = "ray-w8-rl",
+        network: Optional[str] = "griddly-ray-w8-rl",
         use_container_network: bool = False,
         **kwargs,
     ) -> "W8RLEnvClient":

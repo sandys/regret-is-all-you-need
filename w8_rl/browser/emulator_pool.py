@@ -7,9 +7,9 @@ without requiring BrowserContext support.
 
 Architecture:
     EmulatorPool
-        ├─ Emulator 0 (android-world:9224) → CDPClient_0
+        ├─ Emulator 0 (griddly-android-world:9224) → CDPClient_0
         │   └─ Rollout 0, 2, 4, 6...
-        └─ Emulator 1 (android-world-1:9225) → CDPClient_1
+        └─ Emulator 1 (griddly-android-world-1:9224) → CDPClient_1
             └─ Rollout 1, 3, 5, 7...
 """
 
@@ -375,8 +375,8 @@ class EmulatorPool(EmulatorPoolBase):
     Usage:
         # Create pool with 2 emulators
         pool = EmulatorPool.remote(cdp_urls=[
-            "ws://android-world:9224",
-            "ws://android-world-1:9224",
+            "ws://griddly-android-world:9224",
+            "ws://griddly-android-world-1:9224",
         ])
         await ray.get(pool.connect.remote())
 

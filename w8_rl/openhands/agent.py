@@ -83,7 +83,7 @@ class OpenHandsAgent:
         model: str = "gemini-2.0-flash",
         max_iterations: int = 100,
         timeout_seconds: int = 1800,  # 30 minutes
-        docker_network: str = "ray-w8-rl",
+        docker_network: str = "griddly-ray-w8-rl",
         workspace_dir: Optional[str] = None,
     ):
         """
@@ -234,7 +234,7 @@ class OpenHandsAgent:
         """
         Extract git diff from the workspace directory after agent finishes.
 
-        Despite the name, this runs inside the ray-worker container on the
+        Despite the name, this runs inside the griddly-ray-worker container on the
         container's view of the workspace (e.g., /home/ray/app/data/workspaces/...).
         """
         try:
@@ -367,7 +367,7 @@ class OpenHandsAgent:
                 )
 
                 # Extract patch from the workspace directory
-                # container_repo_dir is the path inside ray-worker container
+                # container_repo_dir is the path inside the griddly-ray-worker container
                 # (host_repo_path is for Docker volume mounts, not git commands)
                 if container_repo_dir:
                     result.patch = self._extract_patch_from_host(container_repo_dir)
@@ -462,8 +462,8 @@ class OpenHandsAgent:
             local_runtime_url=f"http://{container_name}",
             # Mount the pre-cloned workspace if provided
             volumes=volumes_str,
-            # Start container on ray-w8-rl network for DNS resolution
-            docker_runtime_kwargs={"network": "ray-w8-rl"},
+            # Start container on the compose network for DNS resolution.
+            docker_runtime_kwargs={"network": self.docker_network},
         )
 
         # OpenHands configuration (replaces old AppConfig)

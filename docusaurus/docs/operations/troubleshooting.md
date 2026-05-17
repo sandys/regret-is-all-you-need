@@ -23,7 +23,7 @@ export DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)
 
 ## Ray dashboard missing
 
-The Ray dashboard is served by `ray-head` on port 8265. Ensure `ray-head` is running.
+The Ray dashboard is served by `griddly-ray-head` on `${HOST_RAY_DASHBOARD_PORT:-8265}`. Ensure `griddly-ray-head` is running.
 
 ## Stale container code
 
@@ -44,4 +44,3 @@ OpenEnv has a Ray timeout for all actor calls. If a step hangs, check:
 - Read the Architecture overview: [Architecture Overview](../architecture/overview)
 - Run a Design2Code task: [Design2Code Runs](../guides/design2code)
 - Review troubleshooting: [Troubleshooting](../operations/troubleshooting)
-

@@ -10,7 +10,7 @@ Usage:
     python -m w8_rl.rollout.coordinator_main --tasks design2code_0000 design2code_0001
 
     # Connect to existing Ray cluster
-    python -m w8_rl.rollout.coordinator_main --ray-address ray-head:6379 --task-type design2code
+    python -m w8_rl.rollout.coordinator_main --ray-address griddly-ray-head:6379 --task-type design2code
 """
 
 import argparse
