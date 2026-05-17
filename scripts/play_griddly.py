@@ -1,11 +1,13 @@
-"""
-Script to run Griddly game task in rollout-openenv environment.
-Usage: python scripts/play_griddly.py
+"""Run one Griddly task directly through GriddlyEnv.
+
+The production eval path is scripts/run_all_tasks.sh. This helper is kept for
+low-level debugging inside a worker container.
 """
 
 import asyncio
 import os
 import sys
+import argparse
 from pathlib import Path
 
 # Add project root to path
@@ -23,7 +25,16 @@ except ImportError as e:
 
 
 async def main():
-    task_id = "griddly_game_0001"
+    parser = argparse.ArgumentParser(description="Run one Griddly task directly")
+    parser.add_argument(
+        "task_id",
+        nargs="?",
+        default=os.environ.get("TASK_ID", "griddly_cookmepasta"),
+        help="Task ID under tasks/ (default: griddly_cookmepasta)",
+    )
+    args = parser.parse_args()
+
+    task_id = args.task_id
     print(f"Running task: {task_id}")
 
     # Initialize environment

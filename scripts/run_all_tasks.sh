@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Run all SWE-bench tasks with full Docker-based Ray flow.
+# Run Griddly tasks with the full Docker-based Ray/Android flow.
 #
 # This script:
 # 1. Verifies prerequisites (secrets, Docker, etc.)
@@ -13,7 +13,8 @@
 #    c. Falls back to container restart if userspace reboot fails
 # 6. Cleans up at the end
 #
-# IMPORTANT: Ray head is REQUIRED. The dashboard is available at http://localhost:8275
+# IMPORTANT: Ray head is REQUIRED. The dashboard uses HOST_RAY_DASHBOARD_PORT
+# (8265 by default).
 #
 # PERFORMANCE: Uses ADB userspace reboot between tasks instead of full container
 # restart. This reduces reset time from ~60s to ~10-15s per task.
@@ -536,7 +537,7 @@ verify_gemini_in_container() {
     # Instantiate the agent to validate credentials and model configuration
     # This catches errors that a simple import would miss
     local model_check=$(docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
-        -e RAY_ADDRESS=griddly-ray-head:6379 \
+        -e RAY_ADDRESS=ray://griddly-ray-head:10001 \
         griddly-ray-worker \
         python3 -c "
 from w8_rl.openhands.agent import OpenHandsAgent
@@ -563,6 +564,11 @@ agent.close()
 
 # Cleanup function
 cleanup() {
+    if [ -n "$KEEP_STACK" ]; then
+        log_info "KEEP_STACK set; leaving Docker stack running for post-eval scoring"
+        return
+    fi
+
     log_info "Cleaning up..."
 
     # Stop Android emulator
@@ -675,6 +681,11 @@ start_emulator() {
 
 # Stop Android emulator
 stop_emulator() {
+    if [ -n "$KEEP_STACK" ]; then
+        log_info "KEEP_STACK set; leaving Android emulator running for post-eval scoring"
+        return
+    fi
+
     log_info "Stopping Android emulator..."
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" stop griddly-android-world 2>/dev/null || true
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" rm -f griddly-android-world 2>/dev/null || true
@@ -694,7 +705,7 @@ reset_emulator() {
 
     # Run userspace reboot from griddly-ray-worker container (which has ADB installed)
     local reset_result=$(docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
-        -e RAY_ADDRESS=griddly-ray-head:6379 \
+        -e RAY_ADDRESS=ray://griddly-ray-head:10001 \
         --no-deps \
         griddly-ray-worker \
         python3 -c "
@@ -799,7 +810,7 @@ run_task() {
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" run --rm \
         --user root \
         -e DOCKER_BUILDKIT=1 \
-        -e RAY_ADDRESS=griddly-ray-head:6379 \
+        -e RAY_ADDRESS=ray://griddly-ray-head:10001 \
         griddly-ray-worker \
         w8-rl execute --task "$task_id" $SKIP_VISUAL $DESIGN2CODE_OFFICIAL $MODEL --output /home/ray/app/output
 

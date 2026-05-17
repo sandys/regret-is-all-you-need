@@ -2,17 +2,17 @@
 # Ray cluster for W8-RL distributed rollout with visual rewards
 #
 # Architecture (per ROLLOUT.md):
-#   - ray-head: Ray GCS + Dashboard (singleton)
+#   - griddly-ray-head: Ray GCS + Dashboard (singleton)
 #   - coordinator: Launches EnvMaster, TrainerActor, and spawns workers
-#   - ray-worker-N: Runs EnvActors + InferenceRouter (colocated via placement groups)
-#   - android-sidecar-N: Android emulator per worker node for ChromiumRL
+#   - griddly-ray-worker-N: Runs EnvActors + InferenceRouter (colocated via placement groups)
+#   - griddly-android-sidecar-N: Android emulator per worker node for ChromiumRL
 #
 # Usage:
 #   # Start cluster
-#   docker compose -f docker-compose.ray.yml up -d ray-head ray-worker-0 android-sidecar-0
+#   docker compose -f docker-compose.ray.yml --profile cluster up -d griddly-ray-head griddly-ray-worker-0 griddly-android-sidecar-0
 #
 #   # Run rollout coordinator
-#   docker compose -f docker-compose.ray.yml run coordinator \
+#   docker compose -f docker-compose.ray.yml --profile coordinator run griddly-coordinator \
 #     python -m w8_rl.rollout.coordinator_main --workers-per-node 4
 #
 #   # View dashboard
@@ -67,10 +67,8 @@ services:
       - PYTHONPATH=/home/ray/app
       - GOOGLE_APPLICATION_CREDENTIALS=/home/ray/app/secrets/gcp-service-account.json
       - WANDB_API_KEY=${WANDB_API_KEY:-}
-      - CDP_URL=${CDP_URL:-ws://android-sidecar-0:9224}
-      - ANDROID_CONTAINER=${ANDROID_CONTAINER:-android-sidecar-0}
       - TINKER_API_KEY=${TINKER_API_KEY}
-      # Use android-world for standalone mode (default), android-sidecar-0 for cluster mode
+      # Standalone defaults. Cluster workers override these with their sidecar.
       - CDP_URL=${CDP_URL:-ws://griddly-android-world:9224}
       - ADB_HOST=${ADB_HOST:-griddly-android-world:5555}
       - ANDROID_CONTAINER=${ANDROID_CONTAINER:-griddly-android-world}
@@ -78,7 +76,7 @@ services:
       # Host project directory for sibling container volume mounts
       - HOST_PROJECT_DIR=${PWD}
     # NOTE: Ray head does NOT depend on android-sidecar-0
-    # In standalone mode, android-world is used instead (managed by run_all_tasks.sh)
+    # In standalone mode, griddly-android-world is used instead (managed by run_all_tasks.sh)
     # In cluster mode, workers depend on their respective android sidecars
     networks:
       - griddly-ray-w8-rl
@@ -94,7 +92,7 @@ services:
   # Singleton CLIP model server that serves all training workers
   # - Pre-downloads CLIP model at build time (no runtime download)
   # - Connects to Ray cluster and registers as detached actor
-  # - One instance serves all ray-worker containers
+  # - One instance serves all griddly-ray-worker containers
   griddly-clip-server:
     build:
       context: .
@@ -204,7 +202,7 @@ services:
   # ============================================
   # Ray Worker 0 + Android Sidecar
   # ============================================
-  # Standalone worker for testing (run with: docker compose run ray-worker)
+  # Standalone worker for testing (run with: docker compose run griddly-ray-worker)
   griddly-ray-worker:
     build:
       context: .
@@ -225,9 +223,11 @@ services:
       # Mount source code for development (avoid rebuilding)
       - ./w8_rl:/home/ray/app/w8_rl:ro
       - ./scripts:/home/ray/app/scripts:ro
+      - ./tests:/home/ray/app/tests:ro
+      - ./generated_tasks:/home/ray/app/generated_tasks:ro
     environment:
       # MUST use Ray client protocol for standalone workers that don't join the cluster
-      # GCS address (ray-head:6379) only works if container has done "ray start --address=..."
+      # GCS address only works if the container has joined the Ray cluster.
       # ray:// protocol allows external containers to connect without joining
       - RAY_ADDRESS=ray://griddly-ray-head:10001
       - RAY_NAMESPACE=w8rl
@@ -246,8 +246,8 @@ services:
     profiles:
       - standalone
 
-  # Standalone Tinker worker (inherits from ray-worker image)
-  # Run with: docker compose run ray-worker-tinker
+  # Standalone Tinker worker (inherits from the ray-worker image target)
+  # Run with: docker compose run griddly-ray-worker-tinker
   griddly-ray-worker-tinker:
     build:
       context: .
@@ -262,6 +262,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./tasks:/home/ray/app/tasks
+      - ./w8_storage:/home/ray/app/w8_storage:ro
       - ./data:/home/ray/app/data
       - ./output:/home/ray/app/output
       - ./secrets:/home/ray/app/secrets:ro
@@ -299,7 +300,7 @@ services:
       - "${DOCKER_GID:-118}"  # Docker socket GID on host (override with DOCKER_GID env var)
     command: >
       bash -c "
-        ray start --address=ray-head:6379 --block
+        ray start --address=griddly-ray-head:6379 --block
       "
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -333,7 +334,7 @@ services:
   # ============================================
   # Android Emulator (shared base config)
   # ============================================
-  # Used by both standalone (android-world) and cluster (android-sidecar-0) profiles
+  # Used by both standalone (griddly-android-world) and cluster (griddly-android-sidecar-0) profiles
   griddly-android-sidecar-0: &android-base
     build:
       context: ./android_world
@@ -458,7 +459,7 @@ services:
     networks:
       - griddly-ray-w8-rl
     profiles:
-      - eval  # Build with: docker compose --profile eval build design2code-eval
+      - eval  # Build with: docker compose --profile eval build griddly-design2code-eval
 
   # ============================================
   # Android Emulators for standalone testing

@@ -357,7 +357,7 @@ async def run_training(args: argparse.Namespace) -> None:
     from w8_rl.tinker.curriculum import create_curriculum
 
     # Init Ray
-    ray_address = os.environ.get("RAY_ADDRESS", "ray://ray-head:10001")
+    ray_address = os.environ.get("RAY_ADDRESS", "ray://griddly-ray-head:10001")
     init_ray_if_needed(address=ray_address)
 
     # Setup Components
